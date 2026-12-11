@@ -70,10 +70,10 @@ test('every string key the script writes is in en.json', () => {
     const en = s.loadEnglish();
     const src = s.readText(s.JS_FILE);
     const used = new Set();
-    const re = /'((?:page|status|dynuKey|name|label|error)\.[A-Za-z_]+)'/g;
+    const re = /'((?:page|status|dynuKey|name|label|error|setup|question|proxySign|end|home|stop|router|firewall|warning|remove|intro|phone|statusPage|check|public|drift|journal|gate|setting|alert)\.[A-Za-z_.]+[A-Za-z_])'/g;
     let m;
     while ((m = re.exec(src)) !== null) { used.add(m[1]); }
-    assert.ok(used.size > 15, 'found only ' + used.size + ' keys in the script');
+    assert.ok(used.size > 60, 'found only ' + used.size + ' keys in the script');
     used.forEach((k) => assert.ok(Object.prototype.hasOwnProperty.call(en, k), 'en.json has no ' + k));
 });
 
@@ -89,6 +89,75 @@ test('every ClaimKind, LabelProblem and error code in the C# maps to a key that 
     codes.forEach((c) => {
         assert.strictEqual(mod.errorKey(c, 400), 'error.' + c, 'the script does not know the code ' + c);
         assert.ok(en[mod.errorKey(c, 400)], 'no text for code ' + c);
+    });
+});
+
+// The string constants of one C# class, e.g. StopReasons in SetupRunner.cs.
+function constants(file, className) {
+    const text = s.readText(path.join(ROOT, file));
+    const m = new RegExp('class\\s+' + className + '\\s*\\{([\\s\\S]*?)\\n\\}').exec(text);
+    assert.ok(m, 'class ' + className + ' not found in ' + file);
+    const found = [];
+    const re = /internal const string \w+ = "([A-Za-z_.]+)";/g;
+    let c;
+    while ((c = re.exec(m[1])) !== null) { found.push(c[1]); }
+    assert.ok(found.length > 0, 'no constants in ' + className);
+    return found;
+}
+
+test('every code the runner, the check, the status page and Remove send has words in en.json', async () => {
+    const en = s.loadEnglish();
+    const mod = await s.loadModule();
+    const need = [];
+    constants('Wizard/SetupRunner.cs', 'StopReasons').forEach((c) => need.push('stop.' + c));
+    constants('Wizard/SetupRunner.cs', 'HomeReasons').forEach((c) => need.push('home.' + c));
+    constants('Settings/SetupProgress.cs', 'EndStates').forEach((c) => need.push('end.' + c));
+    constants('Wizard/CheckFacts.cs', 'ProxySigns').forEach((c) => need.push('proxySign.' + c));
+    constants('Edge/EdgeGate.cs', 'GateReasons').filter((c) => c !== 'open').forEach((c) => need.push('gate.reason.' + c));
+    constants('Wizard/SetupRunner.cs', 'PhoneRetryOutcomes').filter((c) => c !== 'running').forEach((c) => need.push(mod.phoneRetryKey(c)));
+    constants('Wizard/Remover.cs', 'RemoveParts').forEach((c) => need.push('remove.part.' + c));
+    constants('Settings/JellyfinNetwork.cs', 'NetworkKeys').forEach((c) => need.push(mod.settingKey(c)));
+    mod.STEP_ORDER.forEach((step) => need.push('setup.step.' + step));
+    enumMembers('Settings/SetupProgress.cs', 'SetupStep').filter((st) => st !== 'Key' && st !== 'Name').forEach((st) => need.push('setup.step.' + st));
+    enumMembers('Router/RouterMapper.cs', 'MapOutcome').forEach((o) => need.push(mod.routerKey(o)));
+
+    // The warning codes are literals in StatusView.WarningsFor.
+    const view = s.readText(path.join(ROOT, 'Wizard', 'StatusView.cs'));
+    const warnings = [];
+    const body = /WarningsFor\([\s\S]*$/.exec(view)[0];
+    const adds = body.match(/list\.Add\([^;]*\);/g) || [];
+    adds.forEach((add) => {
+        // "tried" is the 10443 note's value, compared there, not a warning.
+        (add.match(/"([a-z0-9_]+)"/g) || []).map((q) => q.slice(1, -1)).filter((c) => c !== 'tried').forEach((c) => warnings.push(c));
+    });
+    assert.ok(warnings.length >= 8, 'warnings not read');
+    warnings.forEach((c) => need.push('warning.' + c));
+
+    assert.ok(need.length > 60);
+    need.forEach((k) => assert.ok(Object.prototype.hasOwnProperty.call(en, k), 'en.json has no ' + k));
+});
+
+test('the steps the page lists are the runner\'s steps, in its order', async () => {
+    const mod = await s.loadModule();
+    const steps = enumMembers('Settings/SetupProgress.cs', 'SetupStep').filter((st) => st !== 'Key' && st !== 'Name' && st !== 'Done');
+    assert.deepStrictEqual(mod.STEP_ORDER.slice(), steps);
+    assert.deepStrictEqual(mod.PHONE_STATUSES.slice(), enumMembers('Edge/PhoneTest.cs', 'PhoneTestStatus'));
+});
+
+test('T46: nothing anywhere tells anyone to turn UPnP on', () => {
+    const all = s.readText(s.EN_FILE) + s.readText(s.HTML_FILE) + s.readText(s.JS_FILE);
+    assert.ok(all.length > 10000);
+    assert.ok(!/(turn|switch|enable|activate)[^."\n]{0,40}upnp/i.test(all), 'advice to turn UPnP on');
+    assert.ok(!/upnp[^."\n]{0,30}\b(on|enabled?)\b/i.test(all), 'advice to turn UPnP on');
+});
+
+test('no sentence in en.json carries a code-like word or an unknown placeholder name', () => {
+    const en = s.loadEnglish();
+    const keys = Object.keys(en);
+    assert.ok(keys.length > 200);
+    keys.forEach((k) => {
+        assert.ok(!/\b[a-z]+_[a-z_]+\b/.test(en[k]), k + ' has a code in it: ' + en[k]);
+        (en[k].match(/\{[^}]*\}/g) || []).forEach((p) => assert.ok(/^\{[a-z]+\}$/.test(p), k + ': ' + p));
     });
 });
 

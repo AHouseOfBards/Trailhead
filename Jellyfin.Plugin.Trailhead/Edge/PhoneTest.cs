@@ -27,10 +27,12 @@ internal enum PhoneTestStatus
 }
 
 /// <summary>The phone test as the page sees it. No address, only its family.</summary>
-internal sealed record PhoneTestState(PhoneTestStatus Status, DateTimeOffset? ExpiresAt, DateTimeOffset? HitAt, string? Family);
+/// <param name="Port">The outside port the hit asked for (its Host header), so a pass during the 10443 trial (T33) is
+/// known to have come in on that port and not on 443.</param>
+internal sealed record PhoneTestState(PhoneTestStatus Status, DateTimeOffset? ExpiresAt, DateTimeOffset? HitAt, string? Family, int? Port = null);
 
-/// <summary>A new token, for the admin route to hand to the page.</summary>
-internal sealed record PhoneTestToken(string Token, DateTimeOffset ExpiresAt);
+/// <summary>A new token, for the admin route to hand to the page. <paramref name="Url"/> is set by <see cref="PhoneTest.CreateAt"/>.</summary>
+internal sealed record PhoneTestToken(string Token, DateTimeOffset ExpiresAt, string? Url = null);
 
 /// <summary>
 /// The phone test (T9, A7): a one-time token the admin opens on a phone with Wi-Fi off. Edge answers it at
@@ -47,24 +49,46 @@ internal sealed class PhoneTest
     private readonly TimeProvider _time;
     private readonly object _gate = new();
     private byte[]? _token;
+    private string? _url;
     private DateTimeOffset _expires;
     private PhoneTestState _state = new(PhoneTestStatus.None, null, null, null);
 
     internal PhoneTest(TimeProvider? time = null) => _time = time ?? TimeProvider.System;
 
     /// <summary>Makes a new token (128 random bits) and drops the one before.</summary>
-    internal PhoneTestToken Create()
+    internal PhoneTestToken Create() => CreateAt(null);
+
+    /// <summary>
+    /// A new token and its link at <paramref name="origin"/> (<c>https://name[:port]</c>). The link is kept while the
+    /// token is live so the QR route can draw it without the page sending it back.
+    /// </summary>
+    internal PhoneTestToken CreateAt(string? origin)
     {
         var bytes = RandomNumberGenerator.GetBytes(16);
         var text = Convert.ToHexString(bytes).ToLowerInvariant();
+        var url = origin is null ? null : origin + PhonePrefix + text;
         lock (_gate)
         {
             _token = Encoding.ASCII.GetBytes(text);
+            _url = url;
             _expires = _time.GetUtcNow() + Lifetime;
             _state = new PhoneTestState(PhoneTestStatus.Waiting, _expires, null, null);
         }
 
-        return new PhoneTestToken(text, _expires);
+        return new PhoneTestToken(text, _expires, url);
+    }
+
+    /// <summary>The live token's link, or null once it is used up or expired.</summary>
+    internal string? CurrentUrl
+    {
+        get
+        {
+            var status = State.Status;
+            lock (_gate)
+            {
+                return _token is not null && status is PhoneTestStatus.Waiting or PhoneTestStatus.FromHome ? _url : null;
+            }
+        }
     }
 
     internal PhoneTestState State
@@ -88,7 +112,7 @@ internal sealed class PhoneTest
     /// A request for <c>/.trailhead/phone/{token}</c>. True when the token is the live one. A hit from outside uses it
     /// up; a hit from home is recorded and leaves it live, so the same code still works once the phone's Wi-Fi is off.
     /// </summary>
-    internal bool Hit(string token, IPAddress remote, bool fromHome)
+    internal bool Hit(string token, IPAddress remote, bool fromHome, int port = 443)
     {
         lock (_gate)
         {
@@ -101,12 +125,12 @@ internal sealed class PhoneTest
             var family = (remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote).AddressFamily == AddressFamily.InterNetworkV6 ? "IPv6" : "IPv4";
             if (fromHome)
             {
-                _state = new PhoneTestState(PhoneTestStatus.FromHome, _expires, _time.GetUtcNow(), family);
+                _state = new PhoneTestState(PhoneTestStatus.FromHome, _expires, _time.GetUtcNow(), family, port);
                 return true;
             }
 
             _token = null;
-            _state = new PhoneTestState(PhoneTestStatus.Passed, _expires, _time.GetUtcNow(), family);
+            _state = new PhoneTestState(PhoneTestStatus.Passed, _expires, _time.GetUtcNow(), family, port);
             return true;
         }
     }
@@ -121,7 +145,9 @@ internal sealed class PhoneTest
         var get = HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method);
         var token = path.StartsWith(PhonePrefix, StringComparison.Ordinal) ? path[PhonePrefix.Length..] : null;
         ctx.Response.Headers.CacheControl = "no-store";
-        if (!get || token is null || token.Length != 32 || !token.All(char.IsAsciiHexDigitLower) || !Hit(token, remote, fromHome))
+        // The Host header's port is the outside port the phone asked for: a browser leaves out :443 and sends :10443.
+        var port = ctx.Request.Host.Port ?? 443;
+        if (!get || token is null || token.Length != 32 || !token.All(char.IsAsciiHexDigitLower) || !Hit(token, remote, fromHome, port))
         {
             ctx.Response.StatusCode = StatusCodes.Status404NotFound;
             return;

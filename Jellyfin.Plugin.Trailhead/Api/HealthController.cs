@@ -62,17 +62,64 @@ public class HealthController : ControllerBase
                 return Task.FromResult(Fail(409, ApiCodes.NotSetUp));
             }
 
-            var port = service.ExternalPort();
-            var token = _phone.Create();
-            var url = "https://" + host + (port == 443 ? string.Empty : ":" + port.ToString(CultureInfo.InvariantCulture)) + PhoneTest.PhonePrefix + token.Token;
+            // During the one 10443 try (T33) the link goes to that port, so a pass proves the port and not 443 again.
+            var port = TrialPort() ?? service.ExternalPort();
+            var token = _phone.CreateAt(Origin(host, port));
             Response.Headers.CacheControl = "no-store";
-            return Task.FromResult<IActionResult>(Ok(new { Url = url, token.ExpiresAt }));
+            return Task.FromResult<IActionResult>(Ok(new { token.Url, token.ExpiresAt }));
         });
 
     /// <summary>Where the phone test is.</summary>
     [HttpGet("phone-test")]
     public Task<IActionResult> GetPhoneTest()
-        => Guard(_ => Task.FromResult<IActionResult>(Ok(_phone.State)));
+        => Guard(_ =>
+        {
+            // The live link too, so a page opened later can show it again. Admin only, like POST, which returns it anyway.
+            var s = _phone.State;
+            return Task.FromResult<IActionResult>(Ok(new { s.Status, s.ExpiresAt, s.HitAt, s.Family, s.Port, Url = _phone.CurrentUrl }));
+        });
+
+    /// <summary>The live phone-test link as a QR code (SVG). 404 once it is used up or expired.</summary>
+    [HttpGet("phone-test/qr")]
+    public Task<IActionResult> GetPhoneTestQr()
+        => Guard(_ => Task.FromResult(_phone.CurrentUrl is { } url ? Svg(url) : Fail(404, ApiCodes.NoTestLink)));
+
+    /// <summary>The server's web address as a QR code (SVG), for the status page.</summary>
+    [HttpGet("address/qr")]
+    public Task<IActionResult> GetAddressQr()
+        => Guard(_ =>
+        {
+            var service = _health.Health;
+            var host = service.Hostname();
+            return Task.FromResult(host.Length == 0 ? Fail(409, ApiCodes.NotSetUp) : Svg(Origin(host, service.ExternalPort())));
+        });
+
+    private static string Origin(string host, int port)
+        => "https://" + host + (port == 443 ? string.Empty : ":" + port.ToString(CultureInfo.InvariantCulture));
+
+    // Only text the server made goes in, never a caller's: this isn't a QR service. The SVG is served as an image the
+    // page shows through <img>, where no script in it could run anyway; the headers say so twice.
+    private IActionResult Svg(string text)
+    {
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'";
+        return Content(Wizard.QrSvg.Render(text), "image/svg+xml");
+    }
+
+    // Looked up, not injected, as GET setup does: the phone test works on a host without the runner.
+    private int? TrialPort()
+    {
+        try
+        {
+            return HttpContext.RequestServices.GetService(typeof(Wizard.WizardServices)) is Wizard.WizardServices wizard ? wizard.Runner.TrialPort : null;
+        }
+        catch (Exception e)
+        {
+            _logger.LogInformation("Trailhead's phone test couldn't read the runner ({Error}).", e.GetType().Name);
+            return null;
+        }
+    }
 
     private IActionResult Fail(int status, string code)
         => ErrorReply.Create(Response, UiText.Table, Request.Headers.AcceptLanguage, status, code);

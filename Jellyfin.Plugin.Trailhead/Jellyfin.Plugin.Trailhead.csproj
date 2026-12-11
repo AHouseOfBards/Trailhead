@@ -28,6 +28,14 @@
     <!-- Exact pin: 2.3.0 is the version the T-S1 spike ran inside Jellyfin 12.4 (research/edge-spike.md). Edge uses
          only IHttpForwarder and HttpTransformer from it. Brings System.IO.Hashing, which Jellyfin doesn't ship. -->
     <PackageReference Include="Yarp.ReverseProxy" Version="[2.3.0]" />
+    <!-- Exact pin, MIT. The phone test's QR code is drawn here as SVG (A7 asks for a proven library), so the page
+         needs no script of its own for it and no outside service ever sees the one-time link. -->
+    <PackageReference Include="QRCoder" Version="[1.9.0]" />
+    <!-- QRCoder's net6.0 build lists System.Drawing.Common for its bitmap renderers. Trailhead uses only
+         QRCodeGenerator (the module grid) and writes the SVG itself, so that package and its Windows-only
+         SystemEvents stay out of the folder that ships. -->
+    <PackageReference Include="System.Drawing.Common" Version="6.0.0" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="6.0.0" ExcludeAssets="all" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

@@ -407,9 +407,24 @@ internal sealed class HealthService : IDisposable
             }
         }
 
+        // The listener's reason is a gate code (not_trusted, ...). The activity log is read by people, so it goes in as
+        // words; a code with no words gets the general ones rather than showing itself.
+        if (c.Id == CheckIds.Listener && args.TryGetValue("reason", out var reason))
+        {
+            args["reason"] = GateReasonWords(reason as string);
+        }
+
         var key = "alert." + c.Id + "." + c.Code;
         var text = UiText.English(key, args);
         return text == key ? UiText.English("alert.other") : text;
+    }
+
+    /// <summary>A gate reason code in words, for "turning outside connections away: {reason}".</summary>
+    internal static string GateReasonWords(string? code)
+    {
+        var key = "gate.reason." + (code ?? string.Empty);
+        var words = UiText.English(key);
+        return words == key || string.IsNullOrEmpty(code) ? UiText.English("gate.reason.other") : words;
     }
 
     private string? Hash(IPAddress? address)
