@@ -58,6 +58,8 @@ public sealed class AttentionTests
             BonfirePinLogin = true,
             Sync = SyncOutcome.NameTaken,
             AnonymousRoutes = new[] { "/OtherPlugin/Open" },
+            StillToClose = new[] { "443/TCP" },
+            OtherRouter = true,
         };
 
         var items = Attention.Build(check, NoNotes, 8443, keep: false, facts).Concat(Attention.Build(check, NoNotes, 443, keep: true, facts)).ToList();
@@ -68,6 +70,16 @@ public sealed class AttentionTests
         {
             Assert.True(table.RootElement.TryGetProperty("attention." + id, out _), "missing attention." + id);
         }
+    }
+
+    [Fact]
+    public void Forwards_still_to_close_are_one_item_with_a_try_again_button()
+    {
+        var item = Assert.Single(Attention.Build(null, NoNotes, 443, false, new AttentionFacts { StillToClose = new[] { "5000/UDP", "443/TCP" } }));
+
+        Assert.Equal("forwards_to_close", item.Id);
+        Assert.Equal(AttentionFixes.CloseLeftForwards, item.Fix);
+        Assert.Equal("443/TCP, 5000/UDP", item.Values!["ports"]);
     }
 
     [Fact]

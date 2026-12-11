@@ -116,6 +116,25 @@ public class ExtrasController : ControllerBase
             return Ok(new { Results = results });
         });
 
+    /// <summary>"Try again" for router forwards still to close (a Remove or a closed range the router didn't finish).</summary>
+    [HttpPost("router/close-left")]
+    public Task<IActionResult> CloseLeft()
+        => Guard(async _ =>
+        {
+            if (_wizard.Runner.IsRunning)
+            {
+                return Fail(409, ApiCodes.SetupRunning);
+            }
+
+            // Not the request's token: a release cut off part way is the worse end.
+            var reports = await _wizard.CloseLeftForwardsAsync(CancellationToken.None).ConfigureAwait(false);
+            return Ok(new
+            {
+                Results = reports.Select(r => new { Port = r.Record.ExternalPort, r.Record.Protocol, Outcome = r.Outcome.ToString() }).ToList(),
+                Left = reports.Count(r => r.Outcome is not (Router.ForwardOutcome.Released or Router.ForwardOutcome.LeftAlone)),
+            });
+        });
+
     /// <summary>Trust my proxy, from the status page (T40, T51).</summary>
     [HttpPost("proxy/trust")]
     public Task<IActionResult> TrustProxy()

@@ -13,6 +13,7 @@ internal static class AttentionFixes
     internal const string TrustProxy = "trust_proxy";
     internal const string AllowPublic = "allow_public";
     internal const string CloseOldForwards = "close_old_forwards";
+    internal const string CloseLeftForwards = "close_left_forwards";
 }
 
 /// <summary>
@@ -36,6 +37,12 @@ internal sealed class AttentionFacts
 
     /// <summary>The address sync's last outcome (T52's name_taken reaches the admin; the rest are health's).</summary>
     internal SyncOutcome? Sync { get; init; }
+
+    /// <summary>Router forwards still to close ("443/TCP"): a release the router didn't finish (security review 1 #4).</summary>
+    internal IReadOnlyList<string> StillToClose { get; init; } = Array.Empty<string>();
+
+    /// <summary>The last lease run met a different device than the router a forward was made on, and health doesn't say so.</summary>
+    internal bool OtherRouter { get; init; }
 }
 
 /// <summary>
@@ -127,6 +134,17 @@ internal static class Attention
         if (facts.Sync == SyncOutcome.NameTaken)
         {
             list.Add(new AttentionItem("name_taken", "1"));
+        }
+
+        if (facts.StillToClose.Count > 0)
+        {
+            var ports = string.Join(", ", facts.StillToClose.Order(StringComparer.Ordinal));
+            list.Add(new AttentionItem("forwards_to_close", Hash(ports), AttentionFixes.CloseLeftForwards, new Dictionary<string, string> { ["ports"] = ports }));
+        }
+
+        if (facts.OtherRouter)
+        {
+            list.Add(new AttentionItem("other_router", "1"));
         }
 
         if (facts.Hairpin is not null)

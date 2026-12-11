@@ -330,6 +330,13 @@ public sealed class WizardServices : IHostedService, IDisposable
     /// <summary>For tests: the router's close of old forwards.</summary>
     internal Func<IReadOnlyList<OldForward>, CancellationToken, Task<IReadOnlyList<OldForwardResult>>>? CloseOldOverride { get; init; }
 
+    /// <summary>For tests: the router's release of the forwards still to close.</summary>
+    internal Func<CancellationToken, Task<IReadOnlyList<ForwardReport>>>? CloseLeftOverride { get; init; }
+
+    /// <summary>"Try again" for forwards still to close: releases only those, each only on its own router.</summary>
+    internal Task<IReadOnlyList<ForwardReport>> CloseLeftForwardsAsync(CancellationToken ct)
+        => CloseLeftOverride is { } fake ? fake(ct) : _services!.GetRequiredService<RouterServices>().Mapper.ReleaseLeftAsync(ct);
+
     /// <summary>
     /// "Close these" (T51): removes the old forwards of Jellyfin's own ports that the check listed, and no others. The
     /// list comes from setup's own record, never from the request, so the page can't name a mapping to delete. What
@@ -443,6 +450,7 @@ public sealed class WizardServices : IHostedService, IDisposable
         var health = sp.GetRequiredService<HealthServices>();
         var ports = sp.GetRequiredService<PortTable>();
         var network = sp.GetRequiredService<JellyfinNetwork>();
+        var router = sp.GetRequiredService<RouterServices>();
         return new StatusInputs
         {
             Config = ConfigGate.Read,
@@ -470,6 +478,11 @@ public sealed class WizardServices : IHostedService, IDisposable
                 BonfirePinLogin = bonfirePinLogin,
                 Hairpin = health.Health.Last?.Hairpin,
                 Sync = health.Sync.Last?.Outcome,
+                StillToClose = router.RecordedForwards().Where(f => f.State == ForwardStates.Closing).Select(f => f.ExternalPort.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + f.Protocol).ToList(),
+
+                // Trailhead's own working forward meeting another device is health's to report; this is for the rest.
+                OtherRouter = router.LastRun?.Forwards.Any(r => r.Outcome == ForwardOutcome.OtherRouter
+                    && !(r.Record.Owner == Router.RouterMapper.TrailheadOwner && r.Record.State != ForwardStates.Closing)) == true,
             },
         };
     }
