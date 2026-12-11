@@ -1,4 +1,4 @@
-<div id="trailheadPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-select" data-controller="__plugin/trailhead.js">
+<div id="trailheadPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-select,emby-checkbox" data-controller="__plugin/trailhead.js">
 <style>
     /* Jellyfin's own classes carry the theme. These few colours are ours: good, bad and warn text. Each pair is at
        least 4.5:1 on its theme's background (dark #101010 and paper #202020, light #f2f2f2 and #e8e8e8, appletv
@@ -24,6 +24,15 @@
     #trailheadPage .th-line p { margin: 0; }
     #trailheadPage .th-row { display: flex; flex-wrap: wrap; gap: 0.5em; margin: 1em 0; }
     #trailheadPage .th-steps { margin: 0 0 1em 1.5em; padding: 0; }
+    #trailheadPage .th-list { margin: 0.5em 0 1em 1.5em; padding: 0; }
+    #trailheadPage .th-list li { margin: 0.25em 0; }
+    #trailheadPage .th-box { border: 1px solid rgba(128, 128, 128, 0.4); border-radius: 4px; padding: 0.75em 1em; margin: 1em 0; }
+    #trailheadPage .th-box h3, #trailheadPage .th-box h4 { margin-top: 0.25em; }
+    #trailheadPage .th-code { font-family: monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.5em 0; padding: 0.5em; background: rgba(128, 128, 128, 0.15); border-radius: 4px; }
+    #trailheadPage .th-qr { display: block; width: 220px; max-width: 100%; height: auto; margin: 0.5em 0; background: #fff; }
+    #trailheadPage .th-address { font-size: 1.2em; font-weight: 600; overflow-wrap: anywhere; margin: 0; }
+    #trailheadPage .th-check-line { display: flex; align-items: center; gap: 0.5em; margin: 0.5em 0; }
+    #trailheadPage .th-muted { opacity: 0.8; }
     #trailheadPage [hidden] { display: none !important; }
     #trailheadPage h3:focus { outline: none; }
     #trailheadPage h3:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
@@ -33,6 +42,12 @@
         <h2 class="sectionTitle" data-i18n="page.title">Trailhead</h2>
         <p id="th-loading" role="status" data-i18n="page.loading">Loading</p>
         <p id="th-status" class="th-status" role="status" hidden></p>
+
+        <section id="th-intro" class="th-box" hidden>
+            <p data-i18n="intro.line1">Trailhead gets your server a free web address and a certificate for it, so apps and browsers can reach Jellyfin from outside your home.</p>
+            <p data-i18n="intro.line2">To do that it opens one port on your router and changes a few of Jellyfin's network settings.</p>
+            <p data-i18n="intro.line3">Remove undoes all of it.</p>
+        </section>
 
         <div id="th-done-key" class="th-line" hidden>
             <p data-i18n="dynuKey.saved">Dynu key saved.</p>
@@ -52,7 +67,7 @@
             <ol class="th-steps">
                 <li data-i18n="dynuKey.step1">Create a Dynu account and confirm the email.</li>
                 <li data-i18n="dynuKey.step2">Open API Credentials in Dynu.</li>
-                <li data-i18n="dynuKey.step3">Copy the API key.</li>
+                <li data-i18n="dynuKey.step3">Copy the API Key (not the OAuth2 values).</li>
                 <li data-i18n="dynuKey.step4">Paste it here.</li>
             </ol>
             <div class="th-row">
@@ -83,6 +98,7 @@
                 <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="th-label" data-i18n="name.labelLabel">Name</label>
                     <input id="th-label" is="emby-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="63" />
+                    <div class="fieldDescription" data-i18n="name.public">The name is public. Don't use your own name or address.</div>
                 </div>
                 <div class="selectContainer">
                     <label class="selectLabel" for="th-parent" data-i18n="name.parentLabel">Ending</label>
@@ -121,6 +137,230 @@
                     <a id="th-panel-link" target="_blank" rel="noopener noreferrer" data-i18n="dynuKey.openLink">Open Dynu here</a>
                 </p>
             </div>
+        </section>
+
+        <section id="th-interrupted" class="th-box" hidden>
+            <h3 id="th-heading-interrupted" class="sectionTitle" tabindex="-1" data-i18n="setup.interruptedHeading">Setup didn't finish</h3>
+            <p id="th-interrupted-text"></p>
+            <div class="th-row">
+                <button id="th-continue-setup" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="setup.continue">Continue</span></button>
+                <button id="th-remove-instead" is="emby-button" type="button" class="raised emby-button"><span data-i18n="setup.removeInstead">Remove what was set up</span></button>
+            </div>
+        </section>
+
+        <section id="th-step-start" hidden>
+            <h3 id="th-heading-start" class="sectionTitle" tabindex="-1" data-i18n="setup.startHeading">Remote access</h3>
+            <p data-i18n="setup.startText">Next, Trailhead checks your network, gets the certificate, sets Jellyfin up and asks your router to forward one port. Jellyfin restarts once along the way.</p>
+            <div class="checkboxContainer">
+                <label for="th-router-later">
+                    <input id="th-router-later" is="emby-checkbox" type="checkbox" />
+                    <span data-i18n="setup.routerLaterLabel">Leave the router for later. Until then it works at home only.</span>
+                </label>
+            </div>
+            <div class="th-row">
+                <button id="th-start" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="setup.start">Set up remote access</span></button>
+            </div>
+        </section>
+
+        <section id="th-step-run" hidden>
+            <h3 id="th-heading-run" class="sectionTitle" tabindex="-1" data-i18n="setup.runHeading">Setting up</h3>
+            <ol id="th-run-list" class="th-list"></ol>
+            <p id="th-run-now" role="status"></p>
+            <p id="th-cert-progress" class="th-muted" role="status" hidden></p>
+        </section>
+
+        <section id="th-findings" class="th-box" hidden>
+            <h3 class="sectionTitle" data-i18n="check.heading">What the check found</h3>
+            <ul id="th-findings-list" class="th-list"></ul>
+        </section>
+
+        <div id="th-public" class="th-box" hidden>
+            <h4 data-i18n="public.heading">Windows firewall</h4>
+            <p data-i18n="public.text">Windows treats this network as public, so its firewall blocks Trailhead's port, even from your home devices.</p>
+            <p class="th-muted" data-i18n="public.what">This adds one firewall rule for public networks too, for Jellyfin and Trailhead's one port only. Remove deletes it.</p>
+            <div class="th-row">
+                <button id="th-allow-public" is="emby-button" type="button" class="raised emby-button"><span data-i18n="public.allow">Allow Trailhead on this network</span></button>
+            </div>
+            <p id="th-public-result" role="status" hidden></p>
+            <div id="th-public-manual" hidden>
+                <p data-i18n="public.command">Trailhead can't change the firewall itself. Run this once in a command prompt opened as administrator:</p>
+                <pre id="th-public-command" class="th-code"></pre>
+                <button id="th-public-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+            </div>
+        </div>
+
+        <section id="th-q-proxy" class="th-box" hidden>
+            <h3 id="th-heading-proxy" class="sectionTitle" tabindex="-1" data-i18n="question.proxy">This server already seems to have a reverse proxy.</h3>
+            <ul id="th-proxy-signs" class="th-list"></ul>
+            <p data-i18n="question.proxy.keepHint">Trailhead leaves your proxy, your router and Jellyfin's network settings alone, and still helps with the name and the certificate.</p>
+            <p id="th-proxy-trust-hint" hidden data-i18n="question.proxy.trustHint">Your proxy sends its traffic from an address Jellyfin doesn't trust, so everyone counts as home: no remote bitrate limit. This adds that address to Known proxies and restarts Jellyfin.</p>
+            <div class="th-row">
+                <button id="th-proxy-keep" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="question.proxy.keep">Keep my proxy</span></button>
+                <button id="th-proxy-trust" is="emby-button" type="button" class="raised emby-button" hidden><span data-i18n="question.proxy.trust">Trust my proxy</span></button>
+                <button id="th-proxy-full" is="emby-button" type="button" class="raised emby-button"><span data-i18n="question.proxy.full">Use Trailhead instead</span></button>
+            </div>
+        </section>
+
+        <section id="th-q-admin" class="th-box" hidden>
+            <h3 id="th-heading-admin" class="sectionTitle th-warn" tabindex="-1" data-i18n="question.admin_warning.heading">An administrator has no password</h3>
+            <p data-i18n="question.admin_warning">An administrator account has no password. Once Jellyfin is reachable from outside, anyone could sign in as it. Set a password in Dashboard, Users.</p>
+            <div class="th-row">
+                <button id="th-admin-ok" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="question.admin_warning.ok">I've seen this</span></button>
+            </div>
+        </section>
+
+        <section id="th-q-docker" class="th-box" hidden>
+            <h3 id="th-heading-docker" class="sectionTitle" tabindex="-1" data-i18n="question.docker_subnet">Jellyfin runs in Docker, so it can't see your home network. Which addresses are home?</h3>
+            <form id="th-docker-form" autocomplete="off">
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="th-docker-subnet" data-i18n="question.docker_subnet.label">Home network</label>
+                    <input id="th-docker-subnet" is="emby-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="18" placeholder="192.168.1.0/24" />
+                    <div class="fieldDescription" data-i18n="question.docker_subnet.hint">Every other address counts as remote. A second home network you use would count as remote too.</div>
+                </div>
+                <div class="th-row">
+                    <button id="th-docker-save" is="emby-button" type="submit" class="raised button-submit emby-button"><span data-i18n="question.docker_subnet.save">Use this</span></button>
+                    <button id="th-docker-skip" is="emby-button" type="button" class="raised emby-button"><span data-i18n="question.docker_subnet.none">Skip</span></button>
+                </div>
+            </form>
+        </section>
+
+        <section id="th-restart" class="th-box" hidden>
+            <h3 id="th-heading-restart" class="sectionTitle" tabindex="-1" data-i18n="setup.restart.now">Jellyfin restarts now. This takes about a minute.</h3>
+            <div id="th-restart-live" hidden>
+                <p data-i18n="setup.restart.live">These will pause while Jellyfin restarts:</p>
+                <ul id="th-restart-list" class="th-list"></ul>
+            </div>
+            <p class="th-muted" data-i18n="setup.restart.sso">Single sign-on plugins may send people to the wrong page until the restart is done.</p>
+            <p id="th-restart-wait" role="status"></p>
+        </section>
+
+        <section id="th-stopped" class="th-box" hidden>
+            <h3 id="th-heading-stopped" class="sectionTitle th-bad" tabindex="-1" data-i18n="end.stopped">Setup stopped.</h3>
+            <p id="th-stopped-text"></p>
+            <p id="th-stopped-detail" hidden></p>
+            <div class="th-row">
+                <button id="th-stopped-retry" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="setup.continue">Continue</span></button>
+                <button id="th-stopped-remove" is="emby-button" type="button" class="raised emby-button"><span data-i18n="setup.removeInstead">Remove what was set up</span></button>
+            </div>
+        </section>
+
+        <section id="th-status-page" hidden>
+            <h3 id="th-heading-status" class="sectionTitle" tabindex="-1" data-i18n="statusPage.heading">Remote access</h3>
+            <p id="th-end" class="th-status"></p>
+            <p id="th-end-reason" hidden></p>
+
+            <div id="th-address-box" hidden>
+                <p id="th-address" class="th-address"></p>
+                <div class="th-row">
+                    <button id="th-address-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+                    <a id="th-address-open" is="emby-linkbutton" class="raised emby-button" target="_blank" rel="noopener noreferrer" data-i18n="statusPage.open">Open</a>
+                    <button id="th-address-qr-show" is="emby-button" type="button" class="raised emby-button"><span data-i18n="statusPage.showQr">Show QR code</span></button>
+                </div>
+                <img id="th-address-qr" class="th-qr" alt="" hidden />
+            </div>
+
+            <div class="th-check-line">
+                <p id="th-checked" role="status"></p>
+                <button id="th-run-checks" is="emby-button" type="button" class="raised emby-button"><span data-i18n="statusPage.runChecks">Run checks now</span></button>
+            </div>
+            <p id="th-cert"></p>
+
+            <div id="th-finish-router-box" hidden>
+                <button id="th-finish-router" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="statusPage.finishRouter">Set up the router now</span></button>
+            </div>
+
+            <div id="th-problems" hidden>
+                <ul id="th-problems-list" class="th-list"></ul>
+            </div>
+
+            <div id="th-phone" class="th-box" hidden>
+                <h4 id="th-heading-phone" class="sectionTitle" tabindex="-1" data-i18n="phone.heading">Test from your phone</h4>
+                <p data-i18n="phone.how">Turn Wi-Fi off on your phone, then scan this code or open the link. The page here shows the result.</p>
+                <div class="th-row">
+                    <button id="th-phone-start" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="phone.start">Make a test link</span></button>
+                </div>
+                <div id="th-phone-box" hidden>
+                    <img id="th-phone-qr" class="th-qr" alt="" />
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="th-phone-url" data-i18n="phone.link">Test link</label>
+                        <input id="th-phone-url" is="emby-input" type="text" readonly />
+                    </div>
+                    <div class="th-row">
+                        <button id="th-phone-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+                    </div>
+                </div>
+                <p id="th-phone-state" role="status" hidden></p>
+                <div class="th-row">
+                    <button id="th-phone-new" is="emby-button" type="button" class="raised emby-button" hidden><span data-i18n="phone.newLink">Make a new link</span></button>
+                    <button id="th-phone-failed" is="emby-button" type="button" class="raised emby-button" hidden><span data-i18n="phone.didntWork">It didn't work from my phone</span></button>
+                </div>
+            </div>
+
+            <div id="th-warnings" hidden>
+                <h4 class="sectionTitle" data-i18n="statusPage.warnings">Worth knowing</h4>
+                <ul id="th-warnings-list" class="th-list"></ul>
+            </div>
+
+            <div id="th-drift" class="th-box" hidden>
+                <h4 class="sectionTitle" data-i18n="drift.heading">Changed since setup</h4>
+                <ul id="th-drift-list" class="th-list"></ul>
+            </div>
+
+            <div id="th-journal" class="th-box" hidden>
+                <p class="th-bad" data-i18n="journal.damaged">Trailhead's record of what it changed couldn't be read, so Remove may not be able to put everything back. A copy of the damaged file is kept next to it.</p>
+                <button id="th-journal-ack" is="emby-button" type="button" class="raised emby-button"><span data-i18n="journal.acknowledge">I've seen this</span></button>
+            </div>
+
+            <div id="th-router" class="th-box" hidden>
+                <h4 class="sectionTitle" data-i18n="router.values">Your router settings</h4>
+                <p id="th-router-text"></p>
+                <ul id="th-router-values" class="th-list"></ul>
+                <p data-i18n="router.reservation">Give this server a fixed address on your router (a DHCP reservation), so the forward keeps working.</p>
+                <p class="th-muted" data-i18n="router.keep">Keep these for when the router is replaced or reset.</p>
+                <button id="th-router-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+            </div>
+
+            <div id="th-docker" class="th-box" hidden>
+                <p data-i18n="router.docker">Publish the port in your compose file:</p>
+                <pre id="th-docker-ports" class="th-code"></pre>
+                <button id="th-docker-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+                <p class="th-muted" data-i18n="router.docker.hostNetwork">From inside Docker's own network Trailhead can't ask the router to forward the port, so add the forward on the router by hand. Host networking would let Trailhead ask the router itself, but it also gives the container all of the host's network.</p>
+            </div>
+
+            <div id="th-firewall" class="th-box" hidden>
+                <p data-i18n="firewall.Manual">Run this once as administrator to let the port in:</p>
+                <pre id="th-firewall-command" class="th-code"></pre>
+                <button id="th-firewall-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+            </div>
+
+            <p class="th-muted" data-i18n="statusPage.public">Your name is public now: every certificate is listed in public logs, and scanners find new names within minutes. That's why Trailhead only opens the port once its checks pass.</p>
+
+            <div class="th-row">
+                <button id="th-remove-open" is="emby-button" type="button" class="raised emby-button"><span data-i18n="remove.open">Remove</span></button>
+            </div>
+        </section>
+
+        <section id="th-remove" class="th-box" hidden>
+            <h3 id="th-heading-remove" class="sectionTitle" tabindex="-1" data-i18n="remove.heading">Remove</h3>
+            <p data-i18n="remove.intro">Remove takes away everything Trailhead set up:</p>
+            <ul id="th-remove-list" class="th-list"></ul>
+            <div id="th-remove-settings-box" hidden>
+                <p data-i18n="remove.settings">Jellyfin settings to put back. Tick any to keep as they are now.</p>
+                <div id="th-remove-settings"></div>
+            </div>
+            <div class="checkboxContainer" id="th-remove-cert-box" hidden>
+                <label for="th-remove-cert">
+                    <input id="th-remove-cert" is="emby-checkbox" type="checkbox" checked />
+                    <span data-i18n="remove.certificate">Delete the certificate</span>
+                </label>
+            </div>
+            <p id="th-remove-name"></p>
+            <p id="th-remove-restart" data-i18n="remove.restart">Jellyfin restarts afterwards so it stops trusting Trailhead.</p>
+            <div class="th-row">
+                <button id="th-remove-go" is="emby-button" type="button" class="raised emby-button button-delete"><span data-i18n="remove.go">Remove now</span></button>
+                <button id="th-remove-cancel" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.cancel">Cancel</span></button>
+            </div>
+            <ul id="th-remove-result" class="th-list" role="status" hidden></ul>
         </section>
     </div>
 </div>

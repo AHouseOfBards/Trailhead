@@ -129,7 +129,8 @@ internal sealed class FirewallFile
 
 /// <summary>
 /// The commands, built as argument lists (T27, §4). Windows: <c>netsh advfirewall firewall</c>, inbound TCP, scoped to
-/// Jellyfin's program and the port, profiles Private and Domain only (a Public network is reported, T35, not opened).
+/// Jellyfin's program and the port, profiles Private and Domain (a Public network is reported, T35, and gets its own
+/// rule only when the admin presses "Allow Trailhead on this network", T47).
 /// Linux: ufw (the rule carries the name as its comment) or firewalld (a port has no name there, so the name lives
 /// only in Trailhead's list, and a port that was already open is never recorded as ours).
 /// </summary>
@@ -159,11 +160,20 @@ internal static partial class FirewallCommands
 
     internal static string Netsh(string systemDirectory) => Path.Combine(systemDirectory, "netsh.exe");
 
-    internal static CommandLine WindowsAdd(string netsh, string name, int port, string program) => new(netsh, new[]
+    /// <summary>The profiles Trailhead's usual rule covers.</summary>
+    internal const string PrivateProfiles = "private,domain";
+
+    /// <summary>
+    /// T47: the admin pressed "Allow Trailhead on this network" on a network Windows calls Public. A separate rule, so
+    /// the usual one never widens by itself and Remove deletes each by its own name.
+    /// </summary>
+    internal const string PublicProfile = "public";
+
+    internal static CommandLine WindowsAdd(string netsh, string name, int port, string program, string profiles = PrivateProfiles) => new(netsh, new[]
     {
         "advfirewall", "firewall", "add", "rule",
         "name=" + name, "dir=in", "action=allow", "protocol=TCP", "localport=" + Port(port), "program=" + program,
-        "profile=private,domain", "enable=yes",
+        "profile=" + Profiles(profiles), "enable=yes",
     });
 
     internal static CommandLine WindowsDelete(string netsh, string name, int port, string program) => new(netsh, new[]
@@ -193,10 +203,10 @@ internal static partial class FirewallCommands
     };
 
     /// <summary>The command an admin types, as one line. Windows: in an administrator prompt. Linux: with sudo.</summary>
-    internal static string ForAdmin(string kind, bool add, string name, int port, string program) => kind switch
+    internal static string ForAdmin(string kind, bool add, string name, int port, string program, string profiles = PrivateProfiles) => kind switch
     {
         FirewallKinds.Netsh => add
-            ? $"netsh advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol=TCP localport={Port(port)} program=\"{program}\" profile=private,domain enable=yes"
+            ? $"netsh advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol=TCP localport={Port(port)} program=\"{program}\" profile={Profiles(profiles)} enable=yes"
             : $"netsh advfirewall firewall delete rule name=\"{name}\" dir=in protocol=TCP localport={Port(port)} program=\"{program}\"",
         FirewallKinds.Ufw => add
             ? $"sudo ufw allow {Port(port)}/tcp comment '{name}'"
@@ -218,6 +228,11 @@ internal static partial class FirewallCommands
         text.Append("  - \"").Append(Port(port)).Append(':').Append(Port(port)).Append("\"\n");
         return text.ToString();
     }
+
+    // Only the two values above: a profile list is never built from anything else.
+    private static string Profiles(string profiles) => profiles is PrivateProfiles or PublicProfile
+        ? profiles
+        : throw new ArgumentException("Not a profile list Trailhead uses.", nameof(profiles));
 
     private static string Port(int port) => port is >= 1 and <= 65535
         ? port.ToString(CultureInfo.InvariantCulture)
@@ -353,6 +368,41 @@ internal sealed class HostFirewall
         }
     }
 
+    /// <summary>
+    /// T47: adds Trailhead's rule for the Public profile too, as its own rule <c>Trailhead &lt;id&gt;</c>, for Jellyfin's
+    /// program and <paramref name="port"/> only. Windows only, and only when the admin pressed the button: a Public
+    /// network is never opened silently (T35). Not elevated: the one command, recorded as shown.
+    /// </summary>
+    internal async Task<FirewallResult> OpenOnPublicAsync(string id, int port, CancellationToken ct)
+    {
+        FirewallCommands.CheckId(id);
+        var name = FirewallCommands.RuleName(id);
+        var env = _environment();
+        if (env.InDocker || env.Os != HostOs.Windows || env.Tool is not { } netsh)
+        {
+            return new FirewallResult(FirewallOutcome.NothingNeeded, name);
+        }
+
+        FirewallCommands.CheckProgram(env.ProgramPath);
+        if (await SucceedsAsync(FirewallCommands.WindowsShow(netsh, name), ct).ConfigureAwait(false))
+        {
+            Put(new FirewallRecord(id, name, FirewallKinds.Netsh, port, "TCP", env.ProgramPath, "active", Now));
+            return new FirewallResult(FirewallOutcome.Added, name);
+        }
+
+        if (!env.Privilege.Elevated)
+        {
+            Put(new FirewallRecord(id, name, FirewallKinds.Netsh, port, "TCP", env.ProgramPath, "shown", Now));
+            return new FirewallResult(FirewallOutcome.Manual, name, FirewallCommands.ForAdmin(FirewallKinds.Netsh, true, name, port, env.ProgramPath, FirewallCommands.PublicProfile));
+        }
+
+        return await AddAsync(
+            new FirewallRecord(id, name, FirewallKinds.Netsh, port, "TCP", env.ProgramPath, "pending", Now),
+            new[] { FirewallCommands.WindowsAdd(netsh, name, port, env.ProgramPath, FirewallCommands.PublicProfile) },
+            ct,
+            FirewallCommands.PublicProfile).ConfigureAwait(false);
+    }
+
     /// <summary>Removes one recorded rule. Without the right to, returns the one command and keeps the record.</summary>
     internal async Task<FirewallResult> CloseAsync(string id, CancellationToken ct)
     {
@@ -414,7 +464,7 @@ internal sealed class HostFirewall
         return results;
     }
 
-    private async Task<FirewallResult> AddAsync(FirewallRecord pending, IReadOnlyList<CommandLine> commands, CancellationToken ct)
+    private async Task<FirewallResult> AddAsync(FirewallRecord pending, IReadOnlyList<CommandLine> commands, CancellationToken ct, string profiles = FirewallCommands.PrivateProfiles)
     {
         // Recorded first: if Jellyfin stops mid-way, Remove still knows to look for it.
         Put(pending);
@@ -436,7 +486,7 @@ internal sealed class HostFirewall
             {
                 Forget(pending);
                 _logger.LogWarning("Trailhead couldn't add the firewall rule {Name} (exit code {Code}).", pending.Name, result.ExitCode);
-                return new FirewallResult(FirewallOutcome.Failed, pending.Name, FirewallCommands.ForAdmin(pending.Kind, true, pending.Name, pending.Port, pending.Program));
+                return new FirewallResult(FirewallOutcome.Failed, pending.Name, FirewallCommands.ForAdmin(pending.Kind, true, pending.Name, pending.Port, pending.Program, profiles));
             }
         }
 

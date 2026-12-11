@@ -21,16 +21,72 @@ export const CHECK_DELAY_MS = 600;
 export const POPUP_POLL_MS = 1000;
 export const MAX_ALTERNATIVES = 3;
 
+// How often the page asks again while setup runs, while Jellyfin restarts, and while the phone test waits.
+export const POLL_MS = 2000;
+export const RESTART_POLL_MS = 3000;
+export const PHONE_POLL_MS = 3000;
+// After this many restart polls (about three minutes) the page says Jellyfin is slow to come back, and keeps asking.
+export const RESTART_SLOW_POLLS = 60;
+// Once Jellyfin answers again, the run it continues by itself (T29) starts a moment later. Until it has had this many
+// answers to do so, an idle, unfinished setup is still "restarting" and not "interrupted".
+export const RESUME_GRACE_POLLS = 5;
+
+// The runner's steps in order (Settings/SetupProgress.cs SetupStep, after Key and Name).
+export const STEP_ORDER = Object.freeze(['Check', 'AdminWarning', 'Certificate', 'JellyfinSettings', 'Restart', 'Gate', 'Router', 'OutsideCheck']);
+
+// Edge/PhoneTest.cs PhoneTestStatus, for a server that sends the enum as a number.
+export const PHONE_STATUSES = Object.freeze(['None', 'Waiting', 'FromHome', 'Passed', 'Expired']);
+
 // Every element the script looks up by id. tests/web/page.test.js checks that each is in the HTML.
 export const IDS = Object.freeze([
     'th-loading', 'th-status', 'th-done-key', 'th-change-key', 'th-done-name', 'th-done-name-text', 'th-change-name',
-    'th-notice', 'th-error',
+    'th-notice', 'th-error', 'th-intro',
     'th-step-dynu', 'th-heading-dynu', 'th-reenter', 'th-dynu-create', 'th-dynu-have', 'th-dynu-blocked', 'th-dynu-link',
     'th-dynu-wait', 'th-key-form', 'th-key', 'th-key-save', 'th-key-cancel',
     'th-step-name', 'th-heading-name', 'th-rename-note', 'th-name-form', 'th-label', 'th-parent', 'th-check',
     'th-continue', 'th-name-cancel', 'th-result', 'th-result-text', 'th-alts', 'th-alt-buttons', 'th-full',
-    'th-full-name', 'th-copy', 'th-add-open', 'th-recheck', 'th-panel', 'th-panel-open', 'th-panel-blocked', 'th-panel-link'
+    'th-full-name', 'th-copy', 'th-add-open', 'th-recheck', 'th-panel', 'th-panel-open', 'th-panel-blocked', 'th-panel-link',
+    'th-interrupted', 'th-heading-interrupted', 'th-interrupted-text', 'th-continue-setup', 'th-remove-instead',
+    'th-step-start', 'th-heading-start', 'th-router-later', 'th-start',
+    'th-step-run', 'th-heading-run', 'th-run-list', 'th-run-now', 'th-cert-progress',
+    'th-findings', 'th-findings-list',
+    'th-public', 'th-allow-public', 'th-public-result', 'th-public-manual', 'th-public-command', 'th-public-copy',
+    'th-q-proxy', 'th-heading-proxy', 'th-proxy-signs', 'th-proxy-trust-hint', 'th-proxy-keep', 'th-proxy-trust', 'th-proxy-full',
+    'th-q-admin', 'th-heading-admin', 'th-admin-ok',
+    'th-q-docker', 'th-heading-docker', 'th-docker-form', 'th-docker-subnet', 'th-docker-save', 'th-docker-skip',
+    'th-restart', 'th-heading-restart', 'th-restart-live', 'th-restart-list', 'th-restart-wait',
+    'th-stopped', 'th-heading-stopped', 'th-stopped-text', 'th-stopped-detail', 'th-stopped-retry', 'th-stopped-remove',
+    'th-status-page', 'th-heading-status', 'th-end', 'th-end-reason', 'th-address-box', 'th-address', 'th-address-copy',
+    'th-address-open', 'th-address-qr-show', 'th-address-qr', 'th-checked', 'th-run-checks', 'th-cert',
+    'th-finish-router-box', 'th-finish-router', 'th-problems', 'th-problems-list',
+    'th-phone', 'th-heading-phone', 'th-phone-start', 'th-phone-box', 'th-phone-qr', 'th-phone-url', 'th-phone-copy',
+    'th-phone-state', 'th-phone-new', 'th-phone-failed',
+    'th-warnings', 'th-warnings-list', 'th-drift', 'th-drift-list', 'th-journal', 'th-journal-ack',
+    'th-router', 'th-router-text', 'th-router-values', 'th-router-copy',
+    'th-docker', 'th-docker-ports', 'th-docker-copy', 'th-firewall', 'th-firewall-command', 'th-firewall-copy',
+    'th-remove-open',
+    'th-remove', 'th-heading-remove', 'th-remove-list', 'th-remove-settings-box', 'th-remove-settings', 'th-remove-cert-box',
+    'th-remove-cert', 'th-remove-name', 'th-remove-restart', 'th-remove-go', 'th-remove-cancel', 'th-remove-result'
 ]);
+
+// The section each phase shows, and the heading that takes focus when the phase starts.
+const PHASE_SECTIONS = Object.freeze({
+    dynu: ['th-step-dynu', 'th-heading-dynu'],
+    name: ['th-step-name', 'th-heading-name'],
+    start: ['th-step-start', 'th-heading-start'],
+    run: ['th-step-run', 'th-heading-run'],
+    restart: ['th-restart', 'th-heading-restart'],
+    interrupted: ['th-interrupted', 'th-heading-interrupted'],
+    stopped: ['th-stopped', 'th-heading-stopped'],
+    status: ['th-status-page', 'th-heading-status'],
+    remove: ['th-remove', 'th-heading-remove']
+});
+
+const QUESTION_SECTIONS = Object.freeze({
+    proxy: ['th-q-proxy', 'th-heading-proxy'],
+    admin_warning: ['th-q-admin', 'th-heading-admin'],
+    docker_subnet: ['th-q-docker', 'th-heading-docker']
+});
 
 // Used only when the strings couldn't be loaded: the page's own markup already holds English for the fixed text, and
 // this covers the sentences the script writes. One sentence for every key, so a raw key never reaches the screen.
@@ -40,7 +96,7 @@ export const FALLBACK = Object.freeze({
 });
 
 const ERROR_CODES = ['dynu_key_invalid', 'dynu_key_rejected', 'dynu_key_missing', 'dynu_unavailable', 'rate_limited',
-    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'answer_too_late', 'not_found', 'internal'];
+    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'answer_too_late', 'not_found', 'no_test_link', 'no_listener', 'internal'];
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -222,6 +278,142 @@ export function parentOf(fullName) {
     return dot > 0 ? s.slice(dot + 1) : '';
 }
 
+/**
+ * Which part of the wizard shows once the key and the name are saved, from GET setup and what the page is doing
+ * (ui.removing: the Remove panel is open; ui.restartWait: Jellyfin is restarting and the page waits for it). Before
+ * that it is viewFor's 'dynu' or 'name'.
+ */
+export function phaseFor(state, ui) {
+    const s = state || {};
+    const flags = ui || {};
+    const v = viewFor(s, flags);
+    if (v.step !== 'done') { return v.step; }
+    if (flags.removing) { return 'remove'; }
+    if (flags.restartWait) { return 'restart'; }
+    const r = s.Runner || {};
+    if (r.State === 'restarting') { return 'restart'; }
+    if (r.State === 'running') { return 'run'; }
+    if (r.State === 'waiting') { return 'question'; }
+    if (s.Interrupted) { return 'interrupted'; }
+    const o = r.Outcome;
+    if (o && o.State === 'stopped') { return 'stopped'; }
+    if (o && o.State) { return 'status'; }
+    return 'start';
+}
+
+/** A runner reason ("gate_closed:not_trusted") as its code and its detail. */
+export function reasonParts(reason) {
+    const s = String(reason || '');
+    const colon = s.indexOf(':');
+    return colon < 0 ? { code: s, detail: '' } : { code: s.slice(0, colon), detail: s.slice(colon + 1) };
+}
+
+/** The string keys for a stop: the reason, and the detail's own words when it has any (never the raw detail). */
+export function stopKeys(reason) {
+    const p = reasonParts(reason);
+    let detail = '';
+    if (p.detail && p.code === 'gate_closed') { detail = 'gate.reason.' + p.detail; }
+    if (p.detail && p.code === 'settings_failed') { detail = 'settingProblem.' + p.detail; }
+    return { key: 'stop.' + (p.code || 'failed'), detail: detail, cgnat: p.code === 'cgnat' };
+}
+
+/** The end state for the status page: its key, tone, and the key saying why when it isn't working. */
+export function endFor(status) {
+    const s = status || {};
+    const reason = s.EndReason ? 'home.' + s.EndReason : '';
+    if (s.Overall === 'problem') {
+        return { key: 'end.problem', tone: 'bad', reason: s.EndState === 'works_at_home' ? reason : '' };
+    }
+    switch (s.EndState) {
+        case 'working': return { key: 'end.working', tone: 'good', reason: '' };
+        case 'proxy_kept': return { key: 'end.proxy_kept', tone: 'good', reason: '' };
+        case 'works_at_home': return { key: 'end.works_at_home', tone: 'warn', reason: reason };
+        default: return { key: 'end.stopped', tone: 'bad', reason: '' };
+    }
+}
+
+/** What the network check found, in plain words: a list of { key, args }. */
+export function findingsFor(check) {
+    const c = check || {};
+    const list = [];
+    if (c.Nat === 'DoubleNat') { list.push({ key: 'check.double_nat', args: {} }); }
+    if (c.WindowsProfile === 'Public') { list.push({ key: 'check.windows_public', args: {} }); }
+    const held = (c.Ports || []).filter(function (p) { return p.Port === 8443 && !p.Free; })[0];
+    if (held) {
+        list.push(held.Holder ? { key: 'check.port_held', args: { holder: held.Holder } } : { key: 'check.port_held_unknown', args: {} });
+    }
+    // T46: with no router answering, the forward is added by hand. The page never asks anyone to change UPnP.
+    if (c.Router && c.Router !== 'Found' && c.Container !== 'Bridge') { list.push({ key: 'check.no_router', args: {} }); }
+    return list;
+}
+
+/** How long ago the last health run was, as a key and its count. */
+export function ageFor(seconds) {
+    if (seconds === null || seconds === undefined || seconds < 0) { return { key: 'statusPage.never', args: {} }; }
+    if (seconds < 60) { return { key: 'statusPage.checkedJustNow', args: {} }; }
+    if (seconds < 3600) { return { key: 'statusPage.checkedMinutes', args: { count: Math.floor(seconds / 60) } }; }
+    if (seconds < 86400) { return { key: 'statusPage.checkedHours', args: { count: Math.floor(seconds / 3600) } }; }
+    return { key: 'statusPage.checkedDays', args: { count: Math.floor(seconds / 86400) } };
+}
+
+/** The phone test's status by name, whether the server sent the enum as a name or a number. */
+export function phoneStatus(value) {
+    if (typeof value === 'number') { return PHONE_STATUSES[value] || 'None'; }
+    return PHONE_STATUSES.indexOf(value) !== -1 ? value : 'None';
+}
+
+/** The key for what "it didn't work from my phone" did (already_tried to phone.alreadyTried). */
+export function phoneRetryKey(outcome) {
+    return 'phone.' + String(outcome || 'not_now').replace(/_([a-z])/g, function (all, c) { return c.toUpperCase(); });
+}
+
+/** The key for the router step's outcome. A manual one ("manual_NoRouter") gives its reason's words. */
+export function routerKey(outcome) {
+    const s = String(outcome || '');
+    if (!s) { return ''; }
+    return 'router.' + (s.indexOf('manual_') === 0 ? s.slice('manual_'.length) : s);
+}
+
+/** The words a Jellyfin setting goes by (network.KnownProxies to setting.network.KnownProxies). */
+export function settingKey(key) {
+    return 'setting.' + String(key || '');
+}
+
+/** A line about something playing or running before the restart. */
+export function liveLine(item) {
+    const i = item || {};
+    if (i.Kind === 'playback') {
+        return { key: 'setup.restart.playing', args: { who: i.Who || '', what: i.What || '' }, safe: !!i.SafeToRestart };
+    }
+    return { key: 'setup.restart.activity', args: { what: i.What || i.Kind || '', source: i.Source || '' }, safe: !!i.SafeToRestart };
+}
+
+/** The run's steps for the progress list: each with done, now or next. */
+export function runSteps(state) {
+    const s = state || {};
+    const done = s.Done || [];
+    const now = (s.Runner || {}).Step || '';
+    return STEP_ORDER.map(function (step) {
+        return { step: step, mark: done.indexOf(step) !== -1 ? 'done' : (step === now ? 'now' : 'next') };
+    });
+}
+
+/** The router values as lines to copy. */
+export function routerLines(router) {
+    const r = router || {};
+    const lines = [];
+    if (r.ExternalPort) { lines.push({ key: 'router.external', args: { port: r.ExternalPort } }); }
+    if (r.InternalPort) { lines.push({ key: 'router.internal', args: { port: r.InternalPort } }); }
+    if (r.ServerAddress) { lines.push({ key: 'router.server', args: { address: r.ServerAddress } }); }
+    if (r.Protocol) { lines.push({ key: 'router.protocol', args: { protocol: r.Protocol } }); }
+    return lines;
+}
+
+/** An image URL for an SVG the server drew. A data: URL, so there is nothing to revoke and no script runs in an img. */
+export function svgDataUrl(svg) {
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(String(svg || ''));
+}
+
 // ---------------------------------------------------------------- the controller
 
 /**
@@ -244,9 +436,22 @@ export function createController(view, env) {
         busy: false,
         checkSeq: 0,
         checkTimer: null,
-        lastStep: ''
+        lastStep: '',
+        lastFocus: '',
+        acting: false,
+        pollTimer: null,
+        phoneTimer: null,
+        restartWait: null,
+        removing: false,
+        removePlan: null,
+        phoneLink: false,
+        phoneRetry: '',
+        phoneTryPort: null,
+        addressQr: false
     };
     let state = null;
+    let status = null;
+    let health = null;
     let table = {};
     let language = 'en';
     let shown = false;
@@ -293,6 +498,12 @@ export function createController(view, env) {
             req.data = JSON.stringify(body);
             req.contentType = 'application/json';
         }
+        return apiClient.ajax(req).catch(function (err) { return Promise.reject(toApiError(err)); });
+    }
+
+    // The QR codes come back as SVG text, drawn by the server.
+    function callText(path) {
+        const req = { type: 'GET', url: apiClient.getUrl('Trailhead/' + path), dataType: 'text', headers: { 'Accept-Language': language } };
         return apiClient.ajax(req).catch(function (err) { return Promise.reject(toApiError(err)); });
     }
 
@@ -356,14 +567,612 @@ export function createController(view, env) {
         show('th-name-cancel', vm.canCancelName);
         if (vm.step === 'name') { fillParents(); }
         updateWait();
+        renderWizard();
+    }
 
-        if (vm.step !== ui.lastStep) {
-            ui.lastStep = vm.step;
-            if (vm.step !== 'done') {
-                const heading = $(vm.step === 'dynu' ? 'th-heading-dynu' : 'th-heading-name');
-                if (heading && heading.focus) { heading.focus(); }
-            }
+    // ------------------------------------------------------------ the wizard after the name
+
+    function el(tag, text, className) {
+        const node = doc.createElement(tag);
+        if (text !== undefined) { node.textContent = text; }
+        if (className) { node.className = className; }
+        return node;
+    }
+
+    function fillList(id, lines) {
+        const list = $(id);
+        list.textContent = '';
+        lines.forEach(function (line) { list.appendChild(typeof line === 'string' ? el('li', line) : line); });
+        return lines.length;
+    }
+
+    // A key the table has, or the fallback key's words: a code never reaches the screen.
+    function tOr(key, fallbackKey, args) {
+        return has(key) ? t(key, args) : t(fallbackKey, args);
+    }
+
+    function currentPhase() {
+        return phaseFor(state, ui);
+    }
+
+    function renderWizard() {
+        const phase = currentPhase();
+        const question = phase === 'question' ? ((state.Runner || {}).Question || '') : '';
+        Object.keys(PHASE_SECTIONS).forEach(function (p) {
+            if (p !== 'dynu' && p !== 'name') { show(PHASE_SECTIONS[p][0], p === phase); }
+        });
+        Object.keys(QUESTION_SECTIONS).forEach(function (q) { show(QUESTION_SECTIONS[q][0], q === question); });
+        show('th-intro', phase === 'dynu' || phase === 'name' || phase === 'start');
+
+        // Answers the page doesn't know get the generic words, not a blank page.
+        if (phase === 'question' && !QUESTION_SECTIONS[question]) { notice(t('page.generic')); }
+
+        const findings = (phase === 'run' || phase === 'question' || phase === 'stopped') && state.Check ? findingsFor(state.Check) : [];
+        show('th-findings', findings.length > 0);
+        fillList('th-findings-list', findings.map(function (f) { return t(f.key, f.args); }));
+
+        if (phase === 'run') { renderRun(); }
+        if (phase === 'question') { renderQuestion(question); }
+        if (phase === 'restart') { renderRestart(); }
+        if (phase === 'interrupted') { renderInterrupted(); }
+        if (phase === 'stopped') { renderStopped(); }
+        if (phase === 'status') { renderStatus(); }
+        renderPublic(phase);
+
+        // After Remove the result stays on screen while Jellyfin restarts.
+        if (phase === 'remove' && ui.restartWait) {
+            show('th-restart', true);
+            renderRestart();
         }
+
+        const focusKey = phase + ':' + question;
+        if (focusKey !== ui.lastFocus) {
+            ui.lastFocus = focusKey;
+            const pair = question ? QUESTION_SECTIONS[question] : PHASE_SECTIONS[phase];
+            const heading = pair ? $(pair[1]) : null;
+            if (heading && heading.focus && phase !== 'run') { heading.focus(); }
+        }
+    }
+
+    function renderRun() {
+        const r = state.Runner || {};
+        fillList('th-run-list', runSteps(state).map(function (s) {
+            const name = tOr('setup.step.' + s.step, 'page.generic');
+            const key = s.mark === 'done' ? 'setup.stepDone' : (s.mark === 'now' ? 'setup.stepNow' : 'setup.stepNext');
+            return el('li', t(key, { step: name }), s.mark === 'now' ? 'th-status' : (s.mark === 'next' ? 'th-muted' : ''));
+        }));
+        setText('th-run-now', r.Step ? tOr('setup.step.' + r.Step, 'page.generic') : '');
+        const c = r.Certificate;
+        const progress = $('th-cert-progress');
+        if (c && r.Step === 'Certificate') {
+            const parts = [];
+            if (c.Nameservers && c.Nameservers.Total) {
+                parts.push(t('setup.certificate.waiting', { seen: c.Nameservers.Seen, total: c.Nameservers.Total }));
+            }
+            parts.push(t('setup.certificate.elapsed', { seconds: c.ElapsedSeconds || 0 }));
+            progress.textContent = parts.join(' ');
+            progress.hidden = false;
+        } else {
+            progress.hidden = true;
+        }
+    }
+
+    function renderQuestion(question) {
+        if (question === 'proxy') {
+            const signs = (state.Check && state.Check.ProxySigns) || [];
+            fillList('th-proxy-signs', signs.filter(function (s) { return has('proxySign.' + s); }).map(function (s) { return t('proxySign.' + s); }));
+            const untrusted = signs.indexOf('untrusted_proxy') !== -1;
+            show('th-proxy-trust', untrusted);
+            show('th-proxy-trust-hint', untrusted);
+        }
+        if (question === 'docker_subnet') {
+            const field = $('th-docker-subnet');
+            if (!field.value && state.SuggestedSubnet) { field.value = state.SuggestedSubnet; }
+        }
+    }
+
+    function renderRestart() {
+        const wait = ui.restartWait;
+        const live = (state.Runner && state.Runner.Live) || (wait && wait.live) || [];
+        if (wait && !wait.live && live.length) { wait.live = live; }
+        fillList('th-restart-list', live.map(function (item) {
+            const line = liveLine(item);
+            return t(line.key, line.args) + (line.safe ? ' (' + t('setup.restart.safe') + ')' : '');
+        }));
+        show('th-restart-live', live.length > 0);
+        let text = '';
+        if (wait && wait.polls >= RESTART_SLOW_POLLS) {
+            text = t('setup.restart.slow');
+        } else if (wait && wait.sawDown) {
+            text = t(wait.back ? 'setup.restart.back' : 'setup.restart.waiting');
+        }
+        setText('th-restart-wait', text);
+    }
+
+    function renderInterrupted() {
+        const r = state.Runner || {};
+        const step = r.Next || r.LastSafe || '';
+        setText('th-interrupted-text', t('setup.interrupted', { step: tOr('setup.step.' + step, 'setup.step.Check') }));
+    }
+
+    function renderStopped() {
+        const keys = stopKeys(((state.Runner || {}).Outcome || {}).Reason);
+        setText('th-stopped-text', tOr(keys.key, 'stop.failed'));
+        const detail = $('th-stopped-detail');
+        if (keys.detail && has(keys.detail)) {
+            detail.textContent = t('stop.why', { why: t(keys.detail) });
+            detail.hidden = false;
+        } else {
+            detail.hidden = true;
+        }
+        // CGNAT (T5): nothing further to set up, so the button only checks again.
+        setText('th-stopped-retry', t(keys.cgnat ? 'stop.checkAgain' : 'setup.continue'));
+    }
+
+    // T47: one button on a Windows network marked Public. Not during the run: the rule needs the listener's port.
+    function renderPublic(phase) {
+        const warnings = (status && status.Warnings) || [];
+        const wanted = (phase === 'status' && warnings.indexOf('windows_public_network') !== -1)
+            || (phase === 'stopped' && !!state.Check && !!state.Check.CanAllowOnPublic && (state.Done || []).indexOf('Certificate') !== -1);
+        show('th-public', wanted || !$('th-public-manual').hidden && phase === 'status');
+    }
+
+    function renderStatus() {
+        if (!status) {
+            loadStatus();
+            return;
+        }
+
+        const end = endFor(status);
+        const endEl = setText('th-end', t(end.key));
+        endEl.className = 'th-status th-' + end.tone;
+        const reason = $('th-end-reason');
+        reason.hidden = !(end.reason && has(end.reason));
+        reason.textContent = reason.hidden ? '' : t(end.reason);
+
+        show('th-address-box', !!status.Address);
+        if (status.Address) {
+            setText('th-address', status.Address);
+            $('th-address-open').setAttribute('href', status.Address);
+        }
+
+        const age = ageFor(status.LastHealthAgeSeconds);
+        const checked = setText('th-checked', t(age.key, age.args) + (status.HealthStale && status.LastHealth ? ' ' + t('statusPage.stale') : ''));
+        checked.className = status.HealthStale && status.LastHealth ? 'th-warn' : '';
+        setText('th-cert', status.CertificateExpires ? t('statusPage.certificate', { date: formatTime(status.CertificateExpires) }) : t('statusPage.noCertificate'));
+
+        show('th-finish-router-box', status.EndState === 'works_at_home' && status.EndReason === 'router_later');
+
+        const problems = ((health && health.Checks) || []).filter(function (c) { return c.State === 'Problem' || c.State === 2; });
+        show('th-problems', fillList('th-problems-list', problems.map(problemText)) > 0);
+
+        const phoneWanted = status.EndState === 'works_at_home' && status.EndReason !== 'router_later';
+        show('th-phone', phoneWanted || ui.phoneLink);
+
+        const warnings = (status.Warnings || []).filter(function (w) { return w !== 'windows_public_network' && has('warning.' + w); });
+        show('th-warnings', fillList('th-warnings-list', warnings.map(function (w) { return t('warning.' + w); })) > 0);
+
+        renderDrift();
+        show('th-journal', !!status.JournalDamaged);
+
+        const docker = !!status.DockerPorts;
+        show('th-router', !!status.Router && !docker);
+        if (status.Router && !docker) {
+            const key = routerKey(status.RouterOutcome);
+            setText('th-router-text', key && has(key) ? t(key, { port: status.Router.ExternalPort }) : t('router.manual'));
+            fillList('th-router-values', routerLines(status.Router).map(function (l) { return t(l.key, l.args); }));
+        }
+        show('th-docker', docker);
+        if (docker) { setText('th-docker-ports', status.DockerPorts); }
+        show('th-firewall', !!status.FirewallCommand);
+        if (status.FirewallCommand) { setText('th-firewall-command', status.FirewallCommand); }
+    }
+
+    function problemText(c) {
+        const args = Object.assign({}, c.Facts || {});
+        if (c.Id === 'listener' && args.reason !== undefined) {
+            args.reason = tOr('gate.reason.' + args.reason, 'gate.reason.other');
+        }
+        if (args.expires) { args.expires = formatTime(args.expires); }
+        return tOr('alert.' + c.Id + '.' + c.Code, 'alert.other', args);
+    }
+
+    function renderDrift() {
+        const items = ((status && status.Drift) || []).filter(function (d) { return d.State === 'Changed' || d.State === 'SavedNotInEffect'; });
+        const list = $('th-drift-list');
+        list.textContent = '';
+        items.forEach(function (d) {
+            const li = el('li');
+            const setting = tOr(settingKey(d.Key), 'setting.other');
+            li.appendChild(el('span', t('drift.' + d.State, { setting: setting }) + ' '));
+            if (d.State === 'Changed') {
+                const b = el('button', t('drift.putBack'), 'raised emby-button');
+                b.setAttribute('type', 'button');
+                b.setAttribute('is', 'emby-button');
+                b.addEventListener('click', function () { putBack(d.Key, setting); });
+                li.appendChild(b);
+            }
+            list.appendChild(li);
+        });
+        show('th-drift', items.length > 0);
+    }
+
+    // ------------------------------------------------------------ the wizard's calls
+
+    function act(work) {
+        if (ui.acting) { return Promise.resolve(); }
+        ui.acting = true;
+        clearMessages();
+        return Promise.resolve().then(work).catch(function (err) { fail(err); }).then(function () { ui.acting = false; });
+    }
+
+    function answer(body) {
+        return act(function () {
+            return call('POST', 'setup/answer', body).then(function () {
+                return call('POST', 'setup/run');
+            }).then(refresh);
+        });
+    }
+
+    function runSetup() {
+        return act(function () {
+            return call('POST', 'setup/run').then(refresh);
+        });
+    }
+
+    function start() {
+        return act(function () {
+            return call('POST', 'setup/answer', { FinishRouterLater: !!$('th-router-later').checked }).then(function () {
+                return call('POST', 'setup/run');
+            }).then(refresh);
+        });
+    }
+
+    function stopPolling() {
+        if (ui.pollTimer !== null) { win.clearTimeout(ui.pollTimer); ui.pollTimer = null; }
+    }
+
+    function stopPhone() {
+        if (ui.phoneTimer !== null) { win.clearTimeout(ui.phoneTimer); ui.phoneTimer = null; }
+    }
+
+    function schedule(ms) {
+        stopPolling();
+        if (!shown) { return; }
+        ui.pollTimer = win.setTimeout(function () {
+            ui.pollTimer = null;
+            refresh();
+        }, ms);
+    }
+
+    // One look at GET setup, then whatever the phase asks for next: another look while setup runs or Jellyfin
+    // restarts, the status page's data once it has ended.
+    function refresh() {
+        return call('GET', 'setup').then(function (res) {
+            const before = currentPhase();
+            state = res;
+            const wait = ui.restartWait;
+            if (wait) {
+                wait.polls++;
+                if (wait.sawDown) { wait.back = true; }
+                if (!stillRestarting(res, wait)) {
+                    ui.restartWait = null;
+                    if (wait.removed) {
+                        ui.removing = false;
+                        ui.removePlan = null;
+                        status = null;
+                        health = null;
+                    }
+                }
+            } else if (res && res.Runner && res.Runner.State === 'restarting') {
+                ui.restartWait = { polls: 0, sawDown: false, back: false, live: res.Runner.Live || null, removed: false };
+            }
+            if (currentPhase() === 'status' && before !== 'status') { status = null; }
+            render();
+            const phase = currentPhase();
+            if (phase === 'run') { schedule(POLL_MS); }
+            if (phase === 'restart') { schedule(RESTART_POLL_MS); }
+        }, function (err) {
+            if (ui.restartWait) {
+                // Jellyfin is down for its restart: expected. Keep asking.
+                ui.restartWait.sawDown = true;
+                ui.restartWait.polls++;
+                render();
+                schedule(RESTART_POLL_MS);
+                return;
+            }
+            fail(err);
+        });
+    }
+
+    // While Jellyfin restarts the page keeps waiting until the run that continues by itself has picked up, so an idle
+    // moment between Jellyfin's start and the run isn't shown as "interrupted".
+    function stillRestarting(res, wait) {
+        const r = (res && res.Runner) || {};
+        if (r.State === 'restarting') { return true; }
+        if (wait.removed) { return !wait.sawDown && wait.polls < RESUME_GRACE_POLLS; }
+        if (r.State === 'running' || r.State === 'waiting' || (r.Outcome && r.Outcome.State)) { return false; }
+        if (!res || !res.Interrupted) { return false; }
+        return wait.polls < RESUME_GRACE_POLLS + (wait.sawDown ? 0 : RESUME_GRACE_POLLS);
+    }
+
+    function loadStatus() {
+        if (ui.statusLoading) { return Promise.resolve(); }
+        ui.statusLoading = true;
+        const healthCall = call('GET', 'health').then(function (res) { return res && res.Report; }, function () { return null; });
+        return Promise.all([call('GET', 'status'), healthCall]).then(function (both) {
+            status = both[0] || {};
+            health = both[1];
+            ui.statusLoading = false;
+            render();
+            if (currentPhase() === 'status' && status.EndState === 'works_at_home' && !ui.phoneLink) { peekPhone(); }
+        }, function (err) {
+            ui.statusLoading = false;
+            fail(err);
+        });
+    }
+
+    function reloadStatus() {
+        status = null;
+        health = null;
+        return loadStatus();
+    }
+
+    function runChecks() {
+        return act(function () {
+            setText('th-checked', t('statusPage.checking'));
+            return call('POST', 'health/run').then(reloadStatus);
+        });
+    }
+
+    function putBack(key, setting) {
+        return act(function () {
+            return call('POST', 'drift/' + encodeURIComponent(key) + '/restore').then(function () {
+                return reloadStatus().then(function () { notice(t('drift.done', { setting: setting })); });
+            });
+        });
+    }
+
+    function acknowledgeJournal() {
+        return act(function () {
+            return call('POST', 'journal/acknowledge').then(reloadStatus);
+        });
+    }
+
+    function allowPublic() {
+        return act(function () {
+            return call('POST', 'firewall/allow-public').then(function (res) {
+                const outcome = (res && res.Outcome) || '';
+                const result = $('th-public-result');
+                const manual = (outcome === 'Manual' || outcome === 'Failed') && res.Command;
+                show('th-public-manual', !!manual);
+                if (manual) { setText('th-public-command', res.Command); }
+                result.textContent = outcome === 'Added' ? t('public.added') : (outcome === 'Failed' ? t('public.failed') : (outcome === 'NothingNeeded' ? t('public.nothing') : ''));
+                result.hidden = !result.textContent;
+                if (outcome === 'Added' && currentPhase() === 'status') { return reloadStatus(); }
+                return undefined;
+            });
+        });
+    }
+
+    function showAddressQr() {
+        if (ui.addressQr) {
+            ui.addressQr = false;
+            show('th-address-qr', false);
+            setText('th-address-qr-show', t('statusPage.showQr'));
+            return Promise.resolve();
+        }
+        return callText('address/qr').then(function (svg) {
+            ui.addressQr = true;
+            const img = $('th-address-qr');
+            img.setAttribute('src', svgDataUrl(svg));
+            img.setAttribute('alt', status && status.Address ? status.Address : '');
+            img.hidden = false;
+            setText('th-address-qr-show', t('statusPage.hideQr'));
+        }, fail);
+    }
+
+    // ------------------------------------------------------------ the phone test
+
+    function phoneLine(key, args) {
+        const line = setText('th-phone-state', key ? t(key, args) : '');
+        line.hidden = !key;
+    }
+
+    // A link made earlier (before a reload) is picked up again rather than replaced.
+    function peekPhone() {
+        return call('GET', 'phone-test').then(function (res) {
+            const s = phoneStatus(res && res.Status);
+            if (s === 'Waiting' || s === 'FromHome') {
+                return showPhoneLink(res.Url || null).then(function () { phoneState(res); });
+            }
+            return undefined;
+        }, function () { return undefined; });
+    }
+
+    function makePhoneLink() {
+        return call('POST', 'phone-test').then(function (res) {
+            return showPhoneLink(res && res.Url);
+        });
+    }
+
+    function showPhoneLink(url) {
+        ui.phoneLink = true;
+        show('th-phone', true);
+        show('th-phone-new', false);
+        show('th-phone-start', false);
+        if (url) { $('th-phone-url').value = url; }
+        return callText('phone-test/qr').then(function (svg) {
+            const img = $('th-phone-qr');
+            img.setAttribute('src', svgDataUrl(svg));
+            img.setAttribute('alt', $('th-phone-url').value || '');
+            show('th-phone-box', true);
+            show('th-phone-failed', true);
+            phoneLine('phone.waiting');
+            pollPhone();
+        }, function (err) {
+            // No live link any more (used up or expired): offer a new one.
+            show('th-phone-box', !!url);
+            show('th-phone-new', true);
+            if (err && err.status !== 404) { fail(err); }
+        });
+    }
+
+    function pollPhone() {
+        stopPhone();
+        if (!shown) { return; }
+        ui.phoneTimer = win.setTimeout(function () {
+            ui.phoneTimer = null;
+            call('GET', 'phone-test').then(phoneState, function () { pollPhone(); });
+        }, PHONE_POLL_MS);
+    }
+
+    function phoneState(res) {
+        const s = phoneStatus(res && res.Status);
+        if (s === 'Passed') {
+            stopPhone();
+            phoneLine('phone.passed');
+            show('th-phone-failed', false);
+            show('th-phone-box', false);
+            ui.phoneLink = false;
+            // The pass is the proof the runner waits for: continuing records "working".
+            return runSetup();
+        }
+        if (s === 'Expired' || s === 'None') {
+            stopPhone();
+            phoneLine('phone.expired');
+            show('th-phone-box', false);
+            show('th-phone-new', true);
+            return undefined;
+        }
+        if (s === 'FromHome') {
+            phoneLine('phone.fromHome');
+        } else if (ui.phoneRetry === 'trying') {
+            // Plain "Waiting" here would hide why the link changed to another port.
+            phoneLine('phone.trying', { port: ui.phoneTryPort });
+        } else {
+            phoneLine('phone.waiting');
+        }
+        pollPhone();
+        return undefined;
+    }
+
+    function phoneStart() {
+        return act(makePhoneLink);
+    }
+
+    function phoneFailed() {
+        return act(function () {
+            stopPhone();
+            return call('POST', 'setup/phone-failed').then(function (res) {
+                const outcome = (res && res.Outcome) || 'not_now';
+                ui.phoneRetry = outcome;
+                ui.phoneTryPort = res && res.Port;
+                if (outcome === 'trying') {
+                    return makePhoneLink().then(function () {
+                        phoneLine('phone.trying', { port: res.Port });
+                    });
+                }
+                show('th-phone-box', false);
+                show('th-phone-failed', false);
+                show('th-phone-new', true);
+                phoneLine(has(phoneRetryKey(outcome)) ? phoneRetryKey(outcome) : 'phone.notNow');
+                return call('GET', 'setup').then(function (s) { state = s; return reloadStatus(); });
+            });
+        });
+    }
+
+    // ------------------------------------------------------------ Remove
+
+    function openRemove() {
+        return act(function () {
+            return call('GET', 'remove').then(function (plan) {
+                ui.removePlan = plan || {};
+                ui.removing = true;
+                drawRemove();
+                render();
+            });
+        });
+    }
+
+    function drawRemove() {
+        const plan = ui.removePlan || {};
+        const lines = [];
+        (plan.Forwards || []).forEach(function (f) { lines.push(t('remove.forward', { port: f.ExternalPort })); });
+        (plan.FirewallRules || []).forEach(function (r) { lines.push(t('remove.rule', { name: r.Name })); });
+        lines.push(t('remove.listener'));
+        fillList('th-remove-list', lines);
+
+        const holder = $('th-remove-settings');
+        holder.textContent = '';
+        (plan.Settings || []).forEach(function (s) {
+            const label = el('label');
+            const box = el('input');
+            box.setAttribute('type', 'checkbox');
+            box.setAttribute('is', 'emby-checkbox');
+            box.setAttribute('data-id', s.Id);
+            box.checked = false;
+            label.appendChild(box);
+            label.appendChild(el('span', t('remove.keep', { setting: tOr(settingKey(s.Key), 'setting.other') })));
+            const row = el('div', undefined, 'checkboxContainer');
+            row.appendChild(label);
+            holder.appendChild(row);
+        });
+        show('th-remove-settings-box', (plan.Settings || []).length > 0);
+
+        show('th-remove-cert-box', !!plan.HasCertificate);
+        $('th-remove-cert').checked = true;
+        const name = $('th-remove-name');
+        name.hidden = !plan.Name;
+        name.textContent = plan.Name ? t(plan.DeletesName ? 'remove.name' : 'remove.nameNotOurs', { name: plan.Name }) : '';
+        show('th-remove-restart', plan.RestartNeeded !== false);
+        show('th-remove-result', false);
+        show('th-remove-go', true);
+        show('th-remove-cancel', true);
+    }
+
+    function keptSettings() {
+        const kept = [];
+        // children is an HTMLCollection in a browser, which has no forEach.
+        const walk = function (node) {
+            if (node.getAttribute && node.getAttribute('data-id') !== null && node.checked) { kept.push(node.getAttribute('data-id')); }
+            Array.prototype.slice.call(node.children || []).forEach(walk);
+        };
+        walk($('th-remove-settings'));
+        return kept;
+    }
+
+    function runRemove() {
+        return act(function () {
+            const body = { Keep: keptSettings(), DeleteCertificate: !!$('th-remove-cert').checked };
+            $('th-remove-go').disabled = true;
+            return call('POST', 'remove', body).then(function (res) {
+                const parts = (res && res.Parts) || [];
+                fillList('th-remove-result', parts.map(function (p) {
+                    return t('remove.partLine', {
+                        part: tOr('remove.part.' + p.Part, 'page.generic'),
+                        outcome: tOr('remove.outcome.' + p.Outcome, 'remove.outcome.failed')
+                    });
+                }));
+                show('th-remove-result', true);
+                show('th-remove-go', false);
+                show('th-remove-cancel', false);
+                // Remove restarts Jellyfin straight away (T29), so the page waits for it as setup does.
+                ui.restartWait = { polls: 0, sawDown: false, back: false, live: null, removed: true };
+                render();
+                schedule(RESTART_POLL_MS);
+            }).then(function () { $('th-remove-go').disabled = false; }, function (err) {
+                $('th-remove-go').disabled = false;
+                throw err;
+            });
+        });
+    }
+
+    function cancelRemove() {
+        ui.removing = false;
+        ui.removePlan = null;
+        clearMessages();
+        render();
     }
 
     function updateWait() {
@@ -635,6 +1444,69 @@ export function createController(view, env) {
     on('th-label', 'input', scheduleCheck);
     on('th-parent', 'change', scheduleCheck);
 
+    // Copy for the status page's values. A browser that won't let the page write the clipboard leaves the text on
+    // screen to copy by hand.
+    function copyText(text, buttonId) {
+        const done = function () { setText(buttonId, t('page.copied')); };
+        try {
+            if (win.navigator && win.navigator.clipboard && win.navigator.clipboard.writeText) {
+                return win.navigator.clipboard.writeText(text).then(done, function () { return undefined; });
+            }
+        } catch (e) {
+            // Nothing more to do: the text is on screen.
+        }
+        return Promise.resolve();
+    }
+
+    function routerCopyText() {
+        const lines = [t('router.values')].concat(routerLines(status && status.Router).map(function (l) { return t(l.key, l.args); }));
+        lines.push(t('router.reservation'));
+        return lines.join('\n');
+    }
+
+    on('th-start', 'click', start);
+    on('th-continue-setup', 'click', runSetup);
+    on('th-stopped-retry', 'click', runSetup);
+    on('th-remove-instead', 'click', openRemove);
+    on('th-stopped-remove', 'click', openRemove);
+    on('th-remove-open', 'click', openRemove);
+    on('th-remove-go', 'click', runRemove);
+    on('th-remove-cancel', 'click', cancelRemove);
+    on('th-proxy-keep', 'click', function () { answer({ Proxy: 'keep' }); });
+    on('th-proxy-trust', 'click', function () { answer({ Proxy: 'trust' }); });
+    on('th-proxy-full', 'click', function () { answer({ Proxy: 'full' }); });
+    on('th-admin-ok', 'click', function () { answer({ AdminWarningSeen: true }); });
+    on('th-docker-form', 'submit', function (e) {
+        if (e && e.preventDefault) { e.preventDefault(); }
+        const subnet = String($('th-docker-subnet').value || '').trim();
+        if (!subnet) {
+            fail({ status: 400, code: 'bad_request' });
+            return;
+        }
+        answer({ DockerSubnet: subnet });
+    });
+    on('th-docker-skip', 'click', function () { answer({ DockerSubnet: '' }); });
+    on('th-finish-router', 'click', function () {
+        act(function () {
+            return call('POST', 'setup/answer', { FinishRouterLater: false }).then(function () {
+                return call('POST', 'setup/run');
+            }).then(refresh);
+        });
+    });
+    on('th-run-checks', 'click', runChecks);
+    on('th-journal-ack', 'click', acknowledgeJournal);
+    on('th-allow-public', 'click', allowPublic);
+    on('th-public-copy', 'click', function () { copyText($('th-public-command').textContent, 'th-public-copy'); });
+    on('th-address-copy', 'click', function () { copyText((status && status.Address) || '', 'th-address-copy'); });
+    on('th-address-qr-show', 'click', showAddressQr);
+    on('th-router-copy', 'click', function () { copyText(routerCopyText(), 'th-router-copy'); });
+    on('th-docker-copy', 'click', function () { copyText((status && status.DockerPorts) || '', 'th-docker-copy'); });
+    on('th-firewall-copy', 'click', function () { copyText((status && status.FirewallCommand) || '', 'th-firewall-copy'); });
+    on('th-phone-start', 'click', phoneStart);
+    on('th-phone-new', 'click', phoneStart);
+    on('th-phone-failed', 'click', phoneFailed);
+    on('th-phone-copy', 'click', function () { copyText($('th-phone-url').value || '', 'th-phone-copy'); });
+
     on('th-change-key', 'click', function () { ui.changingKey = true; clearMessages(); render(); });
     on('th-change-name', 'click', function () { ui.changingName = true; clearMessages(); clearResult(); render(); });
     on('th-key-cancel', 'click', function () { ui.changingKey = false; clearMessages(); render(); });
@@ -657,11 +1529,19 @@ export function createController(view, env) {
 
     function load() {
         clearMessages();
+        status = null;
+        health = null;
         return loadStrings().then(function () {
             return call('GET', 'setup');
         }).then(function (res) {
             state = res;
+            if (res && res.Runner && res.Runner.State === 'restarting') {
+                ui.restartWait = { polls: 0, sawDown: false, back: false, live: res.Runner.Live || null, removed: false };
+            }
             render();
+            const phase = currentPhase();
+            if (phase === 'run') { schedule(POLL_MS); }
+            if (phase === 'restart') { schedule(RESTART_POLL_MS); }
         }, function (err) {
             show('th-loading', true);
             setText('th-loading', t('page.loadFailed'));
@@ -678,6 +1558,8 @@ export function createController(view, env) {
         shown = false;
         win.removeEventListener('focus', onWindowFocus);
         stopWatching();
+        stopPolling();
+        stopPhone();
         if (ui.checkTimer !== null) { win.clearTimeout(ui.checkTimer); ui.checkTimer = null; }
     });
 
@@ -686,7 +1568,9 @@ export function createController(view, env) {
         t: t,
         get table() { return table; },
         get state() { return state; },
+        get status() { return status; },
         get ui() { return ui; },
+        get phase() { return currentPhase(); },
         onWindowFocus: onWindowFocus
     };
 }

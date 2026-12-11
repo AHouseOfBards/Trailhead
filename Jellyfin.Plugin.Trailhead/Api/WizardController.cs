@@ -113,6 +113,29 @@ public class WizardController : ControllerBase
             return Ok(runner.Snapshot());
         });
 
+    /// <summary>
+    /// "It didn't work from my phone": the one try of port 10443 (T33), or, pressed again during that try, its release.
+    /// Not the request's token: a router mapping half made because the page closed is the worse end.
+    /// </summary>
+    [HttpPost("setup/phone-failed")]
+    public Task<IActionResult> PhoneFailed()
+        => Guard(async _ =>
+        {
+            var retry = await _wizard.Runner.PhoneFailedAsync().ConfigureAwait(false);
+            return retry.Outcome == PhoneRetryOutcomes.Running ? Fail(409, ApiCodes.SetupRunning) : Ok(retry);
+        });
+
+    /// <summary>T47: "Allow Trailhead on this network" on a Windows network marked Public.</summary>
+    [HttpPost("firewall/allow-public")]
+    public Task<IActionResult> AllowOnPublic()
+        => Guard(async _ =>
+        {
+            var result = await _wizard.AllowOnPublicAsync(CancellationToken.None).ConfigureAwait(false);
+            return result is null
+                ? Fail(409, string.IsNullOrWhiteSpace(ConfigGate.Read().Hostname) ? ApiCodes.NotSetUp : ApiCodes.NoListener)
+                : Ok(new { Outcome = result.Outcome.ToString(), result.Command });
+        });
+
     /// <summary>What Remove would do: the settings it puts back, the forwards and rules it deletes, the name.</summary>
     [HttpGet("remove")]
     public Task<IActionResult> GetRemove()

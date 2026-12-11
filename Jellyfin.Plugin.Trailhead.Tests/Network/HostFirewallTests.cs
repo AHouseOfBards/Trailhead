@@ -64,6 +64,89 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
+    public async Task T47_allow_on_Public_adds_its_own_rule_for_the_Public_profile_only_and_leaves_the_usual_one_alone()
+    {
+        _runner.Answer = NotFound;
+        var firewall = Make(Windows(true));
+        await firewall.OpenAsync("edge", 8443, false, CancellationToken.None);
+
+        var result = await firewall.OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
+
+        Assert.Equal(FirewallOutcome.Added, result.Outcome);
+        var adds = _runner.Ran.Where(c => c.Args.Contains("add")).ToList();
+        Assert.Equal(2, adds.Count);
+        Assert.Equal(
+            new[] { "advfirewall", "firewall", "add", "rule", "name=Trailhead edge-public", "dir=in", "action=allow", "protocol=TCP", "localport=8443", "program=" + Program, "profile=public", "enable=yes" },
+            adds[1].Args);
+        Assert.Contains("profile=private,domain", adds[0].Args);
+        Assert.Equal(new[] { "Trailhead edge", "Trailhead edge-public" }, firewall.Recorded.Select(r => r.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task T47_not_elevated_shows_the_one_Public_command_and_runs_nothing_but_show()
+    {
+        _runner.Answer = NotFound;
+        var firewall = Make(Windows(false));
+
+        var result = await firewall.OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
+
+        Assert.Equal(FirewallOutcome.Manual, result.Outcome);
+        Assert.Equal(
+            "netsh advfirewall firewall add rule name=\"Trailhead edge-public\" dir=in action=allow protocol=TCP localport=8443 program=\"" + Program + "\" profile=public enable=yes",
+            result.Command);
+        Assert.All(_runner.Ran, c => Assert.Contains("show", c.Args));
+        Assert.Equal("shown", Assert.Single(firewall.Recorded).State);
+    }
+
+    [Fact]
+    public async Task T47_a_failed_Public_add_hands_back_the_Public_command_not_the_Private_one()
+    {
+        _runner.Answer = c => c.Args.Contains("show") ? new ProcessResult(1, "No rules match.") : new ProcessResult(1, "Access denied.");
+        var firewall = Make(Windows(true));
+
+        var result = await firewall.OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
+
+        Assert.Equal(FirewallOutcome.Failed, result.Outcome);
+        Assert.Contains("profile=public ", result.Command);
+        Assert.Empty(firewall.Recorded);
+    }
+
+    [Fact]
+    public async Task T47_Remove_deletes_the_Public_rule_too()
+    {
+        _runner.Answer = NotFound;
+        var firewall = Make(Windows(true));
+        await firewall.OpenAsync("edge", 8443, false, CancellationToken.None);
+        await firewall.OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
+
+        // The rules are there now, so show finds them.
+        _runner.Answer = _ => new ProcessResult(0, "Ok.");
+        var closed = await firewall.CloseAllAsync(CancellationToken.None);
+
+        Assert.Equal(new[] { FirewallOutcome.Removed, FirewallOutcome.Removed }, closed.Select(c => c.Outcome).ToArray());
+        Assert.Contains(_runner.Ran, c => c.Args.Contains("delete") && c.Args.Contains("name=Trailhead edge-public"));
+        Assert.Empty(firewall.Recorded);
+    }
+
+    [Fact]
+    public async Task T47_off_Windows_and_in_Docker_allow_on_Public_does_nothing()
+    {
+        var linux = await Make(Linux(LinuxFirewall.Ufw, true, "/usr/sbin/ufw")).OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
+        var docker = await Make(Windows(true) with { InDocker = true }).OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
+
+        Assert.Equal(FirewallOutcome.NothingNeeded, linux.Outcome);
+        Assert.Equal(FirewallOutcome.NothingNeeded, docker.Outcome);
+        Assert.Empty(_runner.Ran);
+    }
+
+    [Fact]
+    public void A_profile_list_other_than_Trailheads_two_is_refused()
+    {
+        Assert.Throws<ArgumentException>(() => FirewallCommands.WindowsAdd(Netsh, "Trailhead x", 8443, Program, "any"));
+        Assert.Throws<ArgumentException>(() => FirewallCommands.ForAdmin(FirewallKinds.Netsh, true, "Trailhead x", 8443, Program, "public,private"));
+    }
+
+    [Fact]
     public async Task The_rule_is_recorded_before_netsh_is_run()
     {
         _runner.Answer = NotFound;

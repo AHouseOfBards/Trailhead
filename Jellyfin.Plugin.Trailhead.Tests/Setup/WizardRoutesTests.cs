@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Jellyfin.Plugin.Trailhead.Network;
 using Jellyfin.Plugin.Trailhead.Settings;
 using Jellyfin.Plugin.Trailhead.Tests.Wizard;
 using Jellyfin.Plugin.Trailhead.Wizard;
@@ -34,7 +35,74 @@ public sealed class WizardRoutesTests : ApiTestBase
                 LanAddress = () => IPAddress.Parse("192.168.1.50"),
                 Drift = _rig.Network.Network.CheckDrift,
                 JournalDamaged = () => false,
+            },
+            _ =>
+            {
+                AllowOnPublicCalls++;
+                return Task.FromResult(PublicResult);
             });
+    }
+
+    private int AllowOnPublicCalls { get; set; }
+
+    private FirewallResult? PublicResult { get; set; } = new(FirewallOutcome.Added, "Trailhead edge-public");
+
+    [Fact]
+    public async Task Allow_on_Public_adds_the_rule_once_per_press_and_the_status_drops_the_Public_warning()
+    {
+        Rig.Profile = NetworkProfile.Public;
+        Rig.Progress.SaveCheck(new CheckFacts { WindowsProfile = nameof(NetworkProfile.Public), CanAllowOnPublic = true });
+        using (var before = await JsonAsync(await GetAsync("Trailhead/status")))
+        {
+            Assert.Contains("windows_public_network", before.RootElement.GetProperty("Warnings").EnumerateArray().Select(w => w.GetString()));
+        }
+
+        using var response = await SendAsync(HttpMethod.Post, "Trailhead/firewall/allow-public");
+        using var doc = await JsonAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Added", doc.RootElement.GetProperty("Outcome").GetString());
+        Assert.Equal(1, AllowOnPublicCalls);
+        using var after = await JsonAsync(await GetAsync("Trailhead/status"));
+        Assert.DoesNotContain("windows_public_network", after.RootElement.GetProperty("Warnings").EnumerateArray().Select(w => w.GetString()));
+    }
+
+    [Fact]
+    public async Task Allow_on_Public_before_the_listener_has_a_port_says_so_not_pick_a_name()
+    {
+        ConfigGate.Update(c => c.Hostname = RunnerRig.Host);
+        PublicResult = null;
+
+        using var response = await SendAsync(HttpMethod.Post, "Trailhead/firewall/allow-public");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("no_listener", response.Headers.GetValues("X-Campground-Error").Single());
+        Assert.Equal("Finish setup first. Trailhead's port isn't set up yet.", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task During_the_10443_try_a_new_phone_test_link_goes_to_10443()
+    {
+        await Rig.RunThroughAsync();
+        ConfigGate.Update(c => c.Hostname = RunnerRig.Host);
+
+        using var retry = await JsonAsync(await SendAsync(HttpMethod.Post, "Trailhead/setup/phone-failed"));
+        using var link = await JsonAsync(await SendAsync(HttpMethod.Post, "Trailhead/phone-test"));
+
+        Assert.Equal(PhoneRetryOutcomes.Trying, retry.RootElement.GetProperty("Outcome").GetString());
+        Assert.Equal(SetupRunner.IspPort, retry.RootElement.GetProperty("Port").GetInt32());
+        Assert.StartsWith("https://" + RunnerRig.Host + ":10443/.trailhead/phone/", link.RootElement.GetProperty("Url").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Phone_failed_before_setup_ends_changes_nothing()
+    {
+        using var response = await SendAsync(HttpMethod.Post, "Trailhead/setup/phone-failed");
+        using var doc = await JsonAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(PhoneRetryOutcomes.NotNow, doc.RootElement.GetProperty("Outcome").GetString());
+        Assert.Empty(Rig.Router.Igd.Calls);
     }
 
     [Fact]

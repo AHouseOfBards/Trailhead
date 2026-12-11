@@ -141,3 +141,74 @@ test('the Dynu URLs are https on dynu.com and nothing else', async () => {
     assert.strictEqual(urls.length, 4);
     urls.forEach((u) => assert.ok(/^https:\/\/www\.dynu\.com\/en-US\/ControlPanel\/[A-Za-z]+$/.test(u), u));
 });
+
+test('phaseFor: the key and name first, then the runner decides; Remove and the restart wait come before it', async () => {
+    const mod = await s.loadModule();
+    const named = (runner, extra) => Object.assign({ DynuKey: 'Saved', Hostname: 'a.freeddns.org', Runner: runner }, extra || {});
+    assert.strictEqual(mod.phaseFor({ DynuKey: 'None' }, {}), 'dynu');
+    assert.strictEqual(mod.phaseFor({ DynuKey: 'Saved' }, {}), 'name');
+    assert.strictEqual(mod.phaseFor(named(null), {}), 'start');
+    assert.strictEqual(mod.phaseFor(named({ State: 'idle' }), {}), 'start');
+    assert.strictEqual(mod.phaseFor(named({ State: 'running' }), {}), 'run');
+    assert.strictEqual(mod.phaseFor(named({ State: 'waiting', Question: 'proxy' }), {}), 'question');
+    assert.strictEqual(mod.phaseFor(named({ State: 'restarting' }), {}), 'restart');
+    assert.strictEqual(mod.phaseFor(named({ State: 'idle' }, { Interrupted: true }), {}), 'interrupted');
+    assert.strictEqual(mod.phaseFor(named({ State: 'finished', Outcome: { State: 'stopped' } }), {}), 'stopped');
+    assert.strictEqual(mod.phaseFor(named({ State: 'finished', Outcome: { State: 'works_at_home' } }), {}), 'status');
+    assert.strictEqual(mod.phaseFor(named({ State: 'running' }), { restartWait: {} }), 'restart');
+    assert.strictEqual(mod.phaseFor(named({ State: 'running' }), { removing: true }), 'remove');
+    assert.strictEqual(mod.phaseFor(named({ State: 'running' }), { changingName: true }), 'name');
+});
+
+test('stopKeys and reasonParts: a detail only ever as a key, never as text', async () => {
+    const mod = await s.loadModule();
+    assert.deepStrictEqual(mod.reasonParts('gate_closed:not_trusted'), { code: 'gate_closed', detail: 'not_trusted' });
+    assert.deepStrictEqual(mod.reasonParts(null), { code: '', detail: '' });
+    assert.deepStrictEqual(mod.stopKeys('gate_closed:not_trusted'), { key: 'stop.gate_closed', detail: 'gate.reason.not_trusted', cgnat: false });
+    assert.deepStrictEqual(mod.stopKeys('settings_failed:save_failed'), { key: 'stop.settings_failed', detail: 'settingProblem.save_failed', cgnat: false });
+    assert.deepStrictEqual(mod.stopKeys('failed:whatever'), { key: 'stop.failed', detail: '', cgnat: false });
+    assert.deepStrictEqual(mod.stopKeys('cgnat'), { key: 'stop.cgnat', detail: '', cgnat: true });
+    assert.strictEqual(mod.stopKeys('').key, 'stop.failed');
+});
+
+test('endFor: working, works at home with why, proxy kept, and a problem from the health run wins', async () => {
+    const mod = await s.loadModule();
+    assert.deepStrictEqual(mod.endFor({ EndState: 'working', Overall: 'ok' }), { key: 'end.working', tone: 'good', reason: '' });
+    assert.deepStrictEqual(mod.endFor({ EndState: 'works_at_home', EndReason: 'not_proven' }), { key: 'end.works_at_home', tone: 'warn', reason: 'home.not_proven' });
+    assert.deepStrictEqual(mod.endFor({ EndState: 'proxy_kept' }), { key: 'end.proxy_kept', tone: 'good', reason: '' });
+    assert.strictEqual(mod.endFor({ EndState: 'working', Overall: 'problem' }).key, 'end.problem');
+    assert.strictEqual(mod.endFor({}).key, 'end.stopped');
+});
+
+test('findingsFor, ageFor, phoneStatus, phoneRetryKey, routerKey, runSteps, liveLine, svgDataUrl', async () => {
+    const mod = await s.loadModule();
+    assert.deepStrictEqual(mod.findingsFor({ Nat: 'Direct', Router: 'Found', Ports: [{ Port: 8443, Free: true }] }), []);
+    assert.deepStrictEqual(mod.findingsFor({ Router: 'NoReply', Container: 'Bridge' }), [], 'Docker never hears the router; that is no finding');
+    assert.deepStrictEqual(mod.findingsFor({ Ports: [{ Port: 8443, Free: false, Holder: null }] }), [{ key: 'check.port_held_unknown', args: {} }]);
+    assert.deepStrictEqual(mod.findingsFor(null), []);
+
+    assert.strictEqual(mod.ageFor(null).key, 'statusPage.never');
+    assert.strictEqual(mod.ageFor(59).key, 'statusPage.checkedJustNow');
+    assert.deepStrictEqual(mod.ageFor(3599), { key: 'statusPage.checkedMinutes', args: { count: 59 } });
+    assert.deepStrictEqual(mod.ageFor(3600), { key: 'statusPage.checkedHours', args: { count: 1 } });
+    assert.deepStrictEqual(mod.ageFor(200000), { key: 'statusPage.checkedDays', args: { count: 2 } });
+
+    assert.strictEqual(mod.phoneStatus(3), 'Passed');
+    assert.strictEqual(mod.phoneStatus('FromHome'), 'FromHome');
+    assert.strictEqual(mod.phoneStatus('Bogus'), 'None');
+    assert.strictEqual(mod.phoneStatus(99), 'None');
+    assert.strictEqual(mod.phoneRetryKey('already_tried'), 'phone.alreadyTried');
+    assert.strictEqual(mod.phoneRetryKey(null), 'phone.notNow');
+
+    assert.strictEqual(mod.routerKey('manual_NoRouter'), 'router.NoRouter');
+    assert.strictEqual(mod.routerKey('Mapped'), 'router.Mapped');
+    assert.strictEqual(mod.routerKey(null), '');
+
+    const steps = mod.runSteps({ Done: ['Check'], Runner: { Step: 'AdminWarning' } });
+    assert.deepStrictEqual(steps.slice(0, 3).map((x) => x.mark), ['done', 'now', 'next']);
+    assert.strictEqual(steps.length, 8);
+
+    assert.deepStrictEqual(mod.liveLine({ Kind: 'background', What: 'Rebuild', Source: 'FieldGuide', SafeToRestart: true }),
+        { key: 'setup.restart.activity', args: { what: 'Rebuild', source: 'FieldGuide' }, safe: true });
+    assert.strictEqual(mod.svgDataUrl('<svg/>'), 'data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E');
+});

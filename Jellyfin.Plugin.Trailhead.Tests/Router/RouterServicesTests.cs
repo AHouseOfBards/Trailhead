@@ -4,6 +4,7 @@ using Campground.Shared.Storage;
 using Jellyfin.Plugin.Trailhead.Network;
 using Jellyfin.Plugin.Trailhead.Router;
 using Jellyfin.Plugin.Trailhead.TestSupport;
+using Jellyfin.Plugin.Trailhead.Wizard;
 using Jellyfin.Plugin.Trailhead.Tests.Acme;
 using Jellyfin.Plugin.Trailhead.Tests.Renewal;
 using MediaBrowser.Model.Tasks;
@@ -178,6 +179,62 @@ public sealed class RouterServicesTests : IDisposable
         Assert.Equal("192.168.1.50", Assert.Single(igd.Mappings).Client);
         Assert.Equal(ForwardOutcome.Renewed, Assert.Single(services.LastRun!.Forwards).Outcome);
         Assert.Equal(time.GetUtcNow(), igd.Mappings.Single().Added);
+    }
+
+    private sealed class NoPublic : IPublicAddressLookup
+    {
+        public Task<PublicAddresses> LookupAsync(CancellationToken ct) => Task.FromResult(new PublicAddresses(null, null));
+    }
+
+    private async Task<CheckFacts> CheckWithAsync(FakeIgd igd, params int[] ours)
+    {
+        using var http = new HttpClient();
+        using var services = new RouterServices(new ListLogger(), new RouterOverrides
+        {
+            DataFolder = _folder.Path,
+            Finder = new OnLan(new RouterFinder(http, () => new[] { igd.Plan }, TimeSpan.FromMilliseconds(700))),
+            View = new View(),
+            PublicLookup = new NoPublic(),
+            RouterLock = new SemaphoreSlim(1, 1),
+        });
+        var probe = await services.Probe.RunAsync(new[] { 8443 }, CancellationToken.None);
+        var inputs = new CheckInputs
+        {
+            AdminKnownProxies = () => Array.Empty<string>(),
+            AdminPublishedUrls = () => Array.Empty<string>(),
+            Forwarders = () => Array.Empty<(IPAddress, bool)>(),
+            AdminWithoutPassword = () => false,
+            OurForwardPorts = () => ours,
+        };
+        return SetupCheck.Build(probe, inputs, DateTimeOffset.UtcNow, new ListLogger());
+    }
+
+    [Fact]
+    public async Task T31_the_check_reads_the_routers_443_and_a_forward_to_this_server_that_isnt_ours_is_a_proxy_sign()
+    {
+        await using var igd = await FakeIgd.StartAsync();
+        igd.Seed(443, 443, "192.168.1.50", "nginx");
+
+        var facts = await CheckWithAsync(igd);
+
+        Assert.Contains(ProxySigns.Router443, facts.ProxySigns);
+        Assert.Contains(igd.Calls, c => c.Action == "GetSpecificPortMappingEntry" && c.Args["NewExternalPort"] == "443");
+        Assert.DoesNotContain(igd.Calls, c => c.Action is "AddPortMapping" or "DeletePortMapping");
+    }
+
+    [Fact]
+    public async Task T31_443_sent_to_another_device_or_by_Trailheads_own_forward_or_not_at_all_is_no_proxy_sign()
+    {
+        await using var other = await FakeIgd.StartAsync();
+        other.Seed(443, 443, "192.168.1.60", "Someone else");
+        await using var ours = await FakeIgd.StartAsync();
+        ours.Seed(443, 8443, "192.168.1.50", "Trailhead (Jellyfin)");
+        await using var none = await FakeIgd.StartAsync();
+
+        Assert.DoesNotContain(ProxySigns.Router443, (await CheckWithAsync(other)).ProxySigns);
+        Assert.DoesNotContain(ProxySigns.Router443, (await CheckWithAsync(ours, 443)).ProxySigns);
+        Assert.DoesNotContain(ProxySigns.Router443, (await CheckWithAsync(none)).ProxySigns);
+        Assert.Contains(none.Calls, c => c.Action == "GetSpecificPortMappingEntry");
     }
 
     [Fact]

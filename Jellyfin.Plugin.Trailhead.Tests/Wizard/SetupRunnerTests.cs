@@ -254,6 +254,109 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
+    public async Task Phone_failed_tries_10443_once_and_a_phone_pass_on_10443_switches_the_address_to_it()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        var first = await rig.RunThroughAsync();
+        Assert.Equal(HomeReasons.NotProven, first.Outcome?.Reason);
+
+        var retry = await rig.Runner.PhoneFailedAsync();
+
+        Assert.Equal(new PhoneRetry(PhoneRetryOutcomes.Trying, SetupRunner.IspPort), retry);
+        Assert.Equal(new[] { 443, SetupRunner.IspPort }, rig.Router.Igd.Mappings.Select(m => m.External).OrderBy(p => p).ToArray());
+        Assert.Equal(SetupRunner.IspPort, rig.Runner.TrialPort);
+
+        // The phone comes in on 10443 this time.
+        rig.Phone = new PhoneTestState(PhoneTestStatus.Passed, null, DateTimeOffset.UtcNow, "IPv4", SetupRunner.IspPort);
+        var done = await rig.RunAsync();
+
+        Assert.Equal(EndStates.Working, done.Outcome?.State);
+        var m = Assert.Single(rig.Router.Igd.Mappings);
+        Assert.Equal((SetupRunner.IspPort, 8443), (m.External, m.Internal));
+        Assert.Contains("external=https://" + RunnerRig.Host + ":10443", rig.Network.Config.ReadFile().PublishedServerUriBySubnet);
+        Assert.Null(rig.Runner.TrialPort);
+    }
+
+    [Fact]
+    public async Task Phone_failed_twice_releases_the_10443_try_and_never_tries_again()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        await rig.RunThroughAsync();
+
+        var trying = await rig.Runner.PhoneFailedAsync();
+        var released = await rig.Runner.PhoneFailedAsync();
+        var third = await rig.Runner.PhoneFailedAsync();
+
+        Assert.Equal(PhoneRetryOutcomes.Trying, trying.Outcome);
+        Assert.Equal(PhoneRetryOutcomes.Released, released.Outcome);
+        Assert.Equal(PhoneRetryOutcomes.AlreadyTried, third.Outcome);
+        Assert.Equal(443, Assert.Single(rig.Router.Igd.Mappings).External);
+        Assert.Equal(1, rig.Router.Igd.Calls.Count(c => c.Action == "AddPortMapping" && c.Args["NewExternalPort"] == "10443"));
+        var outcome = rig.Progress.Read().Outcome;
+        Assert.Equal((EndStates.WorksAtHomeOnly, HomeReasons.NotReachable), (outcome?.State, outcome?.Reason));
+    }
+
+    [Fact]
+    public async Task A_phone_pass_on_443_during_the_try_keeps_443_and_releases_10443()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        await rig.RunThroughAsync();
+        await rig.Runner.PhoneFailedAsync();
+
+        rig.Phone = new PhoneTestState(PhoneTestStatus.Passed, null, DateTimeOffset.UtcNow, "IPv4", 443);
+        var done = await rig.RunAsync();
+
+        Assert.Equal(EndStates.Working, done.Outcome?.State);
+        Assert.Equal(443, Assert.Single(rig.Router.Igd.Mappings).External);
+        Assert.DoesNotContain(rig.Network.Config.ReadFile().PublishedServerUriBySubnet, u => u.Contains(":10443", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_try_nobody_proved_is_released_when_setup_continues()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        await rig.RunThroughAsync();
+        await rig.Runner.PhoneFailedAsync();
+
+        var again = await rig.RunAsync();
+
+        Assert.Equal(EndStates.WorksAtHomeOnly, again.Outcome?.State);
+        Assert.Equal(443, Assert.Single(rig.Router.Igd.Mappings).External);
+        Assert.Null(rig.Runner.TrialPort);
+    }
+
+    [Fact]
+    public async Task Phone_failed_does_nothing_without_Trailheads_own_443_forward_or_outside_works_at_home()
+    {
+        await using var later = await ProvenRig();
+        later.Progress.Answer(a => a.FinishRouterLater = true);
+        await later.RunThroughAsync();
+        Assert.Equal(PhoneRetryOutcomes.NotNow, (await later.Runner.PhoneFailedAsync()).Outcome);
+
+        await using var docker = await RunnerRig.StartAsync();
+        docker.Container = ContainerNetwork.Bridge;
+        docker.Progress.Answer(a => a.DockerSubnet = string.Empty);
+        await docker.RunThroughAsync();
+        Assert.Equal(PhoneRetryOutcomes.NoForward, (await docker.Runner.PhoneFailedAsync()).Outcome);
+
+        Assert.Empty(later.Router.Igd.Calls);
+        Assert.DoesNotContain(docker.Router.Igd.Calls, c => c.Action == "AddPortMapping");
+    }
+
+    [Fact]
+    public async Task Phone_failed_after_a_pass_changes_nothing()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        await rig.RunThroughAsync();
+        rig.Phone = new PhoneTestState(PhoneTestStatus.Passed, null, DateTimeOffset.UtcNow, "IPv4", 443);
+
+        var retry = await rig.Runner.PhoneFailedAsync();
+
+        Assert.Equal(PhoneRetryOutcomes.NotNow, retry.Outcome);
+        Assert.Equal(443, Assert.Single(rig.Router.Igd.Mappings).External);
+    }
+
+    [Fact]
     public async Task Keep_my_proxy_changes_no_setting_no_router_and_starts_no_listener()
     {
         await using var rig = await ProvenRig();
