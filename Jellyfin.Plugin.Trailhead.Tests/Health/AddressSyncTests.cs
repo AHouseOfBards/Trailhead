@@ -248,6 +248,66 @@ public sealed class AddressSyncTests : IAsyncLifetime
         Assert.Empty(_dynu.Updates);
     }
 
+    private AddressSync Reclaiming() => new(
+        () => Config,
+        sealedKey => sealedKey == "sealed" ? FakeDynu.Key : null,
+        k => DynuClient.Create(k, _log, TimeProvider.System, _dynu.BaseUrl, new DynuClientOptions { MaxAttempts = 2, BackoffBase = TimeSpan.FromMilliseconds(1), RequestTimeout = TimeSpan.FromSeconds(10) }),
+        _lookup,
+        _folder.File("address.json"),
+        _watch,
+        new SemaphoreSlim(1, 1),
+        _time,
+        _log)
+    {
+        UpdateConfig = change => change(Config),
+    };
+
+    [Fact]
+    public async Task T52_a_name_Trailhead_made_that_went_from_the_account_is_claimed_again_quietly()
+    {
+        const string gone = "gone-name.freeddns.org";
+        Config.Hostname = gone;
+        Config.NameCreatedByTrailhead = gone;
+
+        var status = await Reclaiming().RunAsync(CancellationToken.None);
+
+        Assert.False(status.IsFault(_time.GetUtcNow()));
+        Assert.NotEqual(SyncOutcome.NameGone, status.Outcome);
+        Assert.Contains(gone, _dynu.DomainNames);
+        Assert.Contains(_dynu.Requests, r => r.Method == "POST" && r.Path == "/v2/dns");
+        Assert.Equal(string.Empty, Config.PendingName);
+        Assert.Equal(gone, Config.NameCreatedByTrailhead);
+    }
+
+    [Fact]
+    public async Task T52_a_name_the_admin_made_is_never_created_again()
+    {
+        Config.Hostname = "gone-name.freeddns.org";
+        Config.NameCreatedByTrailhead = string.Empty;
+
+        var status = await Reclaiming().RunAsync(CancellationToken.None);
+
+        Assert.Equal(SyncOutcome.NameGone, status.Outcome);
+        Assert.DoesNotContain(_dynu.Requests, r => r.Method == "POST" && r.Path == "/v2/dns");
+        Assert.DoesNotContain("gone-name.freeddns.org", _dynu.DomainNames);
+    }
+
+    [Fact]
+    public async Task T52_a_name_someone_else_took_is_name_taken_and_a_fault()
+    {
+        const string taken = "taken-name.freeddns.org";
+        _dynu.AddForeignDomain(taken);
+        Config.Hostname = taken;
+        Config.NameCreatedByTrailhead = taken;
+
+        var status = await Reclaiming().RunAsync(CancellationToken.None);
+
+        Assert.Equal(SyncOutcome.NameTaken, status.Outcome);
+        Assert.True(status.IsFault(_time.GetUtcNow()));
+        Assert.Empty(_dynu.Updates);
+        Assert.Equal(string.Empty, Config.PendingName);
+    }
+
     [Fact]
     public async Task A_key_Dynu_refuses_is_a_fault_at_once_and_never_appears_in_the_log()
     {

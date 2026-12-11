@@ -93,12 +93,17 @@ internal static class ConfigGate
                 continue;
             }
 
-            p.SetValue(to, p.GetValue(from));
+            var value = p.GetValue(from);
+            p.SetValue(to, value is string[] list ? list.ToArray() : value);
         }
     }
 
     private static List<string> Differences(PluginConfiguration a, PluginConfiguration b)
-        => Settings().Where(p => !Equals(p.GetValue(a), p.GetValue(b))).Select(p => p.Name).ToList();
+        => Settings().Where(p => !Same(p.GetValue(a), p.GetValue(b))).Select(p => p.Name).ToList();
+
+    // A list setting (the dismissed items) reads back as a new array: equal when its items are.
+    private static bool Same(object? a, object? b)
+        => a is string[] x && b is string[] y ? x.SequenceEqual(y, StringComparer.Ordinal) : Equals(a, b);
 
     private static IEnumerable<PropertyInfo> Settings()
         => typeof(PluginConfiguration).GetProperties(BindingFlags.Public | BindingFlags.Instance)

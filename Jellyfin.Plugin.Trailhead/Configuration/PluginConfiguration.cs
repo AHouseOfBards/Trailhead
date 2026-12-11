@@ -44,9 +44,30 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool KeepMyProxy { get; set; }
 
     /// <summary>
-    /// The admin lets Trailhead ask check-host.net to connect to the name from outside (T9, T17). Off by default, and
-    /// it does nothing until the code's own <c>OutsideCheckSwitch.CheckHostTermsConfirmed</c> is on too (plan-finish
-    /// choice 1): the checker publishes a report page with the name for every check.
+    /// Trailhead asks check-host.net to connect to the name from outside (T9, T17). On by default since T53; this is
+    /// the opt-out. The checker keeps a public report page with the name for every check, so it is used gently: setup's
+    /// outside-check step, "Run checks now", and at most once a day from the health task.
     /// </summary>
-    public bool OutsideCheckAllowed { get; set; }
+    public bool OutsideCheckAllowed { get; set; } = true;
+
+    /// <summary>
+    /// "Open ports for Campground plugins without asking" (T10, T28). Off: each plugin's request waits for the admin on
+    /// Trailhead's page. Set only through Trailhead's own route, so a generic save can't turn it on.
+    /// </summary>
+    [TrailheadOwned]
+    public bool OpenPortsWithoutAsking { get; set; }
+
+    /// <summary>Trailhead asks GitHub once a day whether Jellyfin has a newer release (T35, T49). The opt-out.</summary>
+    public bool UpdateCheckAllowed { get; set; } = true;
+
+    /// <summary>
+    /// "Needs attention" items the admin dismissed (T51), each as <c>id:fingerprint</c>. An item comes back when its
+    /// fingerprint changes (a new release, another admin without a password).
+    /// </summary>
+    [TrailheadOwned]
+    public string[] Dismissed { get; set; } = Array.Empty<string>();
+
+    /// <summary>The admin has seen the "your name is public" note once (T52); it isn't shown again.</summary>
+    [TrailheadOwned]
+    public bool PublicNoteSeen { get; set; }
 }

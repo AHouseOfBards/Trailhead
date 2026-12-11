@@ -356,4 +356,71 @@ public sealed class HostFirewallTests : IDisposable
     {
         Assert.Equal(Path.Combine(Environment.SystemDirectory, "netsh.exe"), FirewallCommands.Netsh(Environment.SystemDirectory));
     }
+
+    private static readonly PortSpan Game = new("udp", 50000, 50002);
+
+    [Fact]
+    public async Task A_plugins_range_on_Windows_is_one_rule_for_the_range_and_protocol_scoped_to_Jellyfin_and_closes_the_same()
+    {
+        _runner.Answer = NotFound;
+        var firewall = Make(Windows(true));
+
+        var result = await firewall.OpenSpanAsync("gametent-udp-50000-50002", Game, CancellationToken.None);
+
+        Assert.Equal(FirewallOutcome.Added, result.Outcome);
+        var add = _runner.Ran.Last();
+        Assert.Equal(
+            new[] { "advfirewall", "firewall", "add", "rule", "name=Trailhead gametent-udp-50000-50002", "dir=in", "action=allow", "protocol=UDP", "localport=50000-50002", "program=" + Program, "profile=private,domain", "enable=yes" },
+            add.Args);
+        var record = Assert.Single(firewall.Recorded);
+        Assert.Equal((50000, 50002, "UDP"), (record.Port, record.LastPort, record.Protocol));
+
+        _runner.Ran.Clear();
+        _runner.Answer = _ => new ProcessResult(0, "Deleted 1 rule(s).");
+        await firewall.CloseAsync("gametent-udp-50000-50002", CancellationToken.None);
+        var delete = Assert.Single(_runner.Ran, c => c.Args.Contains("delete"));
+        Assert.Contains("localport=50000-50002", delete.Args);
+        Assert.Contains("protocol=UDP", delete.Args);
+        Assert.Empty(firewall.Recorded);
+    }
+
+    [Fact]
+    public async Task A_range_on_ufw_and_firewalld_uses_each_tools_range_form()
+    {
+        var ufw = Make(Linux(LinuxFirewall.Ufw, true, "/usr/sbin/ufw"));
+        await ufw.OpenSpanAsync("gametent-udp-50000-50002", Game, CancellationToken.None);
+        Assert.Equal(new[] { "allow", "50000:50002/udp", "comment", "Trailhead gametent-udp-50000-50002" }, Assert.Single(_runner.Ran).Args);
+        _runner.Ran.Clear();
+        await ufw.CloseAsync("gametent-udp-50000-50002", CancellationToken.None);
+        Assert.Equal(new[] { "delete", "allow", "50000:50002/udp" }, Assert.Single(_runner.Ran).Args);
+
+        _runner.Ran.Clear();
+        File.Delete(_folder.File("firewall.json"));
+        var fwd = Make(Linux(LinuxFirewall.Firewalld, true, "/usr/bin/firewall-cmd"));
+        _runner.Answer = c => new ProcessResult(c.Args[0].StartsWith("--query", StringComparison.Ordinal) ? 1 : 0, string.Empty);
+        await fwd.OpenSpanAsync("gametent-udp-50000-50002", Game, CancellationToken.None);
+        Assert.Equal(
+            new[] { "--query-port=50000-50002/udp", "--permanent --add-port=50000-50002/udp", "--add-port=50000-50002/udp" },
+            _runner.Ran.Select(c => string.Join(' ', c.Args)));
+    }
+
+    [Fact]
+    public async Task A_range_in_Docker_is_the_compose_lines_and_nothing_runs()
+    {
+        var firewall = Make(Linux(LinuxFirewall.Ufw, true, "/usr/sbin/ufw") with { InDocker = true });
+
+        var result = await firewall.OpenSpanAsync("gametent-udp-50000-50002", Game, CancellationToken.None);
+
+        Assert.Equal(FirewallOutcome.Docker, result.Outcome);
+        Assert.Equal("ports:\n  - \"50000-50002:50000-50002/udp\"\n", result.Command);
+        Assert.Empty(_runner.Ran);
+    }
+
+    [Theory]
+    [InlineData("icmp", 1, 1)]
+    [InlineData("udp", 0, 10)]
+    [InlineData("udp", 10, 9)]
+    [InlineData("tcp", 65535, 65536)]
+    public void A_range_that_isnt_one_is_refused_before_any_command_is_built(string protocol, int first, int last)
+        => Assert.ThrowsAny<ArgumentException>(() => new PortSpan(protocol, first, last));
 }

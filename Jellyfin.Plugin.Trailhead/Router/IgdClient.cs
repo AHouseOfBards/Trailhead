@@ -91,6 +91,40 @@ internal sealed class IgdClient
             enabled is "1" || string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// The mapping at <paramref name="index"/> in the router's table (GetGenericPortMappingEntry, a read), or null past
+    /// the end. The end is 713 (SpecifiedArrayIndexInvalid) on most routers and 714 or 402 on some, so all three end it.
+    /// </summary>
+    internal async Task<PortMapping?> GetByIndexAsync(int index, CancellationToken ct)
+    {
+        XDocument body;
+        try
+        {
+            body = await CallAsync("GetGenericPortMappingEntry", new[] { ("NewPortMappingIndex", index.ToString(CultureInfo.InvariantCulture)) }, ct).ConfigureAwait(false);
+        }
+        catch (UpnpException e) when (e.Code is 713 or UpnpCodes.NoSuchEntry or UpnpCodes.InvalidArgs)
+        {
+            return null;
+        }
+
+        var client = Field(body, "NewInternalClient");
+        var protocol = Field(body, "NewProtocol")?.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(client) || protocol is not ("TCP" or "UDP"))
+        {
+            return null;
+        }
+
+        var enabled = Field(body, "NewEnabled");
+        return new PortMapping(
+            Number(Field(body, "NewExternalPort")),
+            protocol,
+            Number(Field(body, "NewInternalPort")),
+            client.Trim(),
+            Field(body, "NewPortMappingDescription")?.Trim() ?? string.Empty,
+            Number(Field(body, "NewLeaseDuration")),
+            enabled is "1" || string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Deletes a mapping. One that isn't there (714) counts as deleted, so cleanup can be repeated.</summary>
     internal async Task DeleteAsync(int external, string protocol, CancellationToken ct)
     {

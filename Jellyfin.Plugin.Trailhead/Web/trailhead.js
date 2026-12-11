@@ -61,8 +61,12 @@ export const IDS = Object.freeze([
     'th-finish-router-box', 'th-finish-router', 'th-problems', 'th-problems-list',
     'th-phone', 'th-heading-phone', 'th-phone-start', 'th-phone-box', 'th-phone-qr', 'th-phone-url', 'th-phone-copy',
     'th-phone-state', 'th-phone-new', 'th-phone-failed',
-    'th-warnings', 'th-warnings-list', 'th-drift', 'th-drift-list', 'th-journal', 'th-journal-ack',
+    'th-attention', 'th-heading-attention', 'th-attention-list', 'th-public-note', 'th-public-note-ok',
+    'th-drift', 'th-drift-list', 'th-restart-box', 'th-restart-now', 'th-journal', 'th-journal-ack',
     'th-router', 'th-router-text', 'th-router-values', 'th-router-copy',
+    'th-guide', 'th-guide-matched', 'th-guide-pick', 'th-guide-steps', 'th-guide-fields', 'th-guide-note', 'th-guide-source-box', 'th-guide-source',
+    'th-ports', 'th-ports-list', 'th-ports-none', 'th-ports-auto', 'th-check-outside', 'th-check-update',
+    'th-diagnostics', 'th-diagnostics-addresses', 'th-diagnostics-download',
     'th-docker', 'th-docker-ports', 'th-docker-copy', 'th-firewall', 'th-firewall-command', 'th-firewall-copy',
     'th-remove-open',
     'th-remove', 'th-heading-remove', 'th-remove-list', 'th-remove-settings-box', 'th-remove-settings', 'th-remove-cert-box',
@@ -410,6 +414,39 @@ export function routerLines(router) {
 }
 
 /** An image URL for an SVG the server drew. A data: URL, so there is nothing to revoke and no script runs in an img. */
+// One "Needs attention" item's words. The Docker form of the update names the image to pull.
+export function attentionLine(item) {
+    const values = (item && item.Values) || {};
+    const id = (item && item.Id) || '';
+    if (id === 'jellyfin_update' && values.image) {
+        return { key: 'attention.jellyfin_update_docker', args: values };
+    }
+    return { key: 'attention.' + id, args: values };
+}
+
+// Only GitHub's release page is linked; the server checks it too.
+export function safeReleaseUrl(url) {
+    return typeof url === 'string' && url.indexOf('https://github.com/') === 0 ? url : '';
+}
+
+// A plugin's port request on the status page: its words and which button it gets.
+export function grantLine(g) {
+    const range = g.FirstPort === g.LastPort ? String(g.FirstPort) : g.FirstPort + '-' + g.LastPort;
+    let stateKey = 'ports.state.pending';
+    if (g.State === 'approved') {
+        if (g.Outcome === 'open' && g.Open) { stateKey = 'ports.state.open'; }
+        else if (g.Outcome === 'manual') { stateKey = 'ports.state.manual'; }
+        else if (g.Outcome === 'closed' || g.Outcome === 'waiting') { stateKey = 'ports.state.closed'; }
+        else { stateKey = 'ports.state.failed'; }
+    }
+    return {
+        key: 'ports.line',
+        args: { plugin: g.PluginId, protocol: String(g.Protocol || '').toUpperCase(), range: range, purpose: g.Purpose },
+        stateKey: stateKey,
+        action: g.State === 'approved' ? 'revoke' : 'approve'
+    };
+}
+
 export function svgDataUrl(svg) {
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(String(svg || ''));
 }
@@ -710,11 +747,11 @@ export function createController(view, env) {
     }
 
     // T47: one button on a Windows network marked Public. Not during the run: the rule needs the listener's port.
+    // On the status page the button is the attention item's; this box only carries a command to run by hand.
     function renderPublic(phase) {
-        const warnings = (status && status.Warnings) || [];
-        const wanted = (phase === 'status' && warnings.indexOf('windows_public_network') !== -1)
-            || (phase === 'stopped' && !!state.Check && !!state.Check.CanAllowOnPublic && (state.Done || []).indexOf('Certificate') !== -1);
+        const wanted = phase === 'stopped' && !!state.Check && !!state.Check.CanAllowOnPublic && (state.Done || []).indexOf('Certificate') !== -1;
         show('th-public', wanted || !$('th-public-manual').hidden && phase === 'status');
+        show('th-allow-public', phase !== 'status');
     }
 
     function renderStatus() {
@@ -749,8 +786,8 @@ export function createController(view, env) {
         const phoneWanted = status.EndState === 'works_at_home' && status.EndReason !== 'router_later';
         show('th-phone', phoneWanted || ui.phoneLink);
 
-        const warnings = (status.Warnings || []).filter(function (w) { return w !== 'windows_public_network' && has('warning.' + w); });
-        show('th-warnings', fillList('th-warnings-list', warnings.map(function (w) { return t('warning.' + w); })) > 0);
+        renderAttention();
+        show('th-public-note', !!status.ShowPublicNote);
 
         renderDrift();
         show('th-journal', !!status.JournalDamaged);
@@ -761,11 +798,134 @@ export function createController(view, env) {
             const key = routerKey(status.RouterOutcome);
             setText('th-router-text', key && has(key) ? t(key, { port: status.Router.ExternalPort }) : t('router.manual'));
             fillList('th-router-values', routerLines(status.Router).map(function (l) { return t(l.key, l.args); }));
+            // Folded when the router took the forward; open when the admin has to add it.
+            if (!ui.routerFoldSet) {
+                $('th-router').open = !(status.RouterOutcome === 'Mapped' || status.RouterOutcome === 'MappedWithLease' || status.RouterOutcome === 'AlreadyForwarded');
+                ui.routerFoldSet = true;
+            }
+            renderGuide();
         }
         show('th-docker', docker);
         if (docker) { setText('th-docker-ports', status.DockerPorts); }
         show('th-firewall', !!status.FirewallCommand);
         if (status.FirewallCommand) { setText('th-firewall-command', status.FirewallCommand); }
+
+        $('th-check-outside').checked = status.OutsideCheckAllowed !== false;
+        $('th-check-update').checked = status.UpdateCheckAllowed !== false;
+        renderPorts();
+    }
+
+    function button(text, onClick, primary) {
+        const b = el('button', undefined, 'raised emby-button' + (primary ? ' button-submit' : ''));
+        b.setAttribute('type', 'button');
+        b.setAttribute('is', 'emby-button');
+        b.appendChild(el('span', text));
+        b.addEventListener('click', onClick);
+        return b;
+    }
+
+    // T51: one box. A fix button where the page can fix it; Dismiss for the rest, until the fact behind it changes.
+    function renderAttention() {
+        const items = ((status && status.Attention) || []).filter(function (i) { return has(attentionLine(i).key) || has('attention.' + i.Id); });
+        const list = $('th-attention-list');
+        list.textContent = '';
+        items.forEach(function (item) {
+            const line = attentionLine(item);
+            const li = el('li');
+            li.appendChild(el('p', tOr(line.key, 'attention.' + item.Id, line.args)));
+            const url = item.Id === 'jellyfin_update' ? safeReleaseUrl(line.args.url) : '';
+            if (url) {
+                const a = el('a', t('attention.jellyfin_update_link'));
+                a.setAttribute('href', url);
+                a.setAttribute('target', '_blank');
+                a.setAttribute('rel', 'noopener noreferrer');
+                li.appendChild(a);
+            }
+            const row = el('div', undefined, 'th-row');
+            if (item.Fix && has('attention.fix.' + item.Fix)) {
+                row.appendChild(button(t('attention.fix.' + item.Fix), function () { fix(item.Fix); }, true));
+            }
+            row.appendChild(button(t('attention.dismiss'), function () { dismiss(item); }));
+            li.appendChild(row);
+            list.appendChild(li);
+        });
+        show('th-attention', items.length > 0);
+    }
+
+    function renderPorts() {
+        const ports = ui.ports;
+        show('th-ports', !!ports);
+        if (!ports) { return; }
+        $('th-ports-auto').checked = !!ports.AutoApprove;
+        const grants = ports.Grants || [];
+        const list = $('th-ports-list');
+        list.textContent = '';
+        grants.forEach(function (g) {
+            const line = grantLine(g);
+            const li = el('li');
+            li.appendChild(el('span', t(line.key, line.args) + ' ' + t(line.stateKey) + ' '));
+            li.appendChild(button(t('ports.' + line.action), function () { portAction(line.action, g.Key); }, line.action === 'approve'));
+            if (g.Command) { li.appendChild(el('pre', g.Command, 'th-code')); }
+            list.appendChild(li);
+        });
+        show('th-ports-none', grants.length === 0);
+    }
+
+    // The router guide (03 §3a): matched from the router's own answer, or picked. Loaded once per pick.
+    function renderGuide() {
+        const pick = ui.guidePick || '';
+        if (ui.guideFor !== pick && !ui.guideLoading) {
+            ui.guideLoading = true;
+            call('GET', 'router/guide' + (pick ? '?key=' + encodeURIComponent(pick) : '')).then(function (res) {
+                ui.guide = res || null;
+                ui.guideFor = pick;
+                ui.guideLoading = false;
+                drawGuide();
+            }, function () {
+                ui.guideLoading = false;
+                ui.guideFor = pick;
+                ui.guide = null;
+                drawGuide();
+            });
+            return;
+        }
+        drawGuide();
+    }
+
+    function drawGuide() {
+        const res = ui.guide;
+        const guide = res && res.Guide;
+        show('th-guide', !!guide);
+        if (!guide) { return; }
+        const select = $('th-guide-pick');
+        const choices = res.Choices || [];
+        const wanted = choices.map(function (c) { return c.Key; }).join('|');
+        if (select.getAttribute('data-choices') !== wanted) {
+            select.textContent = '';
+            const other = doc.createElement('option');
+            other.value = '_default';
+            other.textContent = t('guide.other');
+            select.appendChild(other);
+            choices.forEach(function (c) {
+                const option = doc.createElement('option');
+                option.value = c.Key;
+                option.textContent = c.Name;
+                select.appendChild(option);
+            });
+            select.setAttribute('data-choices', wanted);
+        }
+        select.value = guide.IsGeneric ? '_default' : guide.Key;
+        const matched = $('th-guide-matched');
+        matched.hidden = !(res.Matched && !guide.IsGeneric && !ui.guidePick);
+        matched.textContent = matched.hidden ? '' : t('guide.matched', { name: guide.Name });
+        fillList('th-guide-steps', (guide.Steps || []).filter(function (s) { return has('guide.step.' + s.Key); }).map(function (s) { return t('guide.step.' + s.Key, s.Values || {}); }));
+        fillList('th-guide-fields', (guide.Fields || []).filter(function (f) { return has('guide.field.' + f.Key); }).map(function (f) { return t('guide.field.' + f.Key) + ': ' + f.Value; }));
+        const note = $('th-guide-note');
+        note.hidden = !guide.Note;
+        note.textContent = guide.Note || '';
+        const source = typeof guide.Source === 'string' && guide.Source.indexOf('https://') === 0 ? guide.Source : '';
+        show('th-guide-source-box', !!source);
+        if (source) { $('th-guide-source').setAttribute('href', source); }
     }
 
     function problemText(c) {
@@ -794,6 +954,8 @@ export function createController(view, env) {
             }
             list.appendChild(li);
         });
+        // A saved setting waiting for a restart: a button, never a restart on its own.
+        show('th-restart-box', items.some(function (d) { return d.State === 'SavedNotInEffect'; }));
         show('th-drift', items.length > 0);
     }
 
@@ -900,9 +1062,11 @@ export function createController(view, env) {
         if (ui.statusLoading) { return Promise.resolve(); }
         ui.statusLoading = true;
         const healthCall = call('GET', 'health').then(function (res) { return res && res.Report; }, function () { return null; });
-        return Promise.all([call('GET', 'status'), healthCall]).then(function (both) {
+        const portsCall = call('GET', 'ports').then(function (res) { return res || null; }, function () { return null; });
+        return Promise.all([call('GET', 'status'), healthCall, portsCall]).then(function (both) {
             status = both[0] || {};
             health = both[1];
+            ui.ports = both[2];
             ui.statusLoading = false;
             render();
             if (currentPhase() === 'status' && status.EndState === 'works_at_home' && !ui.phoneLink) { peekPhone(); }
@@ -933,6 +1097,93 @@ export function createController(view, env) {
         });
     }
 
+    function fix(kind) {
+        if (kind === 'allow_public') { return allowPublic(); }
+        return act(function () {
+            if (kind === 'trust_proxy') {
+                return call('POST', 'proxy/trust').then(function () {
+                    return reloadStatus().then(function () { notice(t('attention.trusted')); });
+                });
+            }
+            if (kind === 'close_old_forwards') {
+                return call('POST', 'router/close-old').then(function (res) {
+                    const results = (res && res.Results) || [];
+                    const failed = results.some(function (r) { return r.Outcome === 'failed' || r.Outcome === 'no_router'; });
+                    const path = (ui.guide && ui.guide.Guide && ui.guide.Guide.Path) || t('guide.other');
+                    return reloadStatus().then(function () { notice(failed ? t('attention.closeFailed', { path: path }) : t('attention.closed')); });
+                });
+            }
+            return undefined;
+        });
+    }
+
+    function dismiss(item) {
+        return act(function () {
+            return call('POST', 'attention/dismiss', { Id: item.Id, Fingerprint: item.Fingerprint }).then(reloadStatus);
+        });
+    }
+
+    function portAction(action, key) {
+        return act(function () {
+            return call('POST', 'ports/' + action, { Key: key }).then(function (res) {
+                if (action === 'approve' && res && res.Refused) {
+                    notice(t('ports.refused', { reason: tOr('ports.status.' + res.Refused, 'page.generic') }));
+                }
+                ui.ports = action === 'approve' ? (res && res.Ports) || ui.ports : res || ui.ports;
+                renderPorts();
+            });
+        });
+    }
+
+    function setAutoApprove() {
+        const on = !!$('th-ports-auto').checked;
+        return act(function () {
+            return call('POST', 'ports/auto', { Enabled: on }).then(function (res) {
+                ui.ports = res || ui.ports;
+                renderPorts();
+            });
+        });
+    }
+
+    function setChecks() {
+        return act(function () {
+            return call('POST', 'settings/checks', { OutsideCheckAllowed: !!$('th-check-outside').checked, UpdateCheckAllowed: !!$('th-check-update').checked }).then(reloadStatus);
+        });
+    }
+
+    function publicNoteSeen() {
+        return act(function () {
+            return call('POST', 'status/public-note-seen').then(function () { show('th-public-note', false); });
+        });
+    }
+
+    function restartNow() {
+        return act(function () {
+            return call('POST', 'restart').then(function (res) {
+                if (res && res.Restarting) { notice(t('restart.started')); }
+            });
+        });
+    }
+
+    // The zip comes through Jellyfin's own client, so its sign-in goes with the request.
+    function downloadDiagnostics() {
+        return act(function () {
+            const url = apiClient.getUrl('Trailhead/diagnostics') + '?addresses=' + ($('th-diagnostics-addresses').checked ? 'true' : 'false');
+            return apiClient.ajax({ type: 'GET', url: url, dataType: 'blob' }).then(function (res) {
+                return res && typeof res.blob === 'function' ? res.blob() : res;
+            }).then(function (blob) {
+                const href = win.URL.createObjectURL(blob);
+                const a = doc.createElement('a');
+                a.setAttribute('href', href);
+                a.setAttribute('download', 'trailhead-diagnostics.zip');
+                doc.body.appendChild(a);
+                a.click();
+                doc.body.removeChild(a);
+                win.setTimeout(function () { win.URL.revokeObjectURL(href); }, 60000);
+            }, function (err) { return Promise.reject(toApiError(err)); });
+        });
+    }
+
     function acknowledgeJournal() {
         return act(function () {
             return call('POST', 'journal/acknowledge').then(reloadStatus);
@@ -949,7 +1200,12 @@ export function createController(view, env) {
                 if (manual) { setText('th-public-command', res.Command); }
                 result.textContent = outcome === 'Added' ? t('public.added') : (outcome === 'Failed' ? t('public.failed') : (outcome === 'NothingNeeded' ? t('public.nothing') : ''));
                 result.hidden = !result.textContent;
-                if (outcome === 'Added' && currentPhase() === 'status') { return reloadStatus(); }
+                // On the status page the box is only there for a command; any other answer goes in the notice line.
+                if (currentPhase() === 'status' && !manual && outcome !== 'Added' && result.textContent) { notice(result.textContent); }
+                if (currentPhase() === 'status') { renderPublic('status'); }
+                if (outcome === 'Added' && currentPhase() === 'status') {
+                    return reloadStatus().then(function () { notice(t('public.added')); });
+                }
                 return undefined;
             });
         });
@@ -1502,6 +1758,16 @@ export function createController(view, env) {
     on('th-router-copy', 'click', function () { copyText(routerCopyText(), 'th-router-copy'); });
     on('th-docker-copy', 'click', function () { copyText((status && status.DockerPorts) || '', 'th-docker-copy'); });
     on('th-firewall-copy', 'click', function () { copyText((status && status.FirewallCommand) || '', 'th-firewall-copy'); });
+    on('th-public-note-ok', 'click', publicNoteSeen);
+    on('th-restart-now', 'click', restartNow);
+    on('th-ports-auto', 'change', setAutoApprove);
+    on('th-check-outside', 'change', setChecks);
+    on('th-check-update', 'change', setChecks);
+    on('th-diagnostics-download', 'click', downloadDiagnostics);
+    on('th-guide-pick', 'change', function () {
+        ui.guidePick = String($('th-guide-pick').value || '');
+        renderGuide();
+    });
     on('th-phone-start', 'click', phoneStart);
     on('th-phone-new', 'click', phoneStart);
     on('th-phone-failed', 'click', phoneFailed);

@@ -54,7 +54,7 @@ public sealed class WizardRoutesTests : ApiTestBase
         Rig.Progress.SaveCheck(new CheckFacts { WindowsProfile = nameof(NetworkProfile.Public), CanAllowOnPublic = true });
         using (var before = await JsonAsync(await GetAsync("Trailhead/status")))
         {
-            Assert.Contains("windows_public_network", before.RootElement.GetProperty("Warnings").EnumerateArray().Select(w => w.GetString()));
+            Assert.Contains("windows_public_network", before.RootElement.GetProperty("Attention").EnumerateArray().Select(w => w.GetProperty("Id").GetString()));
         }
 
         using var response = await SendAsync(HttpMethod.Post, "Trailhead/firewall/allow-public");
@@ -64,7 +64,7 @@ public sealed class WizardRoutesTests : ApiTestBase
         Assert.Equal("Added", doc.RootElement.GetProperty("Outcome").GetString());
         Assert.Equal(1, AllowOnPublicCalls);
         using var after = await JsonAsync(await GetAsync("Trailhead/status"));
-        Assert.DoesNotContain("windows_public_network", after.RootElement.GetProperty("Warnings").EnumerateArray().Select(w => w.GetString()));
+        Assert.DoesNotContain("windows_public_network", after.RootElement.GetProperty("Attention").EnumerateArray().Select(w => w.GetProperty("Id").GetString()));
     }
 
     [Fact]

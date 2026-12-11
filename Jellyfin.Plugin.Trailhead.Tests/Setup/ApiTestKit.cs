@@ -92,7 +92,7 @@ internal sealed class ApiHost : IAsyncDisposable
 
     internal IServiceProvider Services => _app.Services;
 
-    internal static async Task<ApiHost> StartAsync(SetupService setup, ILogger log, HealthServices? health = null, Jellyfin.Plugin.Trailhead.Wizard.WizardServices? wizard = null)
+    internal static async Task<ApiHost> StartAsync(SetupService setup, ILogger log, HealthServices? health = null, Jellyfin.Plugin.Trailhead.Wizard.WizardServices? wizard = null, Jellyfin.Plugin.Trailhead.Ports.PortsServices? ports = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -102,6 +102,7 @@ internal sealed class ApiHost : IAsyncDisposable
         builder.Services.AddSingleton(health ?? new HealthServices(log, () => throw new InvalidOperationException("No address sync in this host."), () => throw new InvalidOperationException("No health service in this host."), new Jellyfin.Plugin.Trailhead.Edge.PhoneTest()));
         builder.Services.AddSingleton(new Jellyfin.Plugin.Trailhead.Edge.EdgeIdentity());
         builder.Services.AddSingleton(wizard ?? new Jellyfin.Plugin.Trailhead.Wizard.WizardServices(log, () => throw new InvalidOperationException("No runner in this host."), () => throw new InvalidOperationException("No remover in this host.")));
+        builder.Services.AddSingleton(ports ?? new Jellyfin.Plugin.Trailhead.Ports.PortsServices(() => throw new InvalidOperationException("No port broker in this host."), log));
         builder.Services.AddControllers()
             .AddApplicationPart(typeof(Plugin).Assembly)
             .AddControllersAsServices()
@@ -276,7 +277,7 @@ public abstract class ApiTestBase : IAsyncLifetime
         };
         Setup = MakeSetup(overrides, Certificates);
         Health = MakeHealth();
-        Host = await ApiHost.StartAsync(Setup, Log, Health, MakeWizard()).ConfigureAwait(false);
+        Host = await ApiHost.StartAsync(Setup, Log, Health, MakeWizard(), MakePorts()).ConfigureAwait(false);
     }
 
     public async Task DisposeAsync()
@@ -305,6 +306,9 @@ public abstract class ApiTestBase : IAsyncLifetime
 
     /// <summary>The health routes' service: the saved config, nothing set up beyond it, the outside check off.</summary>
     internal virtual Jellyfin.Plugin.Trailhead.Wizard.WizardServices? MakeWizard() => null;
+
+    /// <summary>The port broker for the ports routes. Null: one that fails when used.</summary>
+    internal virtual Jellyfin.Plugin.Trailhead.Ports.PortsServices? MakePorts() => null;
 
     internal virtual HealthServices MakeHealth()
         => new(

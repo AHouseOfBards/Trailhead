@@ -286,6 +286,94 @@ public sealed class HealthServiceTests : IDisposable
             return Task.FromResult(new OutsideResult(OutsideState.NotChecked));
         }
     }
+
+    [Fact]
+    public async Task T53_the_outside_checker_is_asked_at_most_once_a_day_unless_the_admin_asks()
+    {
+        _rig.Sync = new SyncStatus(SyncOutcome.Unchanged, _rig.Time.GetUtcNow(), null, false);
+        _rig.Outside.Answer = new OutsideResult(OutsideState.PortOpen, "connected");
+
+        var first = await _rig.RunAsync();
+        Assert.Equal(1, _rig.Outside.Calls);
+        Assert.Equal("port_open", _rig.Check(first, CheckIds.Outside).Code);
+
+        _rig.Advance(TimeSpan.FromMinutes(10));
+        var second = await _rig.RunAsync();
+        Assert.Equal(1, _rig.Outside.Calls);
+        Assert.Equal("port_open", _rig.Check(second, CheckIds.Outside).Code);
+
+        _rig.Restart();
+        _rig.Advance(TimeSpan.FromHours(3));
+        await _rig.RunAsync();
+        Assert.Equal(1, _rig.Outside.Calls);
+
+        await _rig.Service.RunAsync(CancellationToken.None, askOutside: true);
+        Assert.Equal(2, _rig.Outside.Calls);
+
+        _rig.Advance(HealthService.OutsideEvery);
+        await _rig.RunAsync();
+        Assert.Equal(3, _rig.Outside.Calls);
+    }
+
+    [Fact]
+    public async Task T53_switched_off_is_no_run_so_turning_it_back_on_asks_at_once()
+    {
+        _rig.Sync = new SyncStatus(SyncOutcome.Unchanged, _rig.Time.GetUtcNow(), null, false);
+        await _rig.RunAsync();
+        Assert.Equal(1, _rig.Outside.Calls);
+
+        _rig.Outside.Answer = new OutsideResult(OutsideState.PortOpen, "connected");
+        _rig.Advance(TimeSpan.FromMinutes(10));
+        var report = await _rig.RunAsync();
+
+        Assert.Equal(2, _rig.Outside.Calls);
+        Assert.Equal("port_open", _rig.Check(report, CheckIds.Outside).Code);
+    }
+
+    private static UpdateStatus Update(bool newer) => new(true, "12.4.0", newer ? "12.5.0" : "12.4.0", newer, DateTimeOffset.UnixEpoch, null, null);
+
+    [Fact]
+    public async Task T49_a_newer_Jellyfin_is_one_alert_then_a_daily_reminder_then_cleared()
+    {
+        var newer = true;
+        _rig.UpdateWith = _ => Task.FromResult(Update(newer));
+        _rig.Restart();
+
+        await _rig.RunAsync();
+        var started = Assert.Single(_rig.Sink.All);
+        Assert.Equal(AlertKind.Started, started.Kind);
+        Assert.Contains("12.5.0", started.Overview, StringComparison.Ordinal);
+
+        _rig.Advance(TimeSpan.FromMinutes(10));
+        await _rig.RunAsync();
+        Assert.Single(_rig.Sink.All);
+
+        _rig.Advance(TimeSpan.FromHours(24));
+        await _rig.RunAsync();
+        Assert.Equal(AlertKind.Still, _rig.Sink.All[^1].Kind);
+
+        newer = false;
+        _rig.Advance(TimeSpan.FromMinutes(10));
+        await _rig.RunAsync();
+        Assert.Equal(AlertKind.Cleared, _rig.Sink.All[^1].Kind);
+        var count = _rig.Sink.All.Count;
+
+        _rig.Advance(TimeSpan.FromMinutes(10));
+        await _rig.RunAsync();
+        Assert.Equal(count, _rig.Sink.All.Count);
+    }
+
+    [Fact]
+    public async Task An_update_check_that_throws_raises_nothing_and_the_run_still_finishes()
+    {
+        _rig.UpdateWith = _ => throw new HttpRequestException("offline");
+        _rig.Restart();
+
+        var report = await _rig.RunAsync();
+
+        Assert.NotEmpty(report.Checks);
+        Assert.Empty(_rig.Sink.All);
+    }
 }
 
 /// <summary>The served-certificate check (A1) against a real Edge over loopback TLS.</summary>
@@ -387,21 +475,94 @@ public sealed class ServedCertificateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Through_the_health_run_edge_down_alerts_at_once()
+    public async Task T52_edge_down_that_wont_start_alerts_only_after_the_listeners_grace()
     {
         using var rig = new HealthRig();
         rig.HasCertificate = true;
         rig.EdgeAt = null;
         rig.Gate = null;
+        var repairs = 0;
+        rig.RepairWith = _ =>
+        {
+            repairs++;
+            return Task.CompletedTask;
+        };
+        rig.Restart();
+
+        var first = await rig.RunAsync();
+        Assert.Equal(CertificateCodes.ListenerDown, rig.Check(first, CheckIds.Certificate).Code);
+        Assert.False(rig.Check(first, CheckIds.Certificate).Alerting);
+        Assert.Empty(rig.Sink.All);
+
+        rig.Advance(HealthService.ListenerGrace);
+        var later = await rig.RunAsync();
+
+        Assert.Equal(2, repairs);
+        Assert.True(rig.Check(later, CheckIds.Certificate).Alerting);
+
+        // One fault, one line: the listener check says the same thing without a second alert line.
+        Assert.False(rig.Check(later, CheckIds.Listener).Alerting);
+        Assert.Contains("listener isn't running", Assert.Single(rig.Sink.All).Overview, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task T52_edge_down_is_started_again_quietly_and_nothing_is_said()
+    {
+        await _edge.StartEdgeAsync();
+        await _edge.StopEdgeAsync();
+        using var rig = new HealthRig();
+        rig.Config.Hostname = _edge.Config.Hostname;
+        rig.HasCertificate = true;
+        rig.EdgeAt = null;
+        rig.RepairWith = async _ =>
+        {
+            await _edge.StartEdgeAsync();
+            rig.EdgeAt = _edge.Service!.LoopbackEndPoint;
+            rig.Stored = _edge.Certificate!.Leaf.Thumbprint;
+        };
         rig.Restart();
 
         var report = await rig.RunAsync();
 
-        Assert.True(rig.Check(report, CheckIds.Certificate).Alerting);
-        Assert.Equal(CertificateCodes.ListenerDown, rig.Check(report, CheckIds.Certificate).Code);
+        Assert.Equal(CertificateCodes.Ok, rig.Check(report, CheckIds.Certificate).Code);
+        Assert.Empty(rig.Sink.All);
+    }
 
-        // One fault, one line: the listener check says the same thing without a second alert line.
-        Assert.False(rig.Check(report, CheckIds.Listener).Alerting);
-        Assert.Contains("listener isn't running", Assert.Single(rig.Sink.All).Overview, StringComparison.Ordinal);
+    [Fact]
+    public async Task T52_a_served_certificate_that_isnt_the_stored_one_is_reloaded_quietly()
+    {
+        await _edge.StartEdgeAsync();
+        using var rig = new HealthRig();
+        rig.Config.Hostname = _edge.Config.Hostname;
+        rig.HasCertificate = true;
+        rig.EdgeAt = _edge.Service!.LoopbackEndPoint;
+        rig.Stored = "0000";
+        rig.RepairWith = _ =>
+        {
+            // What EnsureStartedAsync does when the store holds a newer one: the served and the stored agree after it.
+            rig.Stored = _edge.Certificate!.Leaf.Thumbprint;
+            return Task.CompletedTask;
+        };
+        rig.Restart();
+
+        var report = await rig.RunAsync();
+
+        Assert.Equal(CertificateCodes.Ok, rig.Check(report, CheckIds.Certificate).Code);
+        Assert.Empty(rig.Sink.All);
+    }
+
+    [Fact]
+    public async Task T52_a_repair_that_throws_is_still_quiet_inside_the_grace()
+    {
+        using var rig = new HealthRig();
+        rig.HasCertificate = true;
+        rig.EdgeAt = null;
+        rig.RepairWith = _ => throw new InvalidOperationException("no");
+        rig.Restart();
+
+        var report = await rig.RunAsync();
+
+        Assert.False(rig.Check(report, CheckIds.Certificate).Alerting);
+        Assert.Empty(rig.Sink.All);
     }
 }

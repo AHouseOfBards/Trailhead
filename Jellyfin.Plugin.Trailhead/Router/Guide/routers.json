@@ -1,0 +1,320 @@
+{
+  "_comment": [
+    "Router port-forwarding instructions, ported from RASA. Adding a router is a pull request, not a release:",
+    "this file ships inside the plugin and is never downloaded at run time.",
+    "",
+    "Every entry carries a 'source': the vendor page its menu path was checked against. An entry without one",
+    "is refused when the catalogue loads. The first version of this file was written from memory and read",
+    "exactly as confidently as a checked one.",
+    "",
+    "Matching is tried in this order, most reliable first:",
+    "  model   - substring of the model name the router reports. Only for sub-brands whose screens differ",
+    "            from the parent brand's (a TP-Link Deco is not an Archer), so it is tried before vendor.",
+    "  vendor  - substring of the manufacturer the router reports.",
+    "  banner  - substring of the admin page title or Server header.",
+    "  then the model name against vendor and banner needles, then",
+    "  oui     - first three octets of the gateway MAC. Sparse on purpose: only prefixes verified on hardware.",
+    "Never add a needle for the maker of rebadged ISP hardware (Sagemcom, Arris, Technicolor and the like):",
+    "it would hand one ISP's menus to another ISP's customers.",
+    "",
+    "Keep 'note' under 300 characters and free of em dashes. Say the one thing people get stuck on.",
+    "Do not put an admin address in 'path': step one carries the address the router answered on.",
+    "Trailhead forwards outside port 443 to a different inside port, so a note must never say the two",
+    "ports are the same.",
+    "",
+    "There is no field for where to switch automatic port opening on, and the loader refuses one: Trailhead",
+    "never tells anyone to turn it on, because left on it lets any device on the network open ports.",
+    "'app' marks a router managed only from a phone app, so the guide skips the 'open this address' step.",
+    "'noInbound' marks a line that can't accept inbound connections at all; it needs a cited source too."
+  ],
+
+  "asus": {
+    "name": "ASUS",
+    "match": {
+      "vendor": ["ASUS", "ASUSTeK"],
+      "banner": ["ASUS"]
+    },
+    "path": "WAN → Virtual Server / Port Forwarding",
+    "note": "Switch 'Enable Port Forwarding' to ON first. It is off by default and the table will not accept rows until it is. Then use 'Add profile'. Older ASUSWRT calls the page Virtual Server and lists the rules on the page instead.",
+    "reservationPath": "LAN → DHCP Server → Manually Assigned IP around the DHCP list",
+    "source": "https://www.asus.com/support/faq/1037906/"
+  },
+
+  "tplink": {
+    "name": "TP-Link",
+    "match": {
+      "vendor": ["TP-LINK", "TP-Link"],
+      "banner": ["TP-Link", "Archer"]
+    },
+    "path": "Advanced → NAT Forwarding → Virtual Servers",
+    "note": "Depending on the model this is called 'Virtual Servers' or 'Port Forwarding'. Older firmware puts it under Forwarding → Virtual Servers instead, with no Advanced tab.",
+    "reservationPath": "Advanced → Network → DHCP Server → Address Reservation",
+    "source": "https://www.tp-link.com/us/user-guides/archer-a7&c7_v5/chapter-13-nat-forwarding"
+  },
+
+  "tplink-deco": {
+    "name": "TP-Link Deco",
+    "app": true,
+    "match": {
+      "model": ["Deco"]
+    },
+    "path": "Deco app → More → Advanced → NAT Forwarding → Port Forwarding",
+    "note": "The Deco app has no box to type an address in: pick this computer from the device list, so it has to be on and connected first. Fill in the internal port too, because left blank it copies the external one.",
+    "reservationPath": "Deco app → More → Advanced → Address Reservation",
+    "source": "https://www.tp-link.com/us/support/faq/1797/ and https://www.tp-link.com/us/support/faq/1795/"
+  },
+
+  "netgear": {
+    "name": "NETGEAR",
+    "match": {
+      "vendor": ["NETGEAR"],
+      "banner": ["NETGEAR"]
+    },
+    "path": "ADVANCED → Advanced Setup → Port Forwarding / Port Triggering",
+    "note": "Choose 'Port Forwarding', not 'Port Triggering'. They are different features. Then use 'Add Custom Service' rather than the service list. Older Smart Wizard firmware has no Advanced Setup level: it is Advanced → Port Forwarding / Port Triggering.",
+    "reservationPath": "ADVANCED → Setup → LAN Setup → Address Reservation",
+    "source": "https://kb.netgear.com/24289/How-do-I-set-up-port-forwarding-to-a-local-server-on-my-NETGEAR-router (Orbi uses the same path: https://kb.netgear.com/31069/How-do-I-configure-port-forwarding-on-my-Orbi-system)"
+  },
+
+  "fritzbox": {
+    "name": "FRITZ!Box",
+    "match": {
+      "vendor": ["AVM"],
+      "banner": ["FRITZ!Box", "FRITZ"]
+    },
+    "path": "Internet → Permit Access → Port Sharing",
+    "note": "Port sharing is added per device: choose 'Add Device for Sharing', pick this computer, then add a sharing with the ports below. Older FRITZ!OS releases label the same screen Port Forwarding rather than Port Sharing.",
+    "reservationPath": "Home Network → Network → the device's Edit pencil → 'Always assign the same IPv4 address'",
+    "source": "https://en.avm.de/service/knowledge-base/dok/FRITZ-Box-7490/34_Setting-up-port-sharing-in-the-FRITZ-Box/"
+  },
+
+  "linksys": {
+    "name": "Linksys",
+    "match": {
+      "vendor": ["Linksys", "Cisco"],
+      "banner": ["Linksys"]
+    },
+    "path": "Security → Apps and Gaming → Single Port Forwarding",
+    "note": "On older classic-firmware routers, the WRT series among them, Applications & Gaming is a tab of its own along the top rather than sitting under Security. The Linksys app has the same thing under the router's settings.",
+    "reservationPath": "Connectivity → Local Network → DHCP Reservations",
+    "source": "https://support.linksys.com/kb/article/310-en/"
+  },
+
+  "ubiquiti": {
+    "name": "Ubiquiti UniFi",
+    "match": {
+      "vendor": ["Ubiquiti"],
+      "banner": ["UniFi", "Ubiquiti"]
+    },
+    "path": "Settings → Policy Engine → Port Forwarding",
+    "note": "UniFi has moved this twice. Network 9.3: Settings → Policy Table → Create New Policy → Port Forwarding. Older: Settings → Firewall & Security → Port Forwarding, or Settings → Routing & Firewall.",
+    "reservationPath": "Client Devices → the device → Settings → Fixed IP Address",
+    "source": "https://help.ui.com/hc/en-us/articles/235723207-UniFi-Gateway-Port-Forwarding"
+  },
+
+  "mikrotik": {
+    "name": "MikroTik",
+    "match": {
+      "vendor": ["MikroTik"],
+      "banner": ["MikroTik", "RouterOS"]
+    },
+    "path": "IP → Firewall → NAT → add a dst-nat rule",
+    "note": "Set chain to dstnat, protocol tcp and dst-port to the external port below, then action=dst-nat with to-addresses set to this computer and to-ports set to the internal port below.",
+    "reservationPath": "IP → DHCP Server → Leases → make the lease static",
+    "source": "https://help.mikrotik.com/docs/spaces/RKB/pages/154042388/Port+forwarding"
+  },
+
+  "synology": {
+    "name": "Synology Router",
+    "match": {
+      "vendor": ["Synology"],
+      "banner": ["Synology", "SRM"]
+    },
+    "path": "Network Center → Port Forwarding → Port Forwarding",
+    "note": "Port Forwarding does not appear at all when the router is in wireless access point or repeater mode.",
+    "reservationPath": "Network Center → Local Network → DHCP Clients, then add the device to the reservation list",
+    "source": "https://kb.synology.com/en-us/SRM/help/SRM/NetworkCenter/port"
+  },
+
+  "verizon": {
+    "name": "Verizon (Fios)",
+    "match": {
+      "vendor": ["Verizon", "Actiontec", "Greenwave"],
+      "banner": ["Verizon", "Fios", "Actiontec"]
+    },
+    "path": "Advanced → Security & Firewall → Port Forwarding",
+    "note": "There is no Port Forwarding entry until you switch to the Advanced view. 'Original port' is the external port below and 'Frwd to Port' the internal one. Leave Schedule on Always. Older Fios Quantum Gateways have no Advanced toggle: it is Firewall → Port Forwarding.",
+    "reservationPath": "Advanced → Network Settings, in the DHCP settings for your network",
+    "source": "https://www.verizon.com/content/dam/verizon/support/consumer/documents/internet/fios-router-user-guide.pdf and https://www.verizon.com/content/dam/verizon/support/consumer/documents/fqgrouter-userguide.pdf"
+  },
+
+  "eero": {
+    "name": "eero",
+    "app": true,
+    "match": {
+      "vendor": ["eero"],
+      "banner": ["eero"]
+    },
+    "path": "eero app → Settings → Network settings → Reservations & Port Forwarding",
+    "note": "eero has no web admin page, only the app. The reservation and the forward are created together on this screen.",
+    "reservationPath": "the same screen, where adding an IPv4 reservation is the first half of adding the forward",
+    "source": "https://support.eero.com/hc/en-us/articles/207908443-How-do-I-set-up-port-forwarding"
+  },
+
+  "google": {
+    "name": "Google Nest Wifi",
+    "app": true,
+    "match": {
+      "vendor": ["Google"],
+      "banner": ["Google"]
+    },
+    "path": "Google Home app → Home Wifi Settings → Advanced Networking → Port management → Add",
+    "note": "Choose the IPv4 tab and pick this computer from the device list before entering the ports. On the older Google Wifi app the same screen is under Settings → Network & general → Advanced networking.",
+    "reservationPath": "Advanced Networking → DHCP IP reservations",
+    "source": "https://support.google.com/googlehome/answer/6274503"
+  },
+
+  "xfinity": {
+    "name": "Xfinity (Comcast)",
+    "app": true,
+    "match": {
+      "vendor": ["Comcast", "Xfinity"],
+      "banner": ["Xfinity", "Comcast", "XB6", "XB7", "XB8"]
+    },
+    "path": "Xfinity app → WiFi → View WiFi equipment → Advanced Settings → Port Forwarding → Add Port Forward",
+    "note": "Choose Manual Setup, not an application from the list. If Advanced Security is on it can block the port again afterwards, which looks like the rule not working. Older non-xFi gateways still have a web page at http://10.0.0.1, under Advanced → Port Forwarding → Add Service.",
+    "reservationPath": "the same Advanced Settings screen, since port forwarding only offers devices using IPv4 and DHCP",
+    "source": "https://www.xfinity.com/support/articles/xfi-port-forwarding"
+  },
+
+  "att": {
+    "name": "AT&T",
+    "match": {
+      "vendor": ["AT&T", "Pace", "2Wire"],
+      "banner": ["BGW210", "BGW320", "BGW620", "BGW830", "NVG589", "NVG599", "5268AC"]
+    },
+    "path": "Firewall → NAT/Gaming",
+    "note": "You need the Device Access Code printed on the side of the gateway to change anything. Under Service, choose Custom Services to enter the ports below rather than picking an application.",
+    "reservationPath": "Settings → LAN → IP Address Allocation, by setting this computer's address to fixed",
+    "source": "https://www.att.com/support/article/internet/KM1215101"
+  },
+
+  "spectrum": {
+    "name": "Spectrum (Charter)",
+    "app": true,
+    "match": {
+      "vendor": ["Charter", "Spectrum"],
+      "banner": ["Spectrum", "Charter"]
+    },
+    "path": "My Spectrum app → Services → Network Equipment → your router → Advanced Settings",
+    "note": "The Add Port Assignment button stays greyed out until you have reserved this computer's address on the same screen. Reserve it first and the button turns blue.",
+    "reservationPath": "the same screen: open this computer under Create IP Reservations and turn on Reserve IP Address",
+    "source": "https://www.spectrum.net/support/internet/managing-advanced-settings-my-spectrum-app"
+  },
+
+  "bt": {
+    "name": "BT Hub",
+    "match": {
+      "vendor": ["British Telecom"],
+      "banner": ["BT Smart Hub", "BT Hub", "BT Home Hub", "Smart Hub 2", "Smart Hub 3"]
+    },
+    "path": "Advanced Settings → Firewall → Port Forwarding",
+    "note": "If the link in step one does not open the Hub Manager, try http://192.168.1.254. The admin password is on the settings card on the back of the Hub, not your BT account password. Use 'Create a new port forwarding rule'; each port's Start and End boxes take the same number.",
+    "reservationPath": "Advanced Settings → Home Network → IP Addresses, by giving this computer an always-use-this address",
+    "source": "https://www.bt.com/help/broadband/learn-about-broadband/how-do-i-set-up-port-forwarding-on-my-bt-hub-"
+  },
+
+  "virginmedia": {
+    "name": "Virgin Media Hub",
+    "match": {
+      "vendor": ["Virgin Media", "VirginMedia"],
+      "banner": ["Virgin Media", "Super Hub", "Virgin"]
+    },
+    "path": "Advanced Settings → Security → Port Forwarding",
+    "note": "A TCP rule on port 443 does not take effect until the Hub is restarted, so restart it after saving. Put the external port in both External boxes and the internal port in both Local boxes.",
+    "reservationPath": "Advanced Settings → DHCP, by reserving this computer's address",
+    "source": "https://community.virginmedia.com/blog/Digital-life/how-to-set-up-port-forwarding/3530654"
+  },
+
+  "sky": {
+    "name": "Sky Hub",
+    "app": true,
+    "match": {
+      "vendor": ["Sky Broadband"],
+      "banner": ["Sky Hub", "Sky Max Hub", "SR102", "SR203", "SR213"]
+    },
+    "path": "My Sky app → Broadband → Product Settings → Advanced settings",
+    "note": "Sky moved these settings out of the hub's own pages and into the app for the Max Hub. On an older Sky Hub 4 or earlier they are still at http://192.168.0.1 under Advanced → Security → Services → Add Service.",
+    "reservationPath": "the same Advanced settings screen, where the device is selected before the ports",
+    "source": "https://helpforum.sky.com/t5/Sky-Broadband/Sky-Hub-How-to-Configure-Port-Forwarding/ta-p/707150"
+  },
+
+  "orange": {
+    "name": "Orange Livebox",
+    "match": {
+      "vendor": ["Orange"],
+      "banner": ["Livebox", "Orange"]
+    },
+    "path": "Paramètres avancés → Réseau → NAT/PAT",
+    "note": "Orange calls port forwarding NAT/PAT. The rule will not accept this computer until it has a fixed address, so set that first in DHCP. Older Livebox 4 and 5 firmware put the same page under Configuration avancée.",
+    "reservationPath": "Paramètres avancés → Réseau → DHCP, by giving this computer a fixed address",
+    "source": "https://assistancepro.orange.fr/internet_livebox/utiliser/parametrages_avances_vpn_adresse_ip/livebox_5_6_pro/livebox__et___configurer_les_regles_nat_pour_pouvoir_utiliser_certains_jeux_ou_applications_serveur-393929"
+  },
+
+  "freebox": {
+    "name": "Freebox",
+    "match": {
+      "vendor": ["Freebox"],
+      "banner": ["Freebox", "mafreebox"]
+    },
+    "path": "Paramètres de la Freebox → Mode avancé → Redirections de ports",
+    "note": "If the link in step one does not open the Freebox, try http://mafreebox.freebox.fr. The same settings are in the Freebox Connect app under Réseau, and in your Espace Abonné under Mes équipements Freebox → Server internet → Paramètres réseau avancés.",
+    "reservationPath": "the DHCP section of the same advanced settings, as a bail statique",
+    "source": "https://assistance.free.fr/articles/1395"
+  },
+
+  "telstra": {
+    "name": "Telstra Smart Modem",
+    "match": {
+      "vendor": ["Telstra"],
+      "banner": ["Telstra"]
+    },
+    "path": "WAN Services → Port Forwarding",
+    "note": "Depending on the model this is called WAN Services or just Services, and on some it sits under Advanced → Firewall instead.",
+    "reservationPath": "the modem's DHCP settings, by giving this computer a fixed address",
+    "source": "https://www.telstra.com.au/support/internet-and-home-phone/set-up-port-forwarding"
+  },
+
+  "bell": {
+    "name": "Bell Home Hub",
+    "match": {
+      "vendor": ["Bell Canada"],
+      "banner": ["Bell Home Hub", "HomeHub 3000", "HomeHub 4000", "GigaHub"]
+    },
+    "path": "Advanced tools and settings → Port forwarding",
+    "note": "If the link in step one does not open the hub, try http://192.168.2.1. On Bell's wireless home internet, rather than fibre, the hub sits behind a second layer of NAT you cannot configure and no rule will work. On fibre it does.",
+    "reservationPath": "Advanced tools and settings → DHCP, by reserving this computer's address",
+    "source": "https://support.bell.ca/internet/products/home-hub-1000-modem"
+  },
+
+  "rogers": {
+    "name": "Rogers Ignite",
+    "app": true,
+    "match": {
+      "vendor": ["Rogers"],
+      "banner": ["Rogers", "Ignite"]
+    },
+    "path": "Rogers Xfinity app → WiFi → View WiFi equipment → Advanced Settings → Port Forwarding → Add Port Forward",
+    "note": "Rogers moved these settings into the app; the gateway's own pages no longer offer them. Give this computer a static address first or it will not appear in the device list.",
+    "reservationPath": "the same Advanced Settings screen, under the device's details",
+    "source": "https://www.rogers.com/support/internet/use-port-forwarding-with-ignite-wifi-hub"
+  },
+
+  "_default": {
+    "name": "Your router",
+    "match": {},
+    "path": "the section called 'Port Forwarding', 'Virtual Server', 'NAT', or 'Applications & Gaming'",
+    "note": "Menu names vary between manufacturers and firmware versions.",
+    "reservationPath": "the DHCP settings, usually called 'Address Reservation' or 'Static Lease'"
+  }
+}

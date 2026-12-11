@@ -44,6 +44,12 @@ internal sealed class HealthEnvironment
 
     internal PublicAddressWatch? Watch { get; init; }
 
+    /// <summary>The Jellyfin update check (T35, T49). Null: none.</summary>
+    internal Func<CancellationToken, Task<UpdateStatus>>? Update { get; init; }
+
+    /// <summary>T52: Edge's own repair (reload the stored certificate, start the listener again). Null: none.</summary>
+    internal Func<CancellationToken, Task>? Repair { get; init; }
+
     internal required IAlertSink Alerts { get; init; }
 
     /// <summary>The folder health.json and alerts.json live in.</summary>
@@ -111,14 +117,14 @@ internal sealed class HealthService : IDisposable
     /// <summary>True when the last run is over an hour old: a stuck or disabled task looks like "all fine" otherwise (03 §3 step 10).</summary>
     internal bool IsStale(HealthReport? report) => report is null || _env.Time.GetUtcNow() - report.CheckedAt > TimeSpan.FromHours(1);
 
-    internal Task<HealthReport> RunAsync(CancellationToken ct)
+    internal Task<HealthReport> RunAsync(CancellationToken ct, bool askOutside = false)
     {
         Task<HealthReport> run;
         lock (_gate)
         {
             if (_running is null || _running.IsCompleted)
             {
-                _running = Task.Run(() => RunCoreAsync(_stopping.Token));
+                _running = Task.Run(() => RunCoreAsync(_stopping.Token, askOutside));
             }
 
             run = _running;
@@ -140,7 +146,7 @@ internal sealed class HealthService : IDisposable
 
     private AtomicJsonFile File() => new(Path.Combine(_env.Folder(), "health.json"));
 
-    private async Task<HealthReport> RunCoreAsync(CancellationToken ct)
+    private async Task<HealthReport> RunCoreAsync(CancellationToken ct, bool askOutside)
     {
         var now = _env.Time.GetUtcNow();
         var before = Last;
@@ -154,7 +160,7 @@ internal sealed class HealthService : IDisposable
             SettingsCheck(hostname),
             RouterCheck(hostname),
             AddressCheck(hostname, now),
-            await OutsideAsync(hostname, ct).ConfigureAwait(false),
+            await OutsideAsync(hostname, before, now, askOutside, ct).ConfigureAwait(false),
         };
 
         checks = checks.Select(c => Timed(c, before, now)).ToList();
@@ -182,7 +188,34 @@ internal sealed class HealthService : IDisposable
             _logger.LogWarning("Trailhead couldn't decide on an alert ({Error})", e.GetType().Name);
         }
 
+        await UpdateAsync(ct).ConfigureAwait(false);
         return report;
+    }
+
+    /// <summary>
+    /// T49: a newer Jellyfin is the one alert that isn't about remote access breaking. Its own escalator and memory, so
+    /// it starts, repeats daily and clears on its own without mixing into the remote-access alert.
+    /// </summary>
+    private async Task UpdateAsync(CancellationToken ct)
+    {
+        if (_env.Update is not { } update)
+        {
+            return;
+        }
+
+        try
+        {
+            var status = await update(ct).ConfigureAwait(false);
+            var faults = status.Newer && status.Latest is { } latest
+                ? new[] { new Fault("update:" + latest, UiText.English("updateAlert.newer", new Dictionary<string, object?> { ["latest"] = latest, ["running"] = status.Running })) }
+                : Array.Empty<Fault>();
+            var escalator = new Escalator(Path.Combine(_env.Folder(), "update-alerts.json"), _env.Alerts, _env.Time, _logger, "updateAlert");
+            await escalator.ConsiderAsync(faults, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogInformation("Trailhead's update check didn't finish ({Error})", e.GetType().Name);
+        }
     }
 
     // Since: kept from the last report while the state and code stay the same, so a grace window survives the runs
@@ -199,6 +232,9 @@ internal sealed class HealthService : IDisposable
     {
         // Not running is the certificate check's listener_down, which alerts at once; one fault, one line.
         CheckIds.Listener when check.Code == "not_running" => TimeSpan.MaxValue,
+
+        // T52: Edge repairs these itself each run; only one that outlasts the listener's grace is worth a word.
+        CheckIds.Certificate when check.Code is CertificateCodes.NotStored or CertificateCodes.ListenerDown or CertificateCodes.NoHandshake => ListenerGrace,
         CheckIds.Listener => ListenerGrace,
         CheckIds.Settings when check.Code == "saved_not_in_effect" => RestartGrace,
         CheckIds.Outside => OutsideGrace,
@@ -219,6 +255,23 @@ internal sealed class HealthService : IDisposable
         try
         {
             var facts = await ServedCertificate.CheckAsync(_env.Edge(), hostname, _env.StoredThumbprint(), now, _env.HandshakeTimeout, ct).ConfigureAwait(false);
+            if (facts.Code is CertificateCodes.NotStored or CertificateCodes.ListenerDown or CertificateCodes.NoHandshake && _env.Repair is { } repair)
+            {
+                // T52: Edge fixes these itself, quietly: it loads the stored certificate or starts its listener again
+                // (EdgeService.EnsureStartedAsync). The admin hears only if it still isn't right after the grace window.
+                _logger.LogInformation("Trailhead's listener {Problem}; it is putting that right itself.", facts.Code);
+                try
+                {
+                    await repair(ct).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogInformation("Trailhead's listener couldn't put itself right ({Error})", e.GetType().Name);
+                }
+
+                facts = await ServedCertificate.CheckAsync(_env.Edge(), hostname, _env.StoredThumbprint(), now, _env.HandshakeTimeout, ct).ConfigureAwait(false);
+            }
+
             var state = facts.Code == CertificateCodes.Ok ? CheckState.Ok : CheckState.Problem;
             var extra = facts.NotAfter is { } until ? new Dictionary<string, string> { ["expires"] = until.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) } : null;
             return new HealthCheck(CheckIds.Certificate, state, facts.Code, null, false, extra);
@@ -358,15 +411,26 @@ internal sealed class HealthService : IDisposable
     {
         SyncOutcome.NoPublicAddress => "no_public_address",
         SyncOutcome.NameGone => "name_gone",
+        SyncOutcome.NameTaken => "name_taken",
         SyncOutcome.KeyRejected => "key_rejected",
         _ => "dynu_failed",
     };
 
-    private async Task<HealthCheck> OutsideAsync(string hostname, CancellationToken ct)
+    private async Task<HealthCheck> OutsideAsync(string hostname, HealthReport? before, DateTimeOffset now, bool askOutside, CancellationToken ct)
     {
         if (hostname.Length == 0)
         {
             return new HealthCheck(CheckIds.Outside, CheckState.Off, "not_set_up", null, false);
+        }
+
+        // T53: the checker keeps a public record of every check, so the ten-minute task asks it at most once a day and
+        // reuses the last answer in between. "Run checks now" (askOutside) always asks.
+        if (!askOutside && before?.Checks?.FirstOrDefault(c => c.Id == CheckIds.Outside) is { Facts: { } facts } last
+            && facts.TryGetValue(OutsideRanFact, out var ranText)
+            && DateTimeOffset.TryParse(ranText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ran)
+            && now - ran < OutsideEvery && now >= ran)
+        {
+            return last with { Since = null, Alerting = false };
         }
 
         OutsideResult result;
@@ -384,17 +448,24 @@ internal sealed class HealthService : IDisposable
             result = new OutsideResult(OutsideState.CouldNotCheck, "checker_failed");
         }
 
+        // Only an answer from the checker counts as a run; switched off, the next run may ask as soon as it's back on.
+        var ranFacts = new Dictionary<string, string> { [OutsideRanFact] = now.ToString("O", CultureInfo.InvariantCulture) };
         return result.State switch
         {
-            OutsideState.Working => new HealthCheck(CheckIds.Outside, CheckState.Ok, "working", null, false),
+            OutsideState.Working => new HealthCheck(CheckIds.Outside, CheckState.Ok, "working", null, false, ranFacts),
 
             // Better than nothing, and not proof (A7): the page says "the port is open", never "working".
-            OutsideState.PortOpen => new HealthCheck(CheckIds.Outside, CheckState.Ok, "port_open", null, false),
-            OutsideState.NotReachable => new HealthCheck(CheckIds.Outside, CheckState.Problem, "not_reachable", null, false, new Dictionary<string, string> { ["reason"] = result.Reason ?? string.Empty }),
+            OutsideState.PortOpen => new HealthCheck(CheckIds.Outside, CheckState.Ok, "port_open", null, false, ranFacts),
+            OutsideState.NotReachable => new HealthCheck(CheckIds.Outside, CheckState.Problem, "not_reachable", null, false, new Dictionary<string, string>(ranFacts) { ["reason"] = result.Reason ?? string.Empty }),
             OutsideState.NotChecked => new HealthCheck(CheckIds.Outside, CheckState.CouldNotTell, "not_checked", null, false),
-            _ => new HealthCheck(CheckIds.Outside, CheckState.CouldNotTell, "could_not_check", null, false),
+            _ => new HealthCheck(CheckIds.Outside, CheckState.CouldNotTell, "could_not_check", null, false, ranFacts),
         };
     }
+
+    /// <summary>T53: how often the health task may ask the outside checker.</summary>
+    internal static readonly TimeSpan OutsideEvery = TimeSpan.FromHours(24);
+
+    private const string OutsideRanFact = "ran";
 
     private static string FaultText(HealthCheck c)
     {
