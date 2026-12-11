@@ -42,6 +42,7 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/ports/revoke` | admin | Closes one plugin's range and drops its approval. |
 | `POST` | `/trailhead/ports/auto` | admin | Turns "Open ports for Campground plugins without asking" on or off (`{"enabled": true}`). |
 | `POST` | `/trailhead/router/close-old` | admin | "Close these": removes the old router forwards of Jellyfin's own ports (8096, 8920, 1900, 7359) that the check found pointing at this server, and no others. |
+| `POST` | `/trailhead/router/close-left` | admin | "Try again" for router forwards still to close: forwards whose release (Remove, a closed plugin range) the router didn't finish. Releases only those, and only on the router each was made on. Answers `{"results": [...], "left": n}`. The lease task also retries them every ten minutes and never renews them. |
 | `POST` | `/trailhead/proxy/trust` | admin | Trust my proxy, after setup chose Keep my proxy: adds the proxy to Known proxies (journalled). |
 | `POST` | `/trailhead/restart` | admin | Restarts Jellyfin, for a saved setting that waits for it. |
 | `POST` | `/trailhead/attention/dismiss` | admin | Hides one "Needs attention" item until it changes (`{"id": "...", "fingerprint": "..."}`). |

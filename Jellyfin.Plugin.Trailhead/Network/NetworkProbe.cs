@@ -9,6 +9,7 @@ namespace Jellyfin.Plugin.Trailhead.Network;
 /// <param name="RouterWan">The router's own WAN address (GetExternalIPAddress), or null.</param>
 /// <param name="Mapping443">The router's mapping of outside TCP 443 (GetSpecificPortMappingEntry, a read), or null when
 /// there is none or no router answered. A sign of a proxy when it already points at this host (T31).</param>
+/// <param name="RouterId">Which router answered (<see cref="IgdDevice.Identity"/>), so the old forwards it listed are closed only there.</param>
 internal sealed record ProbeReport(
     RouterStatus Router,
     string RouterMaker,
@@ -23,7 +24,8 @@ internal sealed record ProbeReport(
     Privilege Privilege,
     IReadOnlyList<PortState> Ports,
     PortMapping? Mapping443 = null,
-    IReadOnlyList<PortMapping>? OldForwards = null);
+    IReadOnlyList<PortMapping>? OldForwards = null,
+    string? RouterId = null);
 
 /// <summary>Runs the probe. Read-only: it asks the router questions and never changes anything on it.</summary>
 internal sealed class NetworkProbe
@@ -95,7 +97,7 @@ internal sealed class NetworkProbe
             container,
             profile);
 
-        return new ProbeReport(router.Status, router.Manufacturer, router.Model, router.Device?.AdminPage, lan, wan, observed, nat, container, profile, privilege, portStates, mapping443, oldForwards);
+        return new ProbeReport(router.Status, router.Manufacturer, router.Model, router.Device?.AdminPage, lan, wan, observed, nat, container, profile, privilege, portStates, mapping443, oldForwards, router.Device?.Identity);
     }
 
     private async Task<T> Safe<T>(Func<Task<T>> work, T fallback, string what)

@@ -1108,9 +1108,16 @@ export function createController(view, env) {
             if (kind === 'close_old_forwards') {
                 return call('POST', 'router/close-old').then(function (res) {
                     const results = (res && res.Results) || [];
-                    const failed = results.some(function (r) { return r.Outcome === 'failed' || r.Outcome === 'no_router'; });
+                    const failed = results.some(function (r) { return r.Outcome === 'failed' || r.Outcome === 'no_router' || r.Outcome === 'other_router'; });
                     const path = (ui.guide && ui.guide.Guide && ui.guide.Guide.Path) || t('guide.other');
                     return reloadStatus().then(function () { notice(failed ? t('attention.closeFailed', { path: path }) : t('attention.closed')); });
+                });
+            }
+            if (kind === 'close_left_forwards') {
+                return call('POST', 'router/close-left').then(function (res) {
+                    const left = (res && res.Left) || 0;
+                    const path = (ui.guide && ui.guide.Guide && ui.guide.Guide.Path) || t('guide.other');
+                    return reloadStatus().then(function () { notice(left > 0 ? t('attention.closeFailed', { path: path }) : t('attention.closed')); });
                 });
             }
             return undefined;

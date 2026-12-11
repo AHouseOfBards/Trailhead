@@ -31,7 +31,8 @@ internal interface IRouterFinder
 }
 
 /// <summary>One socket's worth of a search: where to bind, and where to send.</summary>
-internal sealed record SearchPlan(IPAddress? Bind, IReadOnlyList<IPEndPoint> Targets);
+/// <param name="Gateways">The OS's default gateways for this socket. An answer from one of them is preferred.</param>
+internal sealed record SearchPlan(IPAddress? Bind, IReadOnlyList<IPEndPoint> Targets, IReadOnlyList<IPAddress>? Gateways = null);
 
 /// <summary>
 /// SSDP discovery and the device description, ported from RASA's <c>probe/router.go</c>. Its live-learned facts kept:
@@ -93,7 +94,7 @@ internal sealed class RouterFinder : IRouterFinder
             return new[] { new SearchPlan(null, new[] { Multicast }) };
         }
 
-        return gateways.Select(g => new SearchPlan(g.Local, new[] { Multicast, new IPEndPoint(g.Gateway, 1900) })).ToList();
+        return gateways.Select(g => new SearchPlan(g.Local, new[] { Multicast, new IPEndPoint(g.Gateway, 1900) }, new[] { g.Gateway })).ToList();
     }
 
     public async Task<RouterSearchResult> FindAsync(CancellationToken ct)
@@ -106,7 +107,9 @@ internal sealed class RouterFinder : IRouterFinder
 
         var described = false;
         RouterSearchResult? mediaOnly = null;
-        foreach (var answer in answers.OrderByDescending(a => a.SaysGateway))
+        // The OS's gateway first: a mesh node, an old router in AP mode or a container on the LAN can answer too, and
+        // whichever answered first used to become "the router" (security review 1 #3).
+        foreach (var answer in answers.OrderByDescending(a => a.FromGateway).ThenByDescending(a => a.SaysGateway))
         {
             var doc = await DescribeAsync(answer, ct).ConfigureAwait(false);
             if (doc is null)
@@ -137,7 +140,7 @@ internal sealed class RouterFinder : IRouterFinder
             var service = await PickServiceAsync(services, ct).ConfigureAwait(false);
             return new RouterSearchResult(
                 RouterStatus.Found,
-                new IgdDevice(service, answer.From, manufacturer, model, AdminPage(root, answer.Location)),
+                new IgdDevice(service, answer.From, manufacturer, model, AdminPage(root, answer.Location), Text(root, "UDN")),
                 manufacturer,
                 model);
         }
@@ -172,11 +175,12 @@ internal sealed class RouterFinder : IRouterFinder
         return services[0];
     }
 
-    private sealed record Answer(Uri Location, IPAddress From, bool SaysGateway);
+    private sealed record Answer(Uri Location, IPAddress From, bool SaysGateway, bool FromGateway);
 
     private async Task<List<Answer>> SearchAsync(CancellationToken ct)
     {
         var plans = _plans();
+        var gateways = plans.SelectMany(p => p.Gateways ?? Array.Empty<IPAddress>()).ToHashSet();
         var answers = new List<Answer>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         using var window = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -197,7 +201,7 @@ internal sealed class RouterFinder : IRouterFinder
                 await SendAsync(socket, plan.Targets, window.Token).ConfigureAwait(false);
             }
 
-            var readers = sockets.Select(s => ReadAsync(s, answers, seen, window)).ToList();
+            var readers = sockets.Select(s => ReadAsync(s, answers, seen, gateways, window)).ToList();
             try
             {
                 await Task.WhenAll(readers).ConfigureAwait(false);
@@ -269,7 +273,7 @@ internal sealed class RouterFinder : IRouterFinder
         }
     }
 
-    private static async Task ReadAsync(Socket socket, List<Answer> answers, HashSet<string> seen, CancellationTokenSource window)
+    private static async Task ReadAsync(Socket socket, List<Answer> answers, HashSet<string> seen, HashSet<IPAddress> gateways, CancellationTokenSource window)
     {
         var ct = window.Token;
         var buffer = new byte[MaxDatagram];
@@ -277,7 +281,9 @@ internal sealed class RouterFinder : IRouterFinder
         {
             lock (answers)
             {
-                if (answers.Count >= MaxCandidates || answers.Any(a => a.SaysGateway))
+                // A gateway-looking answer from a device that isn't the OS's gateway doesn't end the search: the real
+                // router's answer may be a moment behind it.
+                if (answers.Count >= MaxCandidates || answers.Any(a => a.SaysGateway && (a.FromGateway || gateways.Count == 0)))
                 {
                     // Unambiguous, or enough: stop every reader, not just this one.
                     window.Cancel();
@@ -316,7 +322,7 @@ internal sealed class RouterFinder : IRouterFinder
             {
                 if (seen.Add(uri.AbsoluteUri))
                 {
-                    answers.Add(new Answer(uri, from, kind.Contains("InternetGatewayDevice", StringComparison.Ordinal) || kind.Contains("WANIPConnection", StringComparison.Ordinal) || kind.Contains("WANPPPConnection", StringComparison.Ordinal)));
+                    answers.Add(new Answer(uri, from, kind.Contains("InternetGatewayDevice", StringComparison.Ordinal) || kind.Contains("WANIPConnection", StringComparison.Ordinal) || kind.Contains("WANPPPConnection", StringComparison.Ordinal), gateways.Contains(from)));
                 }
             }
         }

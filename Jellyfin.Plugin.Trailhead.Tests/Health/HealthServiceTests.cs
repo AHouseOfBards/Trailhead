@@ -224,6 +224,22 @@ public sealed class HealthServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Another_router_answering_is_its_own_problem_and_a_forward_still_to_close_is_left_out()
+    {
+        _rig.Forwards.Add(Forward() with { Id = "old", State = ForwardStates.Closing, Router = "uuid:a" });
+        _rig.Forwards.Add(Forward() with { Router = "uuid:a" });
+        _rig.Leases = new LastLeaseRun(
+            new[] { new ForwardReport(_rig.Forwards[0], ForwardOutcome.OtherRouter, true), new ForwardReport(_rig.Forwards[1], ForwardOutcome.Ok, false) },
+            _rig.Time.GetUtcNow());
+        Assert.Equal(CheckState.Ok, _rig.Check(await _rig.RunAsync(), CheckIds.Router).State);
+
+        _rig.Leases = new LastLeaseRun(new[] { new ForwardReport(_rig.Forwards[1], ForwardOutcome.OtherRouter, true) }, _rig.Time.GetUtcNow());
+        var check = _rig.Check(await _rig.RunAsync(), CheckIds.Router);
+        Assert.Equal("other_router", check.Code);
+        Assert.True(check.Alerting);
+    }
+
+    [Fact]
     public async Task No_forward_recorded_is_off_not_a_fault()
     {
         Assert.Equal(CheckState.Off, _rig.Check(await _rig.RunAsync(), CheckIds.Router).State);
