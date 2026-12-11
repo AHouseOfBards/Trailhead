@@ -54,7 +54,8 @@ internal static class Attention
         {
             if (check.AdminWithoutPassword == true)
             {
-                list.Add(new AttentionItem("admin_without_password", "1"));
+                // By which accounts: a constant hid every later passwordless administrator once one was dismissed.
+                list.Add(new AttentionItem("admin_without_password", check.PasswordlessAdmins ?? "1"));
             }
 
             if (check.ProxySigns.Contains(ProxySigns.UntrustedProxy))

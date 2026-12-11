@@ -71,6 +71,33 @@ public sealed class AttentionTests
     }
 
     [Fact]
+    public void Dismissing_one_passwordless_admin_doesnt_hide_a_second_one()
+    {
+        CheckFacts Check(params string[] ids)
+        {
+            var probe = new Jellyfin.Plugin.Trailhead.Network.ProbeReport(RouterStatus.Found, "m", "x", null, null, null, new Jellyfin.Plugin.Trailhead.Network.PublicAddresses(null, null), Jellyfin.Plugin.Trailhead.Network.NatKind.Direct, Jellyfin.Plugin.Trailhead.Network.ContainerNetwork.None, Jellyfin.Plugin.Trailhead.Network.NetworkProfile.Private, new Jellyfin.Plugin.Trailhead.Network.Privilege(false, false, false), Array.Empty<Jellyfin.Plugin.Trailhead.Network.PortState>());
+            return SetupCheck.Build(probe, new CheckInputs
+            {
+                AdminKnownProxies = () => Array.Empty<string>(),
+                AdminPublishedUrls = () => Array.Empty<string>(),
+                Forwarders = () => Array.Empty<(System.Net.IPAddress, bool)>(),
+                PasswordlessAdmins = () => ids,
+            }, DateTimeOffset.UtcNow, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        }
+
+        var one = Check("kiosk");
+        Assert.True(one.AdminWithoutPassword);
+        var item = Assert.Single(Attention.Build(one, NoNotes, 443, false, new AttentionFacts()), i => i.Id == "admin_without_password");
+        var dismissed = Attention.Dismiss(null, item.Id, item.Fingerprint);
+        Assert.DoesNotContain(Attention.Visible(Attention.Build(Check("kiosk"), NoNotes, 443, false, new AttentionFacts()), dismissed), i => i.Id == "admin_without_password");
+
+        var visible = Attention.Visible(Attention.Build(Check("newadmin", "kiosk"), NoNotes, 443, false, new AttentionFacts()), dismissed);
+
+        Assert.Contains(visible, i => i.Id == "admin_without_password");
+        Assert.False(Check().AdminWithoutPassword);
+    }
+
+    [Fact]
     public void The_trust_button_is_offered_only_under_Keep_my_proxy()
     {
         var check = new CheckFacts { ProxySigns = { ProxySigns.UntrustedProxy }, UntrustedProxy = "192.168.1.9" };

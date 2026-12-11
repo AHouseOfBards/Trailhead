@@ -203,7 +203,7 @@ public sealed class RouterServicesTests : IDisposable
             AdminKnownProxies = () => Array.Empty<string>(),
             AdminPublishedUrls = () => Array.Empty<string>(),
             Forwarders = () => Array.Empty<(IPAddress, bool)>(),
-            AdminWithoutPassword = () => false,
+            PasswordlessAdmins = () => Array.Empty<string>(),
             OurForwardPorts = () => ours,
         };
         return SetupCheck.Build(probe, inputs, DateTimeOffset.UtcNow, new ListLogger());
