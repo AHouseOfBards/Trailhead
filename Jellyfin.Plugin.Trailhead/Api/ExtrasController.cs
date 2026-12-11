@@ -264,6 +264,7 @@ public class ExtrasController : ControllerBase
                 g.Command,
                 g.NeedsRouterForward,
                 g.NeedsHostFirewall,
+                g.Closing,
             }).ToList(),
         };
     }

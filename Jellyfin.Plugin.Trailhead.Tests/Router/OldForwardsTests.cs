@@ -1,5 +1,6 @@
 using Jellyfin.Plugin.Trailhead.Router;
 using Jellyfin.Plugin.Trailhead.TestSupport;
+using Jellyfin.Plugin.Trailhead.Tests.Acme;
 using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Router;
@@ -188,5 +189,37 @@ public sealed class OldForwardsTests
 
         Assert.Equal(OldForwardOutcomes.NoRouter, Assert.Single(results).Outcome);
         Assert.Empty(rig.Igd.Calls);
+    }
+
+    [Fact]
+    public async Task Jellyfins_real_port_is_found_and_another_programs_8096_is_kept()
+    {
+        await using var rig = await RouterRig.StartAsync();
+        var mapper = new RouterMapper(rig.Finder, _ => rig.LanAddress, s => new IgdClient(rig.Http, s), rig.Store, rig.Time, new SemaphoreSlim(1, 1), rig.Log)
+        {
+            // Jellyfin moved to 8097 in its settings; something else on this server has 8096.
+            JellyfinPorts = () => Jellyfin.Plugin.Trailhead.Settings.JellyfinOwnPorts.Of(new MediaBrowser.Common.Net.NetworkConfiguration { InternalHttpPort = 8097 }, 8097, 8920),
+        };
+        rig.Igd.Seed(8097, 8097, RouterRig.Lan, "Jellyfin HTTP");
+        rig.Igd.Seed(8096, 8096, RouterRig.Lan, "Another program");
+
+        var found = await mapper.FindOldForwardsAsync(CancellationToken.None);
+        var results = await mapper.CloseOldForwardsAsync(new[] { new OldForward(8096, "TCP", 8096) }, CancellationToken.None);
+
+        Assert.Equal(new[] { "TCP/8097" }, found!.Select(m => m.Protocol + "/" + m.ExternalPort));
+        Assert.Equal(OldForwardOutcomes.Kept, Assert.Single(results).Outcome);
+        Assert.Contains(rig.Igd.Mappings, m => m is { External: 8096 });
+    }
+
+    [Fact]
+    public void The_router_side_gets_Jellyfins_ports_from_one_place()
+    {
+        using var folder = new TempFolder();
+        var ports = new Jellyfin.Plugin.Trailhead.Settings.JellyfinPortList(new[] { ("TCP", 8097) }, Array.Empty<int>());
+        using var services = new RouterServices(new ListLogger(), new RouterOverrides { DataFolder = folder.Path, JellyfinPorts = () => ports });
+
+        Assert.Same(ports, services.Mapper.JellyfinPorts());
+        Assert.Same(ports, services.Probe.JellyfinPorts());
+        Assert.Same(ports, services.JellyfinPorts());
     }
 }

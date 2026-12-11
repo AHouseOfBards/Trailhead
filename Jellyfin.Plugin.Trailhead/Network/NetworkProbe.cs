@@ -47,6 +47,9 @@ internal sealed class NetworkProbe
         _logger = logger;
     }
 
+    /// <summary>Jellyfin's own ports here, read live, for the old-forwards check (T51).</summary>
+    internal Func<Settings.JellyfinPortList> JellyfinPorts { get; init; } = () => Settings.JellyfinOwnPorts.Defaults;
+
     internal async Task<ProbeReport> RunAsync(IReadOnlyList<int> ports, CancellationToken ct)
     {
         var routerTask = Safe(() => _finder.FindAsync(ct), new RouterSearchResult(RouterStatus.NoReply, null), "router search");
@@ -73,7 +76,7 @@ internal sealed class NetworkProbe
             // Read only too: forwards of Jellyfin's own ports to this host, which the page offers to close (T51).
             if (lan is not null)
             {
-                oldForwards = await Safe<IReadOnlyList<PortMapping>?>(async () => await OldForwards.FindAsync(_client(device.Service), lan, Array.Empty<ForwardRecord>(), ct).ConfigureAwait(false), null, "old forwards").ConfigureAwait(false);
+                oldForwards = await Safe<IReadOnlyList<PortMapping>?>(async () => await OldForwards.FindAsync(_client(device.Service), lan, Array.Empty<ForwardRecord>(), JellyfinPorts().Listening, ct).ConfigureAwait(false), null, "old forwards").ConfigureAwait(false);
             }
         }
 
