@@ -9,6 +9,13 @@ internal static class ForwardStates
 
     /// <summary>The router said yes and the read-back (or a later renewal) matched.</summary>
     internal const string Active = "active";
+
+    /// <summary>
+    /// Still to close: a release was asked for (Remove, a revoked range, an add that couldn't be confirmed) and the
+    /// router didn't finish it. Only ever released, never renewed or added again; a later map of the same port on the
+    /// same router takes the record back (security review 1 #4).
+    /// </summary>
+    internal const string Closing = "closing";
 }
 
 /// <summary>
@@ -19,6 +26,8 @@ internal static class ForwardStates
 /// <param name="LeaseSeconds">The lease the router granted at the last add (read back), 0 for permanent.</param>
 /// <param name="AddedAt">When the router last accepted an add for it: the start of the lease it is counting down.</param>
 /// <param name="ConfirmedAt">When a read-back last showed it in place and pointing here.</param>
+/// <param name="Router">The router it was made on (<see cref="IgdDevice.Identity"/>). Null in records written before
+/// Trailhead kept it.</param>
 internal sealed record ForwardRecord(
     string Id,
     string Owner,
@@ -30,7 +39,8 @@ internal sealed record ForwardRecord(
     int LeaseSeconds,
     DateTimeOffset RecordedAt,
     DateTimeOffset? AddedAt,
-    DateTimeOffset? ConfirmedAt);
+    DateTimeOffset? ConfirmedAt,
+    string? Router = null);
 
 internal sealed class ForwardsFile
 {

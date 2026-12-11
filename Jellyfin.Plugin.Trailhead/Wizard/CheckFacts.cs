@@ -175,7 +175,7 @@ internal static class SetupCheck
         {
             var ours = Try(inputs.OurForwardPorts, logger, "Trailhead's forwards") ?? Array.Empty<int>();
             facts.OldForwards = old.Where(m => !ours.Contains(m.ExternalPort))
-                .Select(m => new OldForward(m.ExternalPort, m.Protocol, m.InternalPort))
+                .Select(m => new OldForward(m.ExternalPort, m.Protocol, m.InternalPort, probe.RouterId))
                 .Distinct()
                 .ToList();
             if (facts.OldForwards.Count > 0)

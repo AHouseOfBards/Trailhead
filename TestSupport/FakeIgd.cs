@@ -68,6 +68,12 @@ internal sealed class FakeIgd : IAsyncDisposable
     /// <summary>The search a test hands to <see cref="RouterFinder"/>: bound to loopback, sent to this fake only.</summary>
     internal SearchPlan Plan => new(IPAddress.Loopback, new[] { Ssdp });
 
+    /// <summary>The root device's UDN. Kept over <see cref="Restart"/>, as a real router keeps it; empty leaves it out.</summary>
+    internal string Udn { get; set; } = "uuid:" + Guid.NewGuid().ToString("D");
+
+    /// <summary>How long it waits before answering a search: a real router that is a moment behind another device.</summary>
+    internal TimeSpan AnswerDelay { get; set; }
+
     internal SsdpMode Mode { get; set; } = SsdpMode.All;
 
     /// <summary>The service the description offers: <see cref="V1"/>, <see cref="V2"/> or WANPPPConnection:1.</summary>
@@ -108,6 +114,12 @@ internal sealed class FakeIgd : IAsyncDisposable
 
     /// <summary>DeletePortMapping answers OK and keeps the mapping (seen on routers that only drop it on reboot).</summary>
     internal bool DeletesIgnored { get; set; }
+
+    /// <summary>GetSpecificPortMappingEntry answers 714 even for a mapping it holds (a broken single-entry read).</summary>
+    internal bool SingleReadsEmpty { get; set; }
+
+    /// <summary>DeletePortMapping answers with this UPnP error and keeps the mapping.</summary>
+    internal int? DeleteRefusedWith { get; set; }
 
     /// <summary>Runs when an AddPortMapping arrives, before it is handled: what the caller had written down by then.</summary>
     internal Action? OnAdd { get; set; }
@@ -155,11 +167,13 @@ internal sealed class FakeIgd : IAsyncDisposable
     /// <param name="ssdpAddress">Where SSDP answers from. 127.0.0.2 makes a device whose LOCATION (on 127.0.0.1) is
     /// on another host than the one answering: the description is real and fetchable, so only the finder's own
     /// check can refuse it.</param>
-    internal static async Task<FakeIgd> StartAsync(IPAddress? ssdpAddress = null)
+    /// <param name="httpAddress">Where the description and control URL are served. Set with the same
+    /// <paramref name="ssdpAddress"/> to make a second, consistent device on another loopback address.</param>
+    internal static async Task<FakeIgd> StartAsync(IPAddress? ssdpAddress = null, IPAddress? httpAddress = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.WebHost.UseUrls("http://" + (httpAddress ?? IPAddress.Loopback) + ":0");
         var app = builder.Build();
         FakeIgd? fake = null;
         app.Run(ctx => fake!.HandleAsync(ctx));
@@ -251,6 +265,11 @@ internal sealed class FakeIgd : IAsyncDisposable
             if (!text.StartsWith("M-SEARCH", StringComparison.Ordinal) || !Answers(st))
             {
                 continue;
+            }
+
+            if (AnswerDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(AnswerDelay, _stop.Token).ConfigureAwait(false);
             }
 
             var location = Mode == SsdpMode.NoLocation ? null : DescriptionUrl.AbsoluteUri;
@@ -401,7 +420,7 @@ internal sealed class FakeIgd : IAsyncDisposable
                     }
 
                     var key = (int.Parse(a["NewExternalPort"], System.Globalization.CultureInfo.InvariantCulture), a["NewProtocol"]);
-                    if (!_mappings.TryGetValue(key, out var m))
+                    if (SingleReadsEmpty || !_mappings.TryGetValue(key, out var m))
                     {
                         return (UpnpCodes.NoSuchEntry, null);
                     }
@@ -464,6 +483,11 @@ internal sealed class FakeIgd : IAsyncDisposable
                 case "DeletePortMapping":
                 {
                     var key = (int.Parse(a["NewExternalPort"], System.Globalization.CultureInfo.InvariantCulture), a["NewProtocol"]);
+                    if (DeleteRefusedWith is { } refused)
+                    {
+                        return (refused, null);
+                    }
+
                     if (DeletesIgnored)
                     {
                         return _mappings.ContainsKey(key) ? (0, none) : (UpnpCodes.NoSuchEntry, null);
@@ -493,6 +517,7 @@ internal sealed class FakeIgd : IAsyncDisposable
         var version = ServiceType == V2 ? 2 : 1;
         return "<?xml version=\"1.0\"?><root xmlns=\"urn:schemas-upnp-org:device-1-0\"><specVersion><major>1</major><minor>1</minor></specVersion><device>"
             + "<deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:" + version + "</deviceType><friendlyName>Fake router</friendlyName>"
+            + (Udn.Length > 0 ? "<UDN>" + Udn + "</UDN>" : string.Empty)
             + "<manufacturer>" + Manufacturer + "</manufacturer><modelName>" + Model + "</modelName><presentationURL>/admin</presentationURL>"
             + "<deviceList><device><deviceType>urn:schemas-upnp-org:device:WANDevice:" + version + "</deviceType>"
             + "<serviceList><service><serviceType>urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1</serviceType><controlURL>" + prefix + "common</controlURL></service></serviceList>"

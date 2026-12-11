@@ -3,7 +3,8 @@ using System.Net;
 namespace Jellyfin.Plugin.Trailhead.Router;
 
 /// <summary>One forward of a Jellyfin port the check found. No address: it points at this machine, which is what made it old.</summary>
-internal sealed record OldForward(int ExternalPort, string Protocol, int InternalPort);
+/// <param name="Router">The router it was read from (<see cref="IgdDevice.Identity"/>); "Close these" acts only there.</param>
+internal sealed record OldForward(int ExternalPort, string Protocol, int InternalPort, string? Router = null);
 
 internal static class OldForwardOutcomes
 {
@@ -18,6 +19,9 @@ internal static class OldForwardOutcomes
     internal const string Failed = "failed";
 
     internal const string NoRouter = "no_router";
+
+    /// <summary>A different device answered than the router the check read it from. Nothing was deleted.</summary>
+    internal const string OtherRouter = "other_router";
 }
 
 internal sealed record OldForwardResult(OldForward Forward, string Outcome);
