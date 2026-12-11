@@ -103,6 +103,12 @@ internal sealed class FakeIgd : IAsyncDisposable
     /// <summary>GetSpecificPortMappingEntry answers HTTP 500 with no UPnP fault (a router that can't read entries).</summary>
     internal bool ReadsFail { get; set; }
 
+    /// <summary>GetGenericPortMappingEntry answers 401 Invalid Action, as routers that can't list their table do.</summary>
+    internal bool ListingRefused { get; set; }
+
+    /// <summary>DeletePortMapping answers OK and keeps the mapping (seen on routers that only drop it on reboot).</summary>
+    internal bool DeletesIgnored { get; set; }
+
     /// <summary>Runs when an AddPortMapping arrives, before it is handled: what the caller had written down by then.</summary>
     internal Action? OnAdd { get; set; }
 
@@ -422,9 +428,47 @@ internal sealed class FakeIgd : IAsyncDisposable
                     });
                 }
 
+                case "GetGenericPortMappingEntry":
+                {
+                    if (ListingRefused)
+                    {
+                        return (401, null);
+                    }
+
+                    if (ReadsFail)
+                    {
+                        return (0, null);
+                    }
+
+                    var index = int.Parse(a["NewPortMappingIndex"], System.Globalization.CultureInfo.InvariantCulture);
+                    var ordered = _mappings.Values.OrderBy(m => m.Protocol, StringComparer.Ordinal).ThenBy(m => m.External).ToList();
+                    if (index < 0 || index >= ordered.Count)
+                    {
+                        return (713, null);
+                    }
+
+                    var m = ordered[index];
+                    return (0, new Dictionary<string, string>
+                    {
+                        ["NewRemoteHost"] = string.Empty,
+                        ["NewExternalPort"] = m.External.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        ["NewProtocol"] = m.Protocol,
+                        ["NewInternalPort"] = m.Internal.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        ["NewInternalClient"] = m.Client,
+                        ["NewEnabled"] = "1",
+                        ["NewPortMappingDescription"] = m.Description,
+                        ["NewLeaseDuration"] = m.Lease.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    });
+                }
+
                 case "DeletePortMapping":
                 {
                     var key = (int.Parse(a["NewExternalPort"], System.Globalization.CultureInfo.InvariantCulture), a["NewProtocol"]);
+                    if (DeletesIgnored)
+                    {
+                        return _mappings.ContainsKey(key) ? (0, none) : (UpnpCodes.NoSuchEntry, null);
+                    }
+
                     return _mappings.Remove(key) ? (0, none) : (UpnpCodes.NoSuchEntry, null);
                 }
 

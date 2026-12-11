@@ -22,7 +22,8 @@ internal sealed record ProbeReport(
     NetworkProfile WindowsProfile,
     Privilege Privilege,
     IReadOnlyList<PortState> Ports,
-    PortMapping? Mapping443 = null);
+    PortMapping? Mapping443 = null,
+    IReadOnlyList<PortMapping>? OldForwards = null);
 
 /// <summary>Runs the probe. Read-only: it asks the router questions and never changes anything on it.</summary>
 internal sealed class NetworkProbe
@@ -58,6 +59,7 @@ internal sealed class NetworkProbe
         IPAddress? lan = null;
         IPAddress? wan = null;
         PortMapping? mapping443 = null;
+        IReadOnlyList<PortMapping>? oldForwards = null;
         if (router.Device is { } device)
         {
             lan = LanAddressPicker.Pick(device.Address, nics);
@@ -65,6 +67,12 @@ internal sealed class NetworkProbe
 
             // Read only. 443 already sent to this host means something here already takes outside HTTPS (T31).
             mapping443 = await Safe<PortMapping?>(() => _client(device.Service).GetAsync(443, "TCP", ct), null, "router 443 mapping").ConfigureAwait(false);
+
+            // Read only too: forwards of Jellyfin's own ports to this host, which the page offers to close (T51).
+            if (lan is not null)
+            {
+                oldForwards = await Safe<IReadOnlyList<PortMapping>?>(async () => await OldForwards.FindAsync(_client(device.Service), lan, Array.Empty<ForwardRecord>(), ct).ConfigureAwait(false), null, "old forwards").ConfigureAwait(false);
+            }
         }
 
         var profile = NetworkProfile.Unknown;
@@ -87,7 +95,7 @@ internal sealed class NetworkProbe
             container,
             profile);
 
-        return new ProbeReport(router.Status, router.Manufacturer, router.Model, router.Device?.AdminPage, lan, wan, observed, nat, container, profile, privilege, portStates, mapping443);
+        return new ProbeReport(router.Status, router.Manufacturer, router.Model, router.Device?.AdminPage, lan, wan, observed, nat, container, profile, privilege, portStates, mapping443, oldForwards);
     }
 
     private async Task<T> Safe<T>(Func<Task<T>> work, T fallback, string what)

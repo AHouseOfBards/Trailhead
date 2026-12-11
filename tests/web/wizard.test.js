@@ -48,7 +48,10 @@ function statusView(extra) {
         DockerPorts: null,
         FirewallCommand: null,
         Drift: [],
-        Warnings: [],
+        Attention: [],
+        ShowPublicNote: false,
+        OutsideCheckAllowed: true,
+        UpdateCheckAllowed: true,
         JournalDamaged: false,
         RouterOutcome: 'Mapped',
         FirewallOutcome: 'Added'
@@ -78,6 +81,9 @@ const shown = (page, id) => !page.el(id).hidden;
 const text = (page, id) => page.el(id).textContent;
 const calls = (page, method, url) => page.api.requests.filter((r) => r.method === method && r.url === '/Trailhead/' + url);
 const items = (page, id) => page.el(id).children.map((c) => c.textContent);
+// Each attention item is its words, then a row of buttons.
+const attentionTexts = (page) => page.el('th-attention-list').children.map((li) => li.children[0].textContent);
+const attentionButton = (page, index, which) => page.el('th-attention-list').children[index].children.slice(-1)[0].children[which];
 
 // Nothing a person reads may be a code, a key or an empty placeholder.
 function assertNoRawText(page) {
@@ -348,7 +354,7 @@ test('status: warnings, problems and router values in words, never a code; manua
         'GET setup': s.ok(ended('works_at_home', 'not_reachable')),
         'GET status': s.ok(statusView({
             EndState: 'works_at_home', EndReason: 'not_reachable', Overall: 'problem', RouterOutcome: 'manual_NoRouter',
-            Warnings: ['admin_without_password', 'router_manual', 'isp_blocks_443', 'a_warning_from_later'],
+            Attention: [{ Id: 'admin_without_password', Fingerprint: '1' }, { Id: 'isp_blocks_443', Fingerprint: '8443', Values: { port: '8443' } }, { Id: 'a_warning_from_later', Fingerprint: 'x' }],
             FirewallCommand: 'netsh advfirewall firewall add rule name="Trailhead edge"'
         })),
         'GET health': s.ok({ Report: { Overall: 'problem', Checks: [
@@ -360,7 +366,7 @@ test('status: warnings, problems and router values in words, never a code; manua
     assert.strictEqual(text(page, 'th-end'), en['end.problem']);
     const problems = items(page, 'th-problems-list');
     assert.deepStrictEqual(problems, [en['alert.listener.closed'].replace('{reason}', en['gate.reason.not_trusted']), en['alert.other']]);
-    assert.deepStrictEqual(items(page, 'th-warnings-list'), [en['warning.admin_without_password'], en['warning.router_manual'], en['warning.isp_blocks_443']]);
+    assert.deepStrictEqual(attentionTexts(page), [en['attention.admin_without_password'], en['attention.isp_blocks_443'].replace('{port}', '8443')]);
     assert.strictEqual(text(page, 'th-router-text'), en['router.NoRouter']);
     assert.deepStrictEqual(items(page, 'th-router-values'), ['Outside port: 443', 'Inside port: 8443', "This server's address: 192.168.1.50", 'Protocol: TCP']);
     assert.ok(shown(page, 'th-firewall'));
@@ -410,32 +416,175 @@ test('status: a damaged journal is shown with its acknowledge button', async (t)
 
 // ---------------------------------------------------------------- T47
 
-test('T47: on a Public network one button allows Trailhead there; done drops the warning', async (t) => {
+const PUBLIC_ITEM = { Id: 'windows_public_network', Fingerprint: '1', Fix: 'allow_public' };
+
+async function clickNode(node) {
+    node.dispatch('click');
+    await s.flush();
+}
+
+test('T47/T51: on a Public network the attention item carries the one button; done drops the item', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
-        'GET status': seq([s.ok(statusView({ Warnings: ['windows_public_network'] })), s.ok(statusView())]),
+        'GET status': seq([s.ok(statusView({ Attention: [PUBLIC_ITEM] })), s.ok(statusView())]),
         'POST firewall/allow-public': s.ok({ Outcome: 'Added', Command: null })
     }));
-    assert.ok(shown(page, 'th-public'));
-    assert.ok(!items(page, 'th-warnings-list').length, 'the Public warning has its own box, not a second line');
-    await page.click('th-allow-public');
+    assert.deepStrictEqual(attentionTexts(page), [en['attention.windows_public_network']]);
+    assert.ok(!shown(page, 'th-public'), 'one place for it, not a second box');
+    const fix = attentionButton(page, 0, 0);
+    assert.strictEqual(fix.children[0].textContent, en['attention.fix.allow_public']);
+    await clickNode(fix);
     assert.strictEqual(calls(page, 'POST', 'firewall/allow-public').length, 1);
-    assert.strictEqual(text(page, 'th-public-result'), en['public.added']);
-    assert.ok(!shown(page, 'th-public'));
+    assert.strictEqual(text(page, 'th-notice'), en['public.added']);
+    assert.ok(!shown(page, 'th-attention'));
 });
 
 test('T47: not elevated, the page shows the one command to run, with Copy; it never says switch to Private', async (t) => {
     const command = 'netsh advfirewall firewall add rule name="Trailhead edge-public" dir=in action=allow protocol=TCP localport=8443 program="C:\\jf\\jellyfin.exe" profile=public enable=yes';
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
-        'GET status': s.ok(statusView({ Warnings: ['windows_public_network'] })),
+        'GET status': s.ok(statusView({ Attention: [PUBLIC_ITEM] })),
         'POST firewall/allow-public': s.ok({ Outcome: 'Manual', Command: command })
     }));
-    await page.click('th-allow-public');
-    assert.ok(shown(page, 'th-public-manual'));
+    await clickNode(attentionButton(page, 0, 0));
+    assert.ok(shown(page, 'th-public') && shown(page, 'th-public-manual'));
     assert.strictEqual(text(page, 'th-public-command'), command);
     const all = JSON.stringify(en) + s.readText(s.HTML_FILE);
     assert.ok(!/(switch|change|set)[^."]{0,40}\bprivate\b/i.test(all), 'advice to switch the network to Private');
+});
+
+// ---------------------------------------------------------------- T51 and T52
+
+test('T51: Dismiss sends the item and its fingerprint, and the item goes', async (t) => {
+    const item = { Id: 'double_nat', Fingerprint: '1' };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': seq([s.ok(statusView({ Attention: [item] })), s.ok(statusView())]),
+        'POST attention/dismiss': s.ok({ Dismissed: true })
+    }));
+    const dismiss = attentionButton(page, 0, 0);
+    assert.strictEqual(dismiss.children[0].textContent, en['attention.dismiss']);
+    await clickNode(dismiss);
+    assert.deepStrictEqual(calls(page, 'POST', 'attention/dismiss').map((r) => r.body), [{ Id: 'double_nat', Fingerprint: '1' }]);
+    assert.ok(!shown(page, 'th-attention'));
+});
+
+test('T51: Close these sends nothing but the press, and says what happened', async (t) => {
+    const item = { Id: 'old_forwards', Fingerprint: 'abc', Fix: 'close_old_forwards', Values: { ports: '8096/TCP, 7359/UDP' } };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': seq([s.ok(statusView({ Attention: [item] })), s.ok(statusView())]),
+        'POST router/close-old': s.ok({ Results: [{ Forward: { ExternalPort: 8096, Protocol: 'TCP', InternalPort: 8096 }, Outcome: 'closed' }] })
+    }));
+    assert.deepStrictEqual(attentionTexts(page), [en['attention.old_forwards'].replace('{ports}', '8096/TCP, 7359/UDP')]);
+    await clickNode(attentionButton(page, 0, 0));
+    const sent = calls(page, 'POST', 'router/close-old');
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].body, undefined, 'the page never names what to delete');
+    assert.strictEqual(text(page, 'th-notice'), en['attention.closed']);
+});
+
+test('T49: a newer Jellyfin is in the box near the top, with the image to pull in Docker and only a GitHub link', async (t) => {
+    const item = { Id: 'jellyfin_update', Fingerprint: '12.5.0', Values: { latest: '12.5.0', running: '12.4.0', image: 'jellyfin/jellyfin:12.5.0', url: 'https://github.com/jellyfin/jellyfin/releases/tag/v12.5.0' } };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ Attention: [item] }))
+    }));
+    assert.deepStrictEqual(attentionTexts(page), [en['attention.jellyfin_update_docker'].replace('{latest}', '12.5.0').replace('{running}', '12.4.0').replace('{image}', 'jellyfin/jellyfin:12.5.0')]);
+    const link = page.el('th-attention-list').children[0].children[1];
+    assert.strictEqual(link.getAttribute('href'), item.Values.url);
+    const html = s.readText(s.HTML_FILE);
+    assert.ok(html.indexOf('id="th-attention"') < html.indexOf('id="th-phone"'), 'the box sits near the top');
+    assert.ok(html.indexOf('id="th-attention"') < html.indexOf('id="th-router"'));
+    assertNoRawText(page);
+});
+
+test('T52: the public note shows until seen, once', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ ShowPublicNote: true })),
+        'POST status/public-note-seen': s.ok({ Seen: true })
+    }));
+    assert.ok(shown(page, 'th-public-note'));
+    await page.click('th-public-note-ok');
+    assert.strictEqual(calls(page, 'POST', 'status/public-note-seen').length, 1);
+    assert.ok(!shown(page, 'th-public-note'));
+});
+
+test('T52: the router settings start folded when the router took the forward, open when it has to be added by hand', async (t) => {
+    const done = await open(t, routes({ 'GET setup': s.ok(ended('working')) }));
+    assert.ok(shown(done, 'th-router'));
+    assert.ok(!done.el('th-router').open);
+    const manual = await open(t, routes({
+        'GET setup': s.ok(ended('works_at_home', 'not_reachable')),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'not_reachable', RouterOutcome: 'manual_NoRouter' }))
+    }));
+    assert.ok(manual.el('th-router').open);
+});
+
+test('T52: a saved setting waiting for a restart gets a Restart button, and only the press restarts', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ Drift: [{ Key: 'network.KnownProxies', State: 'SavedNotInEffect' }] })),
+        'POST restart': s.ok({ Restarting: true })
+    }));
+    assert.ok(shown(page, 'th-restart-box'));
+    assert.strictEqual(calls(page, 'POST', 'restart').length, 0);
+    await page.click('th-restart-now');
+    assert.strictEqual(calls(page, 'POST', 'restart').length, 1);
+    assert.strictEqual(text(page, 'th-notice'), en['restart.started']);
+});
+
+test('T53: the outside check opt-out says what it does and saves on change', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'POST settings/checks': s.ok({ OutsideCheckAllowed: false, UpdateCheckAllowed: true })
+    }));
+    assert.ok(page.el('th-check-outside').checked, 'on by default');
+    assert.strictEqual(en['checks.outsideHint'], 'This asks check-host.net to connect to your address. They keep a public record of each check.');
+    page.el('th-check-outside').checked = false;
+    page.el('th-check-outside').dispatch('change');
+    await s.flush();
+    assert.deepStrictEqual(calls(page, 'POST', 'settings/checks').map((r) => r.body), [{ OutsideCheckAllowed: false, UpdateCheckAllowed: true }]);
+});
+
+test('ports: a waiting request has Approve; a refusal is said in words', async (t) => {
+    const grant = { Key: 'gametent/udp/50000-50002', PluginId: 'gametent', Purpose: 'Game streaming', Protocol: 'UDP', FirstPort: 50000, LastPort: 50002, State: 'pending', Open: false, Outcome: 'waiting', Command: null };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET ports': s.ok({ AutoApprove: false, Grants: [grant] }),
+        'POST ports/approve': s.ok({ Refused: 'port_in_use', Ports: { AutoApprove: false, Grants: [grant] } })
+    }));
+    assert.ok(shown(page, 'th-ports') && !shown(page, 'th-ports-none'));
+    const li = page.el('th-ports-list').children[0];
+    assert.ok(li.children[0].textContent.indexOf('gametent: UDP 50000-50002 (Game streaming)') === 0);
+    await clickNode(li.children[1]);
+    assert.deepStrictEqual(calls(page, 'POST', 'ports/approve').map((r) => r.body), [{ Key: grant.Key }]);
+    assert.strictEqual(text(page, 'th-notice'), en['ports.refused'].replace('{reason}', en['ports.status.port_in_use']));
+});
+
+test('the router guide: matched by the router, the picker changes it, every step in words', async (t) => {
+    const guide = (key, name, generic) => ({
+        Key: key, Name: name, IsGeneric: generic, NoInbound: false, Path: 'Advanced > Port forwarding', Note: null, Source: 'https://example.com/help',
+        Fields: [{ Key: 'externalPort', Value: '443' }, { Key: 'protocol', Value: 'TCP' }],
+        Steps: [{ Key: 'open', Values: { url: 'http://192.168.1.1' } }, { Key: 'path', Values: { path: 'Advanced > Port forwarding' } }, { Key: 'add', Values: {} }]
+    });
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('works_at_home', 'not_reachable')),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'not_reachable', RouterOutcome: 'manual_NoRouter' })),
+        'GET router/guide': s.ok({ Guide: guide('asus', 'ASUS', false), Matched: true, Choices: [{ Key: 'asus', Name: 'ASUS' }, { Key: 'netgear', Name: 'NETGEAR' }] }),
+        'GET router/guide?key=netgear': s.ok({ Guide: guide('netgear', 'NETGEAR', false), Matched: true, Choices: [{ Key: 'asus', Name: 'ASUS' }, { Key: 'netgear', Name: 'NETGEAR' }] })
+    }));
+    assert.ok(shown(page, 'th-guide'));
+    assert.strictEqual(text(page, 'th-guide-matched'), en['guide.matched'].replace('{name}', 'ASUS'));
+    assert.deepStrictEqual(items(page, 'th-guide-steps'), [
+        en['guide.step.open'].replace('{url}', 'http://192.168.1.1'), en['guide.step.path'].replace('{path}', 'Advanced > Port forwarding'), en['guide.step.add']]);
+    page.el('th-guide-pick').value = 'netgear';
+    page.el('th-guide-pick').dispatch('change');
+    await s.flush();
+    assert.strictEqual(calls(page, 'GET', 'router/guide?key=netgear').length, 1);
+    assert.ok(!shown(page, 'th-guide-matched'), 'picked, not matched');
+    assertNoRawText(page);
 });
 
 // ---------------------------------------------------------------- the phone test

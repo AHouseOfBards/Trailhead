@@ -41,6 +41,8 @@ internal sealed class FakeCheckHost : IAsyncDisposable
 
     internal ConcurrentQueue<string> Seen { get; } = new();
 
+    internal ConcurrentQueue<string> Agents { get; } = new();
+
     /// <summary>The check-result bodies, one per poll; the last one repeats.</summary>
     internal List<string> Results { get; } = new();
 
@@ -71,6 +73,7 @@ internal sealed class FakeCheckHost : IAsyncDisposable
     private async Task HandleAsync(HttpContext ctx)
     {
         Seen.Enqueue(ctx.Request.Path + ctx.Request.QueryString);
+        Agents.Enqueue(ctx.Request.Headers.UserAgent.ToString());
         ctx.Response.ContentType = "application/json";
         if (ctx.Request.Path.StartsWithSegments("/check-tcp"))
         {
@@ -92,17 +95,30 @@ internal sealed class FakeCheckHost : IAsyncDisposable
 public sealed class OutsideCheckTests
 {
     [Fact]
-    public void The_shipped_switch_is_off_until_the_owner_has_check_hosts_terms_in_writing()
+    public void T53_the_outside_check_ships_on_and_the_admin_setting_is_the_opt_out()
     {
-        Assert.False(OutsideCheckSwitch.CheckHostTermsConfirmed);
-        Assert.False(new Configuration.PluginConfiguration().OutsideCheckAllowed);
+        Assert.True(OutsideCheckSwitch.CheckHostTermsConfirmed);
+        Assert.True(new Configuration.PluginConfiguration().OutsideCheckAllowed);
     }
 
     [Fact]
-    public async Task Off_by_default_it_answers_not_checked_and_the_checker_is_never_asked()
+    public async Task On_by_default_the_checker_is_asked()
     {
         var inner = new CountingCheck();
         var config = new Configuration.PluginConfiguration();
+        var check = new OutsideCheckSwitch(inner, () => config.OutsideCheckAllowed);
+
+        var result = await check.CheckAsync("trailhead-test.example.com", 443, CancellationToken.None);
+
+        Assert.Equal(OutsideState.PortOpen, result.State);
+        Assert.Equal(1, inner.Calls);
+    }
+
+    [Fact]
+    public async Task The_admin_opting_out_means_nothing_leaves_the_server()
+    {
+        var inner = new CountingCheck();
+        var config = new Configuration.PluginConfiguration { OutsideCheckAllowed = false };
         var check = new OutsideCheckSwitch(inner, () => config.OutsideCheckAllowed);
 
         var result = await check.CheckAsync("trailhead-test.example.com", 443, CancellationToken.None);
@@ -112,39 +128,29 @@ public sealed class OutsideCheckTests
     }
 
     [Fact]
-    public async Task The_admins_setting_alone_does_not_turn_it_on()
+    public async Task The_owner_switch_off_still_stops_it_whatever_the_admin_chose()
     {
         var inner = new CountingCheck();
-        var check = new OutsideCheckSwitch(inner, () => true);
-
-        var result = await check.CheckAsync("trailhead-test.example.com", 443, CancellationToken.None);
-
-        Assert.Equal(OutsideState.NotChecked, result.State);
-        Assert.Equal(0, inner.Calls);
-    }
-
-    [Fact]
-    public async Task With_both_switches_on_the_checker_is_asked()
-    {
-        // The other half of the two tests above: the counter does see a call when there is one.
-        var inner = new CountingCheck();
-        var check = new OutsideCheckSwitch(inner, () => true, termsConfirmed: true);
-
-        var result = await check.CheckAsync("trailhead-test.example.com", 443, CancellationToken.None);
-
-        Assert.Equal(OutsideState.PortOpen, result.State);
-        Assert.Equal(1, inner.Calls);
-    }
-
-    [Fact]
-    public async Task The_terms_constant_alone_does_not_turn_it_on_either()
-    {
-        var inner = new CountingCheck();
-        var check = new OutsideCheckSwitch(inner, () => false, termsConfirmed: true);
+        var check = new OutsideCheckSwitch(inner, () => true, termsConfirmed: false);
 
         Assert.Equal(OutsideState.NotChecked, (await check.CheckAsync("trailhead-test.example.com", 443, CancellationToken.None)).State);
         Assert.Equal(0, inner.Calls);
     }
+
+    [Fact]
+    public async Task Each_check_asks_three_nodes_and_names_Trailhead_in_the_user_agent()
+    {
+        await using var fake = await FakeCheckHost.StartAsync();
+        fake.Results.Add("{\"us1.node.check-host.net\":[{\"time\":0.03,\"address\":\"203.0.113.7\"}]}");
+
+        await AgainstFakeAsync(fake);
+
+        var start = Assert.Single(fake.Seen, s => s.StartsWith("/check-tcp", StringComparison.Ordinal));
+        Assert.Contains("max_nodes=3", start, StringComparison.Ordinal);
+        Assert.NotEmpty(fake.Agents);
+        Assert.All(fake.Agents, a => Assert.StartsWith("Trailhead/", a, StringComparison.Ordinal));
+    }
+
 
     private static async Task<OutsideResult> AgainstFakeAsync(FakeCheckHost fake)
     {

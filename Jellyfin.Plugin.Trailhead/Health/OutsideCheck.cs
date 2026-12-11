@@ -35,18 +35,17 @@ internal interface IOutsideCheck
 }
 
 /// <summary>
-/// The switch in front of the third-party checker (plan-finish choice 1, T17). Two things must both be on: the
-/// owner's constant, flipped in code once check-host.net has confirmed its terms for automated use in writing, and
-/// the admin's own setting. With either off, the answer is <see cref="OutsideState.NotChecked"/> and nothing leaves
-/// the server: the hostname would otherwise go to a third party that publishes a report page for every check.
+/// The switch in front of the third-party checker (T17, T53). Two things must both be on: the owner's constant and the
+/// admin's own setting (on by default, the opt-out). With either off, the answer is <see cref="OutsideState.NotChecked"/>
+/// and nothing leaves the server: the checker keeps a public report page with the hostname for every check.
 /// </summary>
 internal sealed class OutsideCheckSwitch : IOutsideCheck
 {
     /// <summary>
-    /// False until check-host.net's operator has said in writing that this use is fine (reach-checkers.md "Unknowns").
-    /// The owner flips it; nothing else may.
+    /// On since T53 (owner, 2026-12-11), used gently: setup's outside-check step, "Run checks now", and at most once a
+    /// day from the health task. The owner flips it; nothing else may.
     /// </summary>
-    internal const bool CheckHostTermsConfirmed = false;
+    internal const bool CheckHostTermsConfirmed = true;
 
     private readonly IOutsideCheck _inner;
     private readonly Func<bool> _allowed;
@@ -107,6 +106,9 @@ internal sealed class OutsideCheckSwitch : IOutsideCheck
 internal sealed class CheckHostClient : IOutsideCheck, IDisposable
 {
     internal static readonly Uri DefaultBase = new("https://check-host.net/");
+
+    /// <summary>T53: every request names Trailhead and its version, so the checker's operator can tell who is asking.</summary>
+    internal static readonly string UserAgent = "Trailhead/" + (typeof(CheckHostClient).Assembly.GetName().Version?.ToString(3) ?? "0.0.0") + " (Jellyfin plugin; +https://github.com/AHouseOfBards/Trailhead)";
 
     private const int MaxBody = 64 * 1024;
 
@@ -240,6 +242,7 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_base, path));
         request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.UserAgent.ParseAdd(UserAgent);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.OK)
         {

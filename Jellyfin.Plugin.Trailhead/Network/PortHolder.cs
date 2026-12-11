@@ -171,10 +171,12 @@ internal static class PortHolder
     // Linux: /proc/net/tcp{,6} lists listeners (state 0A) with their socket inode; /proc/<pid>/fd links to
     // "socket:[inode]". Only this user's processes are readable without privileges, which is the usual case anyway
     // (Jellyfin vs. another service under the same account), and anything else is "unknown".
-    private static int? LinuxListenerPid(int port)
+    private static int? LinuxListenerPid(int port) => LinuxPid(port, new[] { "/proc/net/tcp", "/proc/net/tcp6" }, "0A");
+
+    private static int? LinuxPid(int port, string[] tables, string? state)
     {
         var inodes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var table in new[] { "/proc/net/tcp", "/proc/net/tcp6" })
+        foreach (var table in tables)
         {
             if (!File.Exists(table))
             {
@@ -184,7 +186,7 @@ internal static class PortHolder
             foreach (var line in File.ReadLines(table).Skip(1))
             {
                 var f = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (f.Length < 10 || f[3] != "0A")
+                if (f.Length < 10 || (state is not null && f[3] != state))
                 {
                     continue;
                 }
@@ -240,17 +242,59 @@ internal static class PortHolder
     private const int AfInet = 2;
     private const int AfInet6 = 23;
     private const int TcpTableOwnerPidListener = 3;
+    private const int UdpTableOwnerPid = 1;
 
-    private static int? WindowsListenerPid(int port, int family, int rowSize, int portOffset, int pidOffset)
+    /// <summary>
+    /// The process holding a local port (ports.v1), or null when it's free. <c>Unknown</c> when it's held but the OS
+    /// won't say by whom. UDP rows: MIB_UDPROW_OWNER_PID (12 bytes: address, port, pid) and MIB_UDP6ROW_OWNER_PID (28:
+    /// address, scope, port, pid); on Linux any socket in /proc/net/udp{,6}.
+    /// </summary>
+    internal static (bool Held, int? Pid) Holder(string protocol, int port)
+    {
+        if (!string.Equals(protocol, "UDP", StringComparison.OrdinalIgnoreCase))
+        {
+            var tcp = Check(port);
+            return (!tcp.Free, tcp.ProcessId);
+        }
+
+        bool held;
+        try
+        {
+            held = IPGlobalProperties.GetIPGlobalProperties().GetActiveUdpListeners().Any(e => e.Port == port);
+        }
+        catch (NetworkInformationException)
+        {
+            held = true;
+        }
+
+        if (!held)
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            var pid = OperatingSystem.IsWindows()
+                ? WindowsListenerPid(port, AfInet, 12, 4, 8, udp: true) ?? WindowsListenerPid(port, AfInet6, 28, 20, 24, udp: true)
+                : OperatingSystem.IsLinux() ? LinuxPid(port, new[] { "/proc/net/udp", "/proc/net/udp6" }, null) : null;
+            return (true, pid);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
+        {
+            return (true, null);
+        }
+    }
+
+    private static int? WindowsListenerPid(int port, int family, int rowSize, int portOffset, int pidOffset, bool udp = false)
     {
         var size = 0;
-        _ = GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, TcpTableOwnerPidListener, 0);
+        _ = udp ? GetExtendedUdpTable(IntPtr.Zero, ref size, false, family, UdpTableOwnerPid, 0) : GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, TcpTableOwnerPidListener, 0);
         for (var attempt = 0; attempt < 3 && size > 0; attempt++)
         {
             var buffer = Marshal.AllocHGlobal(size);
             try
             {
-                var result = GetExtendedTcpTable(buffer, ref size, false, family, TcpTableOwnerPidListener, 0);
+                var result = udp ? GetExtendedUdpTable(buffer, ref size, false, family, UdpTableOwnerPid, 0) : GetExtendedTcpTable(buffer, ref size, false, family, TcpTableOwnerPidListener, 0);
                 if (result == 122)
                 {
                     // ERROR_INSUFFICIENT_BUFFER: the table grew in between.
@@ -294,4 +338,7 @@ internal static class PortHolder
 
     [DllImport("iphlpapi.dll", SetLastError = true)]
     private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int tableClass, uint reserved);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint GetExtendedUdpTable(IntPtr table, ref int size, bool order, int family, int tableClass, uint reserved);
 }
