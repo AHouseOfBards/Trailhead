@@ -64,7 +64,41 @@ internal static class NoteKeys
     internal const string Firewall = "firewall";
     internal const string FirewallCommand = "firewall_command";
     internal const string IspPort = "isp_port";
+
+    /// <summary>The id of the 10443 forward mapped for a phone-test retry (T33), while that retry is open.</summary>
+    internal const string IspTrial = "isp_trial";
+
+    /// <summary>What "Allow Trailhead on this network" did (T47): a <see cref="FirewallOutcome"/> by name.</summary>
+    internal const string PublicFirewall = "public_firewall";
 }
+
+/// <summary>What "it didn't work from my phone" did. Codes the page looks up.</summary>
+internal static class PhoneRetryOutcomes
+{
+    /// <summary>Port 10443 is mapped; the page makes a new phone-test link on it.</summary>
+    internal const string Trying = "trying";
+
+    /// <summary>The 10443 try failed too, so it was released. Setup ends "not reachable".</summary>
+    internal const string Released = "released";
+
+    /// <summary>The one try was already used.</summary>
+    internal const string AlreadyTried = "already_tried";
+
+    /// <summary>No forward of Trailhead's for 443 (a hand-made or Docker forward): nothing to try from here.</summary>
+    internal const string NoForward = "no_forward";
+
+    /// <summary>The router wouldn't map 10443.</summary>
+    internal const string MapFailed = "map_failed";
+
+    /// <summary>Setup isn't at "works at home" waiting on proof, or the phone test already passed.</summary>
+    internal const string NotNow = "not_now";
+
+    /// <summary>A run is going; try again when it stops.</summary>
+    internal const string Running = "running";
+}
+
+/// <summary>The answer to "it didn't work from my phone".</summary>
+internal sealed record PhoneRetry(string Outcome, int? Port);
 
 /// <summary>What the runner shows the page: the record's view plus what is happening right now.</summary>
 internal sealed record RunnerSnapshot(
@@ -636,9 +670,45 @@ internal sealed class SetupRunner : IDisposable
 
     private async Task<bool> OutsideAsync(CancellationToken ct)
     {
-        if (_env.Phone() is { Status: PhoneTestStatus.Passed })
+        var trial = TrialForward();
+        if (_env.Phone() is { Status: PhoneTestStatus.Passed } phone)
         {
+            if (trial is not null)
+            {
+                if (phone.Port == trial.ExternalPort)
+                {
+                    // The phone came in on 10443 after failing on 443 (T33): the provider blocks 443. Same switch as the
+                    // outside-check retry below: 443's forward goes, and the published URL carries the port.
+                    _logger.LogInformation("Trailhead's phone test passed on port {Port}; the internet provider seems to block 443.", trial.ExternalPort);
+                    if (_env.Forwards().FirstOrDefault(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == 443 && f.State == ForwardStates.Active) is { } old)
+                    {
+                        await _env.Release(old.Id, ct).ConfigureAwait(false);
+                    }
+
+                    SetNotes(n =>
+                    {
+                        n[NoteKeys.IspPort] = trial.ExternalPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        n.Remove(NoteKeys.IspTrial);
+                    });
+                    if (!await PublishPortAsync(ct).ConfigureAwait(false))
+                    {
+                        return false;
+                    }
+
+                    return Proven();
+                }
+
+                // It passed on 443 after all: the try on 10443 wasn't needed, so it goes.
+                await ReleaseTrialAsync(trial, ct).ConfigureAwait(false);
+            }
+
             return Proven();
+        }
+
+        if (trial is not null)
+        {
+            // A try nobody proved: T33 says an unused port is removed.
+            await ReleaseTrialAsync(trial, ct).ConfigureAwait(false);
         }
 
         var host = Hostname();
@@ -719,6 +789,114 @@ internal sealed class SetupRunner : IDisposable
 
         var subnet = string.IsNullOrWhiteSpace(position.Answers.DockerSubnet) ? null : position.Answers.DockerSubnet;
         return await _env.ApplyOne(key, new NetworkPlan(forwarding, Hostname(), ExternalPort(), subnet), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// "It didn't work from my phone" (T33): the phone test is the only proof when the outside checker is off, so a
+    /// phone that can't connect starts the same single try of port 10443 the outside check would. Only once, only with
+    /// Trailhead's own 443 forward in place, and a second press releases the try. Never throws.
+    /// </summary>
+    internal async Task<PhoneRetry> PhoneFailedAsync()
+    {
+        Task<PhoneRetry> work;
+        lock (_gate)
+        {
+            if (_run is { IsCompleted: false } || _stopping.IsCancellationRequested)
+            {
+                return new PhoneRetry(PhoneRetryOutcomes.Running, null);
+            }
+
+            work = Task.Run(() => PhoneFailedCoreAsync(_stopping.Token));
+            _run = work;
+        }
+
+        try
+        {
+            return await work.ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Trailhead's phone-test retry failed ({Error})", e.GetType().Name);
+            return new PhoneRetry(PhoneRetryOutcomes.MapFailed, null);
+        }
+    }
+
+    /// <summary>The outside port of the open 10443 try, or null.</summary>
+    internal int? TrialPort
+    {
+        get
+        {
+            try
+            {
+                return TrialForward()?.ExternalPort;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
+    private async Task<PhoneRetry> PhoneFailedCoreAsync(CancellationToken ct)
+    {
+        var outcome = _env.Progress.Read().Outcome;
+        if (outcome is null || outcome.State != EndStates.WorksAtHomeOnly || outcome.Reason == HomeReasons.RouterLater
+            || _env.Phone() is { Status: PhoneTestStatus.Passed })
+        {
+            return new PhoneRetry(PhoneRetryOutcomes.NotNow, null);
+        }
+
+        if (TrialForward() is { } trial)
+        {
+            await ReleaseTrialAsync(trial, ct).ConfigureAwait(false);
+            Finish(EndStates.WorksAtHomeOnly, HomeReasons.NotReachable);
+            return new PhoneRetry(PhoneRetryOutcomes.Released, null);
+        }
+
+        if (Notes().ContainsKey(NoteKeys.IspPort))
+        {
+            return new PhoneRetry(PhoneRetryOutcomes.AlreadyTried, null);
+        }
+
+        var ours443 = _env.Forwards().FirstOrDefault(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == 443 && f.State == ForwardStates.Active);
+        if (ours443 is null || _env.EdgePort() is not { } edgePort)
+        {
+            return new PhoneRetry(PhoneRetryOutcomes.NoForward, null);
+        }
+
+        // Recorded before the router is asked, so the one try stays one even if Jellyfin stops half way.
+        SetNotes(n => n[NoteKeys.IspPort] = "tried");
+        var map = await _env.Map(IspPort, edgePort, ct).ConfigureAwait(false);
+        if (map.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease && map.Forward is { } forward)
+        {
+            SetNotes(n => n[NoteKeys.IspTrial] = forward.Id);
+            _logger.LogInformation("Trailhead mapped port {Port} for a second phone test.", IspPort);
+            return new PhoneRetry(PhoneRetryOutcomes.Trying, IspPort);
+        }
+
+        if (map.Forward is { } partial)
+        {
+            await _env.Release(partial.Id, ct).ConfigureAwait(false);
+        }
+
+        return new PhoneRetry(PhoneRetryOutcomes.MapFailed, null);
+    }
+
+    private ForwardRecord? TrialForward()
+    {
+        if (Notes().GetValueOrDefault(NoteKeys.IspTrial) is not { } id)
+        {
+            return null;
+        }
+
+        return _env.Forwards().FirstOrDefault(f => f.Id == id && f.Owner == RouterMapper.TrailheadOwner && f.State == ForwardStates.Active);
+    }
+
+    private async Task ReleaseTrialAsync(ForwardRecord trial, CancellationToken ct)
+    {
+        await _env.Release(trial.Id, ct).ConfigureAwait(false);
+        SetNotes(n => n.Remove(NoteKeys.IspTrial));
+        _logger.LogInformation("Trailhead released the port {Port} it tried.", trial.ExternalPort);
     }
 
     /// <summary>The port the outside reaches now (one source of truth with the health run).</summary>

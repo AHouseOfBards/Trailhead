@@ -124,17 +124,51 @@ public sealed class WizardServices : IHostedService, IDisposable
     }
 
     /// <summary>For tests: the parts made elsewhere.</summary>
-    internal WizardServices(ILogger logger, Func<SetupRunner> runner, Func<Remover> remover, Journal? journal = null, Func<StatusInputs>? status = null)
+    internal WizardServices(ILogger logger, Func<SetupRunner> runner, Func<Remover> remover, Journal? journal = null, Func<StatusInputs>? status = null, Func<CancellationToken, Task<FirewallResult?>>? allowOnPublic = null)
     {
         _logger = logger;
         _runnerFactory = runner;
         _removerFactory = remover;
         _journal = journal;
         _statusFactory = status;
+        _allowOnPublic = allowOnPublic;
     }
 
     private readonly Journal? _journal;
     private readonly Func<StatusInputs>? _statusFactory;
+    private readonly Func<CancellationToken, Task<FirewallResult?>>? _allowOnPublic;
+
+    /// <summary>
+    /// T47's button: Trailhead's rule for the Public profile too, for the listener's port. Null when the listener has
+    /// no port yet. The outcome is noted for the status page, so the Public warning goes once the rule is in.
+    /// </summary>
+    internal async Task<FirewallResult?> AllowOnPublicAsync(CancellationToken ct)
+    {
+        FirewallResult? result;
+        if (_allowOnPublic is { } fake)
+        {
+            result = await fake(ct).ConfigureAwait(false);
+        }
+        else
+        {
+            var sp = _services!;
+            var ports = sp.GetRequiredService<PortTable>();
+            if (ports.EdgePort() is not { } port)
+            {
+                return null;
+            }
+
+            result = await sp.GetRequiredService<RouterServices>().Firewall.OpenOnPublicAsync("edge-public", port, ct).ConfigureAwait(false);
+        }
+
+        if (result is not null)
+        {
+            var outcome = result.Outcome.ToString();
+            Runner.Progress.ChangeNotes(n => n[NoteKeys.PublicFirewall] = outcome);
+        }
+
+        return result;
+    }
 
     internal Journal Journal => _journal ?? _services!.GetRequiredService<Journal>();
 
@@ -299,6 +333,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                     Forwarders = () => ForwardedHeaderWatch.Shared.Recent(TimeSpan.FromHours(1))
                         .Select(s => (s.Source, LiveTrust.Trusts(live?.Value, s.Source))).ToList(),
                     AdminWithoutPassword = () => AdminWithoutPassword(sp.GetService<IUserManager>()),
+                    OurForwardPorts = () => router.RecordedForwards().Where(f => f.Owner == Router.RouterMapper.TrailheadOwner).Select(f => f.ExternalPort).ToList(),
                 },
                 HasUsableCertificate = host => Usable(certificates, host),
                 RenewCertificate = certificates.RenewAsync,

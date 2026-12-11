@@ -26,6 +26,10 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/health/run` | admin | Runs the health check now and answers its report. |
 | `POST` | `/trailhead/phone-test` | admin | Makes a new phone-test link. The one before stops working. |
 | `GET` | `/trailhead/phone-test` | admin | Where the phone test is. |
+| `GET` | `/trailhead/phone-test/qr` | admin | The live phone-test link as a QR code (`image/svg+xml`). |
+| `GET` | `/trailhead/address/qr` | admin | The server's web address as a QR code (`image/svg+xml`). |
+| `POST` | `/trailhead/setup/phone-failed` | admin | "It didn't work from my phone": tries port 10443 once, or releases that try. |
+| `POST` | `/trailhead/firewall/allow-public` | admin | Adds Trailhead's firewall rule for a Windows network marked Public too. |
 | `POST` | `/trailhead/setup/run` | admin | Starts setup after the name, or continues it. Answers at once with the runner state. |
 | `POST` | `/trailhead/setup/answer` | admin | Answers one of setup's questions: the proxy choice, the Docker home subnet, "finish the router later", the admin warning seen. |
 | `GET` | `/trailhead/remove` | admin | What Remove would do: the settings it puts back, the router forwards and firewall rules it deletes, the name. |
@@ -95,7 +99,10 @@ administrator gives 403. The Dynu key goes in a request body only, never the que
 `DeleteCertificate` defaults to true) and answers `{ Parts }`, one `{ Part, Outcome, Items }` per part, in order.
 
 `GET /trailhead/status` answers `{ Address, EndState, EndReason, CertificateExpires, CertificateSource, LastHealth,
-LastHealthAgeSeconds, HealthStale, Overall, Router, DockerPorts, FirewallCommand, Drift, Warnings, JournalDamaged }`.
+LastHealthAgeSeconds, HealthStale, Overall, Router, DockerPorts, FirewallCommand, Drift, Warnings, JournalDamaged,
+RouterOutcome, FirewallOutcome }`. `RouterOutcome` is how the router step went (`Mapped`, `MappedWithLease`, `Remapped`,
+`AlreadyForwarded`, `docker`, or `manual_` and the reason, such as `manual_NoRouter`), and `FirewallOutcome` the firewall
+rule's (`Added`, `Manual`, `Docker`, ...).
 
 - `DynuKey` is `None`, `Saved` or `Reenter` (a key is saved but can't be opened on this server).
 - `Hostname` is empty until a name is saved.
@@ -126,8 +133,21 @@ first run, then `{ CheckedAt, Overall, Checks, PhoneTest, Hairpin, PublicAddress
 - `PublicAddressHash` is a keyed hash of the public address, so a change shows without the address.
 
 `POST /trailhead/phone-test` answers `{ Url, ExpiresAt }`. `GET /trailhead/phone-test` answers
-`{ Status, ExpiresAt, HitAt, Family }`. `Status` is `None`, `Waiting`, `FromHome` (the link was opened from the home
-network, which proves nothing), `Passed` or `Expired`. `Family` is `IPv4` or `IPv6`.
+`{ Status, ExpiresAt, HitAt, Family, Port, Url }`. `Status` is `None`, `Waiting`, `FromHome` (the link was opened from the home
+network, which proves nothing), `Passed` or `Expired`. `Family` is `IPv4` or `IPv6`; `Port` is the port the hit came in on;
+`Url` is the live link while it can still be used, so a page opened later can show it again.
+
+`POST /trailhead/phone-test` makes its link on port 10443 while that one try is open. The QR routes draw only links
+the server made; `phone-test/qr` answers 404 `no_test_link` once the link is used up or expired.
+
+`POST /trailhead/setup/phone-failed` answers `{ Outcome, Port }`. `Outcome` is `trying` (port `Port` is mapped: make
+a new phone-test link and try again), `released` (the try failed too and is gone), `already_tried`, `no_forward`
+(the forward wasn't made by Trailhead, so there is nothing to try from here), `map_failed` or `not_now`. While setup
+runs it answers 409 `setup_running`.
+
+`POST /trailhead/firewall/allow-public` answers `{ Outcome, Command }`. `Outcome` is `Added`, `Manual` (`Command` is
+the one line to run as administrator), `Failed` (with `Command`) or `NothingNeeded` (not Windows). The rule allows
+Jellyfin's program on the listener's port only, and Remove deletes it. 409 `not_set_up` before there is a name, `no_listener` before the listener has a port.
 
 `GET /trailhead/strings/{lang}` answers one flat object of key to text. `lang` is a language tag such as `en` or
 `pt-br`. One that Trailhead has no table for answers in the closest language it has, or English.
@@ -152,6 +172,8 @@ come with `Retry-After`.
 | `setup_running` | 409 | Setup is running; the route waits for it to stop. |
 | `answer_too_late` | 409 | Jellyfin's settings are already written, so this answer can't change them. Remove is the way back. |
 | `not_found` | 404 | Trailhead hasn't journalled that setting. |
+| `no_test_link` | 404 | There is no live phone-test link (`phone-test/qr`). |
+| `no_listener` | 409 | `firewall/allow-public` before Trailhead's listener has a port. |
 | `internal` | 500 | A bug. Jellyfin's log has the type of the error. |
 
 ## Rate limits
