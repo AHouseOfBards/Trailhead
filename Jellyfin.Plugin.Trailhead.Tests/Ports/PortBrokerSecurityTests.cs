@@ -138,6 +138,23 @@ public sealed class PortBrokerSecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Revoke_closes_a_recorded_forward_of_the_plugin_that_the_grant_lost_track_of()
+    {
+        // As an M6 copy left it: the forward is recorded under gametent, but the grant's list of ids is empty.
+        Assert.Equal(MapOutcome.Mapped, (await _router.Mapper.MapAsync(50000, 50000, "UDP", CancellationToken.None, "gametent")).Outcome);
+        File.WriteAllText(_folder.File("port-grants.json"), """
+            {"Grants":[{"PluginId":"gametent","Purpose":"x","Protocol":"UDP","FirstPort":50000,"LastPort":50001,"NeedsRouterForward":true,"State":"approved","Open":false,"Outcome":"router_refused","ForwardIds":[]}]}
+            """);
+
+        await _broker.RevokeAsync("gametent/udp/50000-50001", CancellationToken.None);
+
+        Console.WriteLine(Seen());
+        Assert.Empty(_router.Igd.Mappings);
+        Assert.Empty(_router.Store.Load());
+        Assert.Empty(_broker.Grants());
+    }
+
+    [Fact]
     public async Task A_reopen_without_a_router_keeps_what_the_last_release_left_and_revoke_closes_it()
     {
         _auto = true;
