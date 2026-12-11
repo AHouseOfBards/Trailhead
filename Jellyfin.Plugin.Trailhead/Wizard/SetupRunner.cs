@@ -1,0 +1,842 @@
+using System.Net;
+using Jellyfin.Plugin.Trailhead.Configuration;
+using Jellyfin.Plugin.Trailhead.Dns;
+using Jellyfin.Plugin.Trailhead.Edge;
+using Jellyfin.Plugin.Trailhead.Health;
+using Jellyfin.Plugin.Trailhead.Network;
+using Jellyfin.Plugin.Trailhead.Router;
+using Jellyfin.Plugin.Trailhead.Settings;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Trailhead.Wizard;
+
+/// <summary>Something live on the server, shown before the restart (03 §3 step 6). Never waited for.</summary>
+/// <param name="Kind">"playback" for Jellyfin playback, else the activity's kind ("background" is safe to restart).</param>
+internal sealed record LiveItem(string Kind, string? Who, string? What, string? Source, bool SafeToRestart);
+
+/// <summary>Where the runner is now, for the page. In memory; the record in setup.json is what survives.</summary>
+internal static class RunnerStates
+{
+    internal const string Idle = "idle";
+    internal const string Running = "running";
+    internal const string Waiting = "waiting";
+    internal const string Restarting = "restarting";
+    internal const string Finished = "finished";
+}
+
+/// <summary>The questions the runner can stop and ask (answered with <c>POST /Trailhead/setup/answer</c>).</summary>
+internal static class Questions
+{
+    internal const string Proxy = "proxy";
+    internal const string AdminWarning = "admin_warning";
+    internal const string DockerSubnet = "docker_subnet";
+}
+
+/// <summary>Why setup stopped. Codes; the page has the words.</summary>
+internal static class StopReasons
+{
+    internal const string NotSetUp = "not_set_up";
+    internal const string JournalDamaged = "journal_damaged";
+    internal const string Cgnat = "cgnat";
+    internal const string CheckFailed = "check_failed";
+    internal const string CertificateNotSetUp = "certificate_not_set_up";
+    internal const string CertificateFailed = "certificate_failed";
+    internal const string NoForwardingAddress = "no_forwarding_address";
+    internal const string SettingsFailed = "settings_failed";
+    internal const string RestartFailed = "restart_failed";
+    internal const string GateClosed = "gate_closed";
+    internal const string NoEdgePort = "no_edge_port";
+    internal const string Failed = "failed";
+}
+
+/// <summary>Why a "works at home" end isn't "working" yet.</summary>
+internal static class HomeReasons
+{
+    internal const string RouterLater = "router_later";
+    internal const string NotProven = "not_proven";
+    internal const string NotReachable = "not_reachable";
+}
+
+/// <summary>Notes the router and outside steps leave for the status page, in setup.json.</summary>
+internal static class NoteKeys
+{
+    internal const string Router = "router";
+    internal const string Firewall = "firewall";
+    internal const string FirewallCommand = "firewall_command";
+    internal const string IspPort = "isp_port";
+}
+
+/// <summary>What the runner shows the page: the record's view plus what is happening right now.</summary>
+internal sealed record RunnerSnapshot(
+    string State,
+    string? Step,
+    string? Question,
+    string? Next,
+    string? LastSafe,
+    SetupOutcome? Outcome,
+    CertificateProgress? Certificate,
+    IReadOnlyList<LiveItem>? Live);
+
+/// <summary>The certificate step's progress (03 §3 step 10: a two-minute wait mustn't look like a hang).</summary>
+internal sealed record CertificateProgress(DateTimeOffset StartedAt, int ElapsedSeconds, DnsWaitRound? Nameservers);
+
+/// <summary>
+/// Everything the runner reaches outside itself, as functions so each test can put a fake or the real thing behind
+/// each one (FakeIgd behind the router, FakeJellyfinConfig behind the network settings). Every one may throw.
+/// </summary>
+internal sealed class RunnerEnvironment
+{
+    internal required Func<PluginConfiguration> Config { get; init; }
+
+    internal required Action<Action<PluginConfiguration>> UpdateConfig { get; init; }
+
+    internal required SetupProgress Progress { get; init; }
+
+    internal required Journal Journal { get; init; }
+
+    internal required Func<CancellationToken, Task<ProbeReport>> Probe { get; init; }
+
+    internal required CheckInputs CheckInputs { get; init; }
+
+    /// <summary>True when the store has a certificate for the name that is good for more than a day.</summary>
+    internal required Func<string, bool> HasUsableCertificate { get; init; }
+
+    internal required Func<CancellationToken, Task<RenewalReport>> RenewCertificate { get; init; }
+
+    internal required Func<CancellationToken, Task> StartEdge { get; init; }
+
+    internal required Func<int?> EdgePort { get; init; }
+
+    /// <summary>The gate now; null when Edge isn't running.</summary>
+    internal required Func<CancellationToken, Task<GateState?>> CheckGate { get; init; }
+
+    internal required Func<IPAddress?> Forwarding { get; init; }
+
+    internal required Func<NetworkPlan, CancellationToken, Task<IReadOnlyList<SettingResult>>> ApplyNetwork { get; init; }
+
+    internal required Func<string, NetworkPlan, CancellationToken, Task<SettingResult>> ApplyOne { get; init; }
+
+    internal required IJellyfinRestart Restart { get; init; }
+
+    internal required Func<IReadOnlyList<LiveItem>> Live { get; init; }
+
+    internal required Func<int, int, CancellationToken, Task<MapResult>> Map { get; init; }
+
+    internal required Func<string, CancellationToken, Task<IReadOnlyList<ForwardReport>>> Release { get; init; }
+
+    internal required Func<IReadOnlyList<ForwardRecord>> Forwards { get; init; }
+
+    internal required Func<int, bool, CancellationToken, Task<FirewallResult>> OpenFirewall { get; init; }
+
+    internal required IOutsideCheck Outside { get; init; }
+
+    internal required Func<PhoneTestState?> Phone { get; init; }
+
+    internal TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>How long the gate may take to open after the restart.</summary>
+    internal TimeSpan GateTimeout { get; init; } = TimeSpan.FromMinutes(3);
+
+    internal TimeSpan GatePoll { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long "Jellyfin restarts now" and the live list stay on the page before the restart.</summary>
+    internal TimeSpan RestartNotice { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>For the T39 test: called after each step is recorded; a throw there is an interruption.</summary>
+    internal Action<SetupStep>? AfterStep { get; init; }
+}
+
+/// <summary>
+/// Runs setup after the name (03 §3 steps 1 and 4–8), one step at a time, each idempotent, recording each in
+/// <see cref="SetupProgress"/> before the next starts (T39). One run at a time: a second caller gets the running one's
+/// state. It never throws to its caller and never leaves an exception on a task (fail open): any error stops setup
+/// with a reason, and Jellyfin runs on.
+/// </summary>
+/// <remarks>
+/// The order is the safety. The router forward is asked for only after the gate has passed (Bonfire, #17), and the gate
+/// only passes once Known proxies is in effect after the restart, so a half-finished setup never opens Edge to the
+/// outside. "Done" needs proof (B4): the outside check's token or a phone test from outside, else "works at home".
+/// </remarks>
+internal sealed class SetupRunner : IDisposable
+{
+    internal const int IspPort = 10443;
+
+    private readonly RunnerEnvironment _env;
+    private readonly ILogger _logger;
+    private readonly object _gate = new();
+    private readonly CancellationTokenSource _stopping = new();
+    private Task? _run;
+    private string _state = RunnerStates.Idle;
+    private SetupStep? _step;
+    private string? _question;
+    private DateTimeOffset? _certificateStarted;
+    private IReadOnlyList<LiveItem>? _live;
+
+    internal SetupRunner(RunnerEnvironment env, ILogger logger)
+    {
+        _env = env;
+        _logger = logger;
+    }
+
+    /// <summary>The run in progress, or the last one, for tests to wait on.</summary>
+    internal Task Current
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _run ?? Task.CompletedTask;
+            }
+        }
+    }
+
+    internal bool IsRunning
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _run is { IsCompleted: false };
+            }
+        }
+    }
+
+    /// <summary>Starts a run, or joins the one going. Returns at once with the state.</summary>
+    internal RunnerSnapshot Start()
+    {
+        lock (_gate)
+        {
+            if (_run is not { IsCompleted: false } && !_stopping.IsCancellationRequested)
+            {
+                _state = RunnerStates.Running;
+                _question = null;
+                _run = Task.Run(RunAsync);
+            }
+        }
+
+        return Snapshot();
+    }
+
+    /// <summary>Starts a run and waits for it to stop (tests, the resume after a restart).</summary>
+    internal async Task<RunnerSnapshot> RunToStopAsync()
+    {
+        Start();
+        await Current.ConfigureAwait(false);
+        return Snapshot();
+    }
+
+    internal RunnerSnapshot Snapshot()
+    {
+        SetupPosition? position = null;
+        try
+        {
+            position = _env.Progress.Read();
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Trailhead couldn't read its setup progress ({Error})", e.GetType().Name);
+        }
+
+        lock (_gate)
+        {
+            CertificateProgress? cert = null;
+            if (_state == RunnerStates.Running && _step == SetupStep.Certificate && _certificateStarted is { } started)
+            {
+                var round = DnsWaitProgress.Latest is { } r && r.At >= started ? r : null;
+                cert = new CertificateProgress(started, (int)(_env.Time.GetUtcNow() - started).TotalSeconds, round);
+            }
+
+            return new RunnerSnapshot(
+                _state,
+                _step?.ToString(),
+                _question,
+                position?.Next.ToString(),
+                position?.LastSafe?.ToString(),
+                position?.Outcome,
+                cert,
+                _live);
+        }
+    }
+
+    public void Dispose()
+    {
+        _stopping.Cancel();
+    }
+
+    private async Task RunAsync()
+    {
+        var ct = _stopping.Token;
+        try
+        {
+            _env.Progress.SetOutcome(null);
+            for (var guard = 0; guard < 32; guard++)
+            {
+                var position = _env.Progress.Read();
+                if (!position.Done.Contains(SetupStep.Key) || !position.Done.Contains(SetupStep.Name))
+                {
+                    Stop(StopReasons.NotSetUp);
+                    return;
+                }
+
+                if (position.Next == SetupStep.Done)
+                {
+                    Finish(EndStates.Working, null);
+                    return;
+                }
+
+                SetStep(position.Next);
+                var go = await RunStepAsync(position, ct).ConfigureAwait(false);
+                if (!go)
+                {
+                    return;
+                }
+
+                _env.AfterStep?.Invoke(position.Next);
+            }
+
+            // Every step either records itself or stops; going round this often means one did neither.
+            Stop(StopReasons.Failed);
+        }
+        catch (OperationCanceledException)
+        {
+            SetState(RunnerStates.Idle);
+        }
+        catch (Exception e)
+        {
+            // The type only: an exception's text can carry anything.
+            _logger.LogWarning("Trailhead's setup stopped at {Step} ({Error})", _step, e.GetType().Name);
+            Stop(StopReasons.Failed);
+        }
+    }
+
+    // One step. True: it is recorded, go on. False: the run stops here (a question, an end, a stop or the restart).
+    private async Task<bool> RunStepAsync(SetupPosition position, CancellationToken ct)
+    {
+        var answers = position.Answers;
+        var facts = position.Check;
+        var keep = facts is not null && facts.HasProxy && answers.Proxy is ProxyChoices.Keep or ProxyChoices.Trust;
+        switch (position.Next)
+        {
+            case SetupStep.Key:
+            case SetupStep.Name:
+                Stop(StopReasons.NotSetUp);
+                return false;
+
+            case SetupStep.Check:
+                return await CheckAsync(ct).ConfigureAwait(false);
+
+            case SetupStep.AdminWarning:
+                if (facts is null)
+                {
+                    _env.Progress.Unmark(SetupStep.Check);
+                    return true;
+                }
+
+                if (facts.HasProxy && !ProxyChoices.IsKnown(answers.Proxy))
+                {
+                    Ask(Questions.Proxy);
+                    return false;
+                }
+
+                if (facts.AdminWithoutPassword == true && !answers.AdminWarningSeen)
+                {
+                    Ask(Questions.AdminWarning);
+                    return false;
+                }
+
+                KeepProxySetting(keep);
+                _env.Progress.MarkDone(SetupStep.AdminWarning);
+                return true;
+
+            case SetupStep.Certificate:
+                return await CertificateAsync(keep, ct).ConfigureAwait(false);
+
+            case SetupStep.JellyfinSettings:
+                return await SettingsAsync(facts, answers, ct).ConfigureAwait(false);
+
+            case SetupStep.Restart:
+                if (keep && answers.Proxy != ProxyChoices.Trust)
+                {
+                    _env.Progress.MarkDone(SetupStep.Restart);
+                    return true;
+                }
+
+                return await RestartAsync(ct).ConfigureAwait(false);
+
+            case SetupStep.Gate:
+                if (keep)
+                {
+                    _env.Progress.MarkDone(SetupStep.Gate);
+                    return true;
+                }
+
+                return await GateAsync(ct).ConfigureAwait(false);
+
+            case SetupStep.Router:
+                if (keep)
+                {
+                    _env.Progress.MarkDone(SetupStep.Router);
+                    return true;
+                }
+
+                return await RouterAsync(facts, answers, ct).ConfigureAwait(false);
+
+            case SetupStep.OutsideCheck:
+                if (keep)
+                {
+                    // T31: the admin's proxy is theirs to open. Trailhead claims nothing about it.
+                    _env.Progress.MarkDone(SetupStep.OutsideCheck);
+                    Finish(EndStates.ProxyKept, null);
+                    return false;
+                }
+
+                return await OutsideAsync(ct).ConfigureAwait(false);
+
+            default:
+                Finish(EndStates.Working, null);
+                return false;
+        }
+    }
+
+    private async Task<bool> CheckAsync(CancellationToken ct)
+    {
+        ProbeReport probe;
+        try
+        {
+            probe = await _env.Probe(ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _logger.LogWarning("Trailhead's network check failed ({Error})", e.GetType().Name);
+            Stop(StopReasons.CheckFailed);
+            return false;
+        }
+
+        var facts = SetupCheck.Build(probe, _env.CheckInputs, _env.Time.GetUtcNow(), _logger);
+        _env.Progress.SaveCheck(facts);
+
+        // T5 and T37: behind CGNAT only an IPv6 path could work, and none can be proven yet (no outside IPv6 test,
+        // plan-finish choice 2). So setup stops with the guidance and claims nothing more.
+        if (facts.IsCgnat)
+        {
+            _logger.LogInformation("Trailhead stopped setup: this server is behind carrier-grade NAT, so nothing outside can reach it.");
+            Stop(StopReasons.Cgnat);
+            return false;
+        }
+
+        _env.Progress.MarkDone(SetupStep.Check);
+        return true;
+    }
+
+    private async Task<bool> CertificateAsync(bool keep, CancellationToken ct)
+    {
+        var host = Hostname();
+        lock (_gate)
+        {
+            _certificateStarted = _env.Time.GetUtcNow();
+        }
+
+        if (!_env.HasUsableCertificate(host))
+        {
+            var report = await _env.RenewCertificate(ct).ConfigureAwait(false);
+            if (report.State == RenewalState.NotSetUp)
+            {
+                Stop(StopReasons.CertificateNotSetUp);
+                return false;
+            }
+
+            if (report.Result?.Outcome is not (Acme.ReconcileOutcome.Issued or Acme.ReconcileOutcome.UpToDate) || !_env.HasUsableCertificate(host))
+            {
+                _logger.LogInformation("Trailhead's certificate step didn't get a certificate ({Outcome}).", report.Result?.Outcome.ToString() ?? report.State.ToString());
+                Stop(StopReasons.CertificateFailed);
+                return false;
+            }
+        }
+
+        if (!keep)
+        {
+            // Edge starts with the certificate and still turns outside traffic away: the gate is shut (§2b).
+            await _env.StartEdge(ct).ConfigureAwait(false);
+        }
+
+        _env.Progress.MarkDone(SetupStep.Certificate);
+        return true;
+    }
+
+    private async Task<bool> SettingsAsync(CheckFacts? facts, SetupAnswers answers, CancellationToken ct)
+    {
+        if (_env.Journal.DamagedFile is not null)
+        {
+            Stop(StopReasons.JournalDamaged);
+            return false;
+        }
+
+        if (facts is not null && facts.HasProxy && answers.Proxy is ProxyChoices.Keep or ProxyChoices.Trust)
+        {
+            if (answers.Proxy == ProxyChoices.Trust && facts.UntrustedProxy is { } text && IPAddress.TryParse(text, out var proxy))
+            {
+                // T40: the one Jellyfin setting Keep my proxy may change, and only because the admin pressed it.
+                var trust = await _env.ApplyOne(NetworkKeys.KnownProxies, new NetworkPlan(proxy, Hostname()), ct).ConfigureAwait(false);
+                if (trust.Outcome == SettingOutcome.Failed)
+                {
+                    Stop(StopReasons.SettingsFailed, trust.Problem);
+                    return false;
+                }
+            }
+
+            _env.Progress.MarkDone(SetupStep.JellyfinSettings);
+            return true;
+        }
+
+        if (facts?.IsDocker == true && answers.DockerSubnet is null)
+        {
+            Ask(Questions.DockerSubnet);
+            return false;
+        }
+
+        if (_env.Forwarding() is not { } forwarding)
+        {
+            Stop(StopReasons.NoForwardingAddress);
+            return false;
+        }
+
+        var plan = new NetworkPlan(forwarding, Hostname(), ExternalPort(), string.IsNullOrWhiteSpace(answers.DockerSubnet) ? null : answers.DockerSubnet);
+        var results = await _env.ApplyNetwork(plan, ct).ConfigureAwait(false);
+        if (results.FirstOrDefault(r => r.Outcome == SettingOutcome.Failed) is { } failed)
+        {
+            _logger.LogWarning("Trailhead stopped setup: Jellyfin's {Setting} couldn't be written ({Problem}).", failed.Key, failed.Problem);
+            Stop(StopReasons.SettingsFailed, failed.Problem);
+            return false;
+        }
+
+        foreach (var r in results.Where(r => r.Outcome == SettingOutcome.Conflict))
+        {
+            _logger.LogInformation("Trailhead left Jellyfin's {Setting} as the admin had it ({Problem}).", r.Key, r.Problem);
+        }
+
+        _env.Progress.MarkDone(SetupStep.JellyfinSettings);
+        return true;
+    }
+
+    private async Task<bool> RestartAsync(CancellationToken ct)
+    {
+        IReadOnlyList<LiveItem> live;
+        try
+        {
+            live = _env.Live();
+        }
+        catch (Exception e)
+        {
+            _logger.LogInformation("Trailhead couldn't list what is playing before the restart ({Error}).", e.GetType().Name);
+            live = Array.Empty<LiveItem>();
+        }
+
+        lock (_gate)
+        {
+            _live = live;
+            _state = RunnerStates.Restarting;
+        }
+
+        // T29: no choice, but not without a word. The page shows the list for this long first.
+        await Task.Delay(_env.RestartNotice, _env.Time, ct).ConfigureAwait(false);
+
+        // Recorded before asking, so a restart the admin does by hand (if this one can't be asked) counts too.
+        _env.Progress.RestartAsked();
+        if (!_env.Restart.Restart())
+        {
+            Stop(StopReasons.RestartFailed);
+            return false;
+        }
+
+        return false;
+    }
+
+    private async Task<bool> GateAsync(CancellationToken ct)
+    {
+        await _env.StartEdge(ct).ConfigureAwait(false);
+        var deadline = _env.Time.GetUtcNow() + _env.GateTimeout;
+        string reason = GateReasons.Checking;
+        while (true)
+        {
+            var state = await _env.CheckGate(ct).ConfigureAwait(false);
+            if (state is { IsOpen: true })
+            {
+                _env.Progress.MarkDone(SetupStep.Gate);
+                return true;
+            }
+
+            reason = state?.Reason ?? reason;
+            if (_env.Time.GetUtcNow() >= deadline)
+            {
+                _logger.LogWarning("Trailhead stopped setup: its listener's checks didn't pass ({Reason}).", reason);
+                Stop(StopReasons.GateClosed, reason);
+                return false;
+            }
+
+            await Task.Delay(_env.GatePoll, _env.Time, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<bool> RouterAsync(CheckFacts? facts, SetupAnswers answers, CancellationToken ct)
+    {
+        if (answers.FinishRouterLater)
+        {
+            // T38: name, certificate and Jellyfin's settings stay; nothing opens. Never shown as done.
+            Finish(EndStates.WorksAtHomeOnly, HomeReasons.RouterLater);
+            return false;
+        }
+
+        if (_env.EdgePort() is not { } edgePort)
+        {
+            Stop(StopReasons.NoEdgePort);
+            return false;
+        }
+
+        string routerNote;
+        if (facts?.IsDocker == true)
+        {
+            // T14: from a bridge container the router's UPnP can't be reached; the admin publishes the port.
+            routerNote = "docker";
+        }
+        else
+        {
+            var map = await _env.Map(443, edgePort, ct).ConfigureAwait(false);
+            routerNote = map.Outcome switch
+            {
+                MapOutcome.Mapped or MapOutcome.MappedWithLease or MapOutcome.Remapped or MapOutcome.AlreadyForwarded => map.Outcome.ToString(),
+                _ => "manual_" + map.Outcome,
+            };
+            _logger.LogInformation("Trailhead's router step: {Outcome}.", map.Outcome);
+        }
+
+        var firewall = await _env.OpenFirewall(edgePort, facts?.BindLowPorts == true, ct).ConfigureAwait(false);
+        SetNotes(n =>
+        {
+            n[NoteKeys.Router] = routerNote;
+            n[NoteKeys.Firewall] = firewall.Outcome.ToString();
+            if (firewall.Command is { } command)
+            {
+                n[NoteKeys.FirewallCommand] = command;
+            }
+            else
+            {
+                n.Remove(NoteKeys.FirewallCommand);
+            }
+        });
+
+        // One source of truth (B1): the published URL carries the port the recorded forward says the outside uses.
+        if (!await PublishPortAsync(ct).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        _env.Progress.MarkDone(SetupStep.Router);
+        return true;
+    }
+
+    private async Task<bool> OutsideAsync(CancellationToken ct)
+    {
+        if (_env.Phone() is { Status: PhoneTestStatus.Passed })
+        {
+            return Proven();
+        }
+
+        var host = Hostname();
+        var port = ExternalPort();
+        var first = await _env.Outside.CheckAsync(host, port, ct).ConfigureAwait(false);
+        if (first.State == OutsideState.Working)
+        {
+            return Proven();
+        }
+
+        // T33: only when our mapping of 443 reads back right and the outside says 443 is blocked, try one unusual
+        // port, once. Never cycles, and the one it tries is removed if it doesn't help.
+        var ours443 = _env.Forwards().FirstOrDefault(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == 443 && f.State == ForwardStates.Active);
+        if (first.State == OutsideState.NotReachable && ours443 is not null && Notes().GetValueOrDefault(NoteKeys.IspPort) is null && _env.EdgePort() is { } edgePort)
+        {
+            SetNotes(n => n[NoteKeys.IspPort] = "tried");
+            var map = await _env.Map(IspPort, edgePort, ct).ConfigureAwait(false);
+            var tried = map.Forward;
+            if (map.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease && tried is not null)
+            {
+                var second = await _env.Outside.CheckAsync(host, IspPort, ct).ConfigureAwait(false);
+                if (second.State == OutsideState.Working)
+                {
+                    _logger.LogInformation("Trailhead found the internet provider blocks port 443; the address now uses port {Port}.", IspPort);
+                    await _env.Release(ours443.Id, ct).ConfigureAwait(false);
+                    SetNotes(n => n[NoteKeys.IspPort] = IspPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    if (!await PublishPortAsync(ct).ConfigureAwait(false))
+                    {
+                        return false;
+                    }
+
+                    return Proven();
+                }
+
+                await _env.Release(tried.Id, ct).ConfigureAwait(false);
+            }
+            else if (tried is not null)
+            {
+                await _env.Release(tried.Id, ct).ConfigureAwait(false);
+            }
+
+            Finish(EndStates.WorksAtHomeOnly, HomeReasons.NotReachable);
+            return false;
+        }
+
+        Finish(EndStates.WorksAtHomeOnly, first.State == OutsideState.NotReachable ? HomeReasons.NotReachable : HomeReasons.NotProven);
+        return false;
+    }
+
+    /// <summary>
+    /// "Put it back" for one drifted setting (T20): the same journalled write setup made, with today's plan. Null when
+    /// the key isn't one Trailhead journalled, or while a run owns the settings.
+    /// </summary>
+    internal async Task<SettingResult?> PutBackAsync(string key, CancellationToken ct)
+    {
+        if (IsRunning || _env.Journal.Find(JournalKinds.JellyfinSetting, key) is null)
+        {
+            return null;
+        }
+
+        var position = _env.Progress.Read();
+        var config = _env.Config();
+        IPAddress? forwarding;
+        if (config.KeepMyProxy)
+        {
+            // With Keep my proxy the only setting Trailhead wrote is the proxy's own Known-proxies entry (T40).
+            forwarding = position.Check?.UntrustedProxy is { } text && IPAddress.TryParse(text, out var proxy) ? proxy : null;
+        }
+        else
+        {
+            forwarding = _env.Forwarding();
+        }
+
+        if (forwarding is null)
+        {
+            return new SettingResult(key, SettingOutcome.Failed, SettingProblems.InvalidPlan);
+        }
+
+        var subnet = string.IsNullOrWhiteSpace(position.Answers.DockerSubnet) ? null : position.Answers.DockerSubnet;
+        return await _env.ApplyOne(key, new NetworkPlan(forwarding, Hostname(), ExternalPort(), subnet), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The port the outside reaches now (one source of truth with the health run).</summary>
+    internal int OutsidePort => ExternalPort();
+
+    internal SetupProgress Progress => _env.Progress;
+
+    private bool Proven()
+    {
+        _env.Progress.MarkDone(SetupStep.OutsideCheck);
+        _env.Progress.MarkDone(SetupStep.Done);
+        Finish(EndStates.Working, null);
+        return false;
+    }
+
+    // The published URL must say the port outside clients use. Written only when it would change.
+    private async Task<bool> PublishPortAsync(CancellationToken ct)
+    {
+        if (_env.Forwarding() is not { } forwarding)
+        {
+            return true;
+        }
+
+        var result = await _env.ApplyOne(NetworkKeys.PublishedServerUri, new NetworkPlan(forwarding, Hostname(), ExternalPort()), ct).ConfigureAwait(false);
+        if (result.Outcome == SettingOutcome.Failed)
+        {
+            Stop(StopReasons.SettingsFailed, result.Problem);
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>The port the outside reaches: Trailhead's active forward's, else 443 (the same rule as the health run).</summary>
+    private int ExternalPort()
+    {
+        try
+        {
+            return _env.Forwards().FirstOrDefault(f => f.Owner == RouterMapper.TrailheadOwner && f.State == ForwardStates.Active)?.ExternalPort ?? 443;
+        }
+        catch (Exception)
+        {
+            return 443;
+        }
+    }
+
+    private void KeepProxySetting(bool keep)
+    {
+        if (_env.Config().KeepMyProxy != keep)
+        {
+            _env.UpdateConfig(c => c.KeepMyProxy = keep);
+        }
+    }
+
+    private string Hostname() => (_env.Config().Hostname ?? string.Empty).Trim().TrimEnd('.');
+
+    private Dictionary<string, string> Notes() => _env.Progress.ReadNotes();
+
+    private void SetNotes(Action<Dictionary<string, string>> change) => _env.Progress.ChangeNotes(change);
+
+    private void SetStep(SetupStep step)
+    {
+        lock (_gate)
+        {
+            _step = step;
+            _state = RunnerStates.Running;
+            _question = null;
+            if (step != SetupStep.Certificate)
+            {
+                _certificateStarted = null;
+            }
+
+            if (step != SetupStep.Restart)
+            {
+                _live = null;
+            }
+        }
+    }
+
+    private void SetState(string state)
+    {
+        lock (_gate)
+        {
+            _state = state;
+        }
+    }
+
+    private void Ask(string question)
+    {
+        lock (_gate)
+        {
+            _state = RunnerStates.Waiting;
+            _question = question;
+        }
+    }
+
+    private void Stop(string reason, string? detail = null)
+    {
+        Record(EndStates.Stopped, detail is null ? reason : reason + ":" + detail);
+    }
+
+    private void Finish(string end, string? reason) => Record(end, reason);
+
+    private void Record(string end, string? reason)
+    {
+        try
+        {
+            _env.Progress.SetOutcome(new SetupOutcome { State = end, Reason = reason, At = _env.Time.GetUtcNow() });
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Trailhead couldn't record how setup ended ({Error})", e.GetType().Name);
+        }
+
+        lock (_gate)
+        {
+            _state = RunnerStates.Finished;
+            _question = null;
+        }
+    }
+}

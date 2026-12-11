@@ -33,7 +33,7 @@ public sealed class SetupProgressTests : IDisposable
 
         var position = Make(config).Read();
 
-        Assert.Equal(SetupStep.AdminWarning, position.Next);
+        Assert.Equal(SetupStep.Check, position.Next);
         Assert.Equal(SetupStep.Name, position.LastSafe);
     }
 
@@ -48,6 +48,7 @@ public sealed class SetupProgressTests : IDisposable
     {
         var config = new PluginConfiguration { DynuKey = "cg1:sealed", Hostname = "trailhead-test.example.com" };
         var progress = Make(config);
+        progress.MarkDone(SetupStep.Check);
         progress.MarkDone(SetupStep.AdminWarning);
         progress.MarkDone(SetupStep.Certificate);
         var written = System.IO.File.ReadAllText(File);
@@ -64,6 +65,7 @@ public sealed class SetupProgressTests : IDisposable
     public void A_gap_is_where_setup_continues_even_with_later_steps_marked()
     {
         var progress = Make(new PluginConfiguration { DynuKey = "cg1:sealed", Hostname = "trailhead-test.example.com" });
+        progress.MarkDone(SetupStep.Check);
         progress.MarkDone(SetupStep.AdminWarning);
         progress.MarkDone(SetupStep.JellyfinSettings);
 
@@ -75,7 +77,7 @@ public sealed class SetupProgressTests : IDisposable
     {
         var config = new PluginConfiguration { DynuKey = "cg1:sealed", Hostname = "trailhead-test.example.com" };
         var before = Make(config);
-        foreach (var s in new[] { SetupStep.AdminWarning, SetupStep.Certificate, SetupStep.JellyfinSettings })
+        foreach (var s in new[] { SetupStep.Check, SetupStep.AdminWarning, SetupStep.Certificate, SetupStep.JellyfinSettings })
         {
             before.MarkDone(s);
         }
@@ -112,7 +114,7 @@ public sealed class SetupProgressTests : IDisposable
         var after = Make().MarkDone(SetupStep.Name);
 
         Assert.Equal(SetupStep.Name, position.Next);
-        Assert.Equal(SetupStep.AdminWarning, after.Next);
+        Assert.Equal(SetupStep.Check, after.Next);
         Assert.Contains("Teleport", System.IO.File.ReadAllText(File));
     }
 

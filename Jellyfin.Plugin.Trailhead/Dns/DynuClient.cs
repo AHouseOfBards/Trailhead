@@ -206,6 +206,24 @@ internal sealed class DynuClient : IDisposable
     }
 
     /// <summary>
+    /// Deletes a whole name from the account (<c>DELETE /v2/dns/{id}</c>, Remove, T11). Live Dynu answered 200 for
+    /// this on 2026-11-16 (research/dynu-live-check.md, "Claim check"). A name already gone counts as deleted, as for
+    /// a record; an id of 0 or less is refused first for the same reason.
+    /// </summary>
+    internal async Task DeleteDomainAsync(long domainId, CancellationToken ct)
+    {
+        RequireId(domainId, "domain");
+        try
+        {
+            using var doc = await SendAsync(HttpMethod.Delete, $"dns/{domainId}", null, ct).ConfigureAwait(false);
+        }
+        catch (DynuException e) when (e.Status is 404 or 501)
+        {
+            _logger.LogInformation("Dynu domain {DomainId} was already gone.", domainId);
+        }
+    }
+
+    /// <summary>
     /// The name's record as Dynu holds it now (<c>GET /v2/dns/{id}</c>), not a copy kept here (A3). Only the fields
     /// Dynu's schema lets a caller write are kept, so the update can send them back as they were; the per-hostname
     /// token in the same answer is never copied.

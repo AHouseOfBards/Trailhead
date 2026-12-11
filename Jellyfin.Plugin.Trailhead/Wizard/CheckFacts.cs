@@ -1,0 +1,200 @@
+using System.Net;
+using Jellyfin.Plugin.Trailhead.Network;
+using Jellyfin.Plugin.Trailhead.Router;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Trailhead.Wizard;
+
+/// <summary>Signs that a reverse proxy already fronts this Jellyfin (T31, T40). Codes the page looks up.</summary>
+internal static class ProxySigns
+{
+    /// <summary>Known proxies has an entry Trailhead didn't write.</summary>
+    internal const string KnownProxies = "known_proxies";
+
+    /// <summary>An <c>external=</c> or <c>all=</c> published URL the admin set.</summary>
+    internal const string PublishedUrl = "published_url";
+
+    /// <summary>Forwarded headers arrived from an address Jellyfin trusts.</summary>
+    internal const string ForwardedHeaders = "forwarded_headers";
+
+    /// <summary>Forwarded headers arrived from an address Jellyfin doesn't trust (T40).</summary>
+    internal const string UntrustedProxy = "untrusted_proxy";
+}
+
+/// <summary>One port the check looked at: free, or who holds it when that can be told.</summary>
+internal sealed record CheckedPort(int Port, bool Free, string? Holder);
+
+/// <summary>
+/// Setup step 1's result, kept in setup.json so a continued setup doesn't probe again for its decisions (T39). Kinds,
+/// counts and choices only: no public or LAN address. The one exception is <see cref="UntrustedProxy"/>, the admin's
+/// own proxy's address, which "Trust my proxy" writes to Known proxies and so has to keep.
+/// </summary>
+internal sealed class CheckFacts
+{
+    public DateTimeOffset CheckedAt { get; set; }
+
+    /// <summary><see cref="NatKind"/> by name.</summary>
+    public string Nat { get; set; } = nameof(NatKind.Unknown);
+
+    /// <summary><see cref="RouterStatus"/> by name.</summary>
+    public string Router { get; set; } = nameof(RouterStatus.NoReply);
+
+    public string RouterMaker { get; set; } = string.Empty;
+
+    public string RouterModel { get; set; } = string.Empty;
+
+    public bool LanAddressFound { get; set; }
+
+    public bool PublicV4Found { get; set; }
+
+    public bool PublicV6Found { get; set; }
+
+    /// <summary><see cref="ContainerNetwork"/> by name.</summary>
+    public string Container { get; set; } = nameof(ContainerNetwork.Unknown);
+
+    /// <summary><see cref="NetworkProfile"/> by name.</summary>
+    public string WindowsProfile { get; set; } = nameof(NetworkProfile.Unknown);
+
+    public bool Elevated { get; set; }
+
+    /// <summary>
+    /// T47: Windows calls this network Public, which Trailhead's rule doesn't cover. The page offers one button that adds
+    /// the rule to the Public profile too (or shows the command when Trailhead isn't elevated); it never advises
+    /// switching the network to Private.
+    /// </summary>
+    public bool CanAllowOnPublic { get; set; }
+
+    public bool BindLowPorts { get; set; }
+
+    public List<CheckedPort> Ports { get; set; } = new();
+
+    public List<string> ProxySigns { get; set; } = new();
+
+    /// <summary>The address forwarded headers came from that Jellyfin doesn't trust (T40), or null.</summary>
+    public string? UntrustedProxy { get; set; }
+
+    /// <summary>True: an administrator has no password (T7). Null: couldn't be told.</summary>
+    public bool? AdminWithoutPassword { get; set; }
+
+    internal bool IsDocker => Container == nameof(ContainerNetwork.Bridge);
+
+    internal bool IsCgnat => Nat == nameof(NatKind.Cgnat);
+
+    internal bool RouterFound => Router == nameof(RouterStatus.Found);
+
+    internal bool HasProxy => ProxySigns.Count > 0;
+}
+
+/// <summary>What the check reads besides the probe. Each part may throw; the check then says "couldn't tell" for it.</summary>
+internal sealed class CheckInputs
+{
+    /// <summary>Known proxies as saved, minus the ones Trailhead's journal says it wrote.</summary>
+    internal required Func<IReadOnlyList<string>> AdminKnownProxies { get; init; }
+
+    /// <summary>The <c>external=</c>/<c>all=</c> published URLs that aren't Trailhead's.</summary>
+    internal required Func<IReadOnlyList<string>> AdminPublishedUrls { get; init; }
+
+    /// <summary>Addresses that sent forwarded headers recently, each with whether Jellyfin's live options trust it.</summary>
+    internal required Func<IReadOnlyList<(IPAddress Source, bool Trusted)>> Forwarders { get; init; }
+
+    /// <summary>True when an enabled administrator has no password; null when the users can't be read.</summary>
+    internal required Func<bool?> AdminWithoutPassword { get; init; }
+}
+
+/// <summary>Turns the probe and the inputs into <see cref="CheckFacts"/>, with one plain log line per decision (A6).</summary>
+internal static class SetupCheck
+{
+    internal static CheckFacts Build(ProbeReport probe, CheckInputs inputs, DateTimeOffset now, ILogger logger)
+    {
+        var facts = new CheckFacts
+        {
+            CheckedAt = now,
+            Nat = probe.Nat.ToString(),
+            Router = probe.Router.ToString(),
+            RouterMaker = Short(probe.RouterMaker),
+            RouterModel = Short(probe.RouterModel),
+            LanAddressFound = probe.LanAddress is not null,
+            PublicV4Found = probe.Public.V4 is not null,
+            PublicV6Found = probe.Public.V6 is not null,
+            Container = probe.Container.ToString(),
+            WindowsProfile = probe.WindowsProfile.ToString(),
+            Elevated = probe.Privilege.Elevated,
+            CanAllowOnPublic = probe.WindowsProfile == NetworkProfile.Public,
+            BindLowPorts = probe.Privilege.BindLowPorts,
+            Ports = probe.Ports.Select(p => new CheckedPort(p.Port, p.Free, Short(p.Holder))).ToList(),
+        };
+
+        if (Try(inputs.AdminKnownProxies, logger, "Known proxies") is { Count: > 0 })
+        {
+            facts.ProxySigns.Add(ProxySigns.KnownProxies);
+            logger.LogInformation("Trailhead's check: Known proxies already has an entry of the admin's, so a reverse proxy may front this server.");
+        }
+
+        if (Try(inputs.AdminPublishedUrls, logger, "published URL") is { Count: > 0 })
+        {
+            facts.ProxySigns.Add(ProxySigns.PublishedUrl);
+            logger.LogInformation("Trailhead's check: the admin has set an outside published URL, so remote access may already be set up another way.");
+        }
+
+        var forwarders = Try(inputs.Forwarders, logger, "forwarded headers") ?? Array.Empty<(IPAddress, bool)>();
+        if (forwarders.FirstOrDefault(f => !f.Trusted) is { Source: { } untrusted })
+        {
+            facts.ProxySigns.Add(ProxySigns.UntrustedProxy);
+            facts.UntrustedProxy = untrusted.ToString();
+            logger.LogInformation("Trailhead's check: forwarded headers arrive from an address Jellyfin doesn't trust, so remote viewers may count as home.");
+        }
+        else if (forwarders.Count > 0)
+        {
+            facts.ProxySigns.Add(ProxySigns.ForwardedHeaders);
+            logger.LogInformation("Trailhead's check: forwarded headers arrive from a proxy Jellyfin trusts.");
+        }
+
+        try
+        {
+            facts.AdminWithoutPassword = inputs.AdminWithoutPassword();
+        }
+        catch (Exception e)
+        {
+            logger.LogInformation("Trailhead's check couldn't read the users ({Error}).", e.GetType().Name);
+            facts.AdminWithoutPassword = null;
+        }
+
+        if (facts.AdminWithoutPassword == true)
+        {
+            logger.LogInformation("Trailhead's check: an administrator has no password; the page warns before anything opens.");
+        }
+
+        logger.LogInformation("Trailhead's check: {Decision}.", Decision(facts));
+        return facts;
+    }
+
+    /// <summary>The check's verdict on the network, as a code (and the log's reason line).</summary>
+    internal static string Decision(CheckFacts facts) => facts.Nat switch
+    {
+        nameof(NatKind.Cgnat) => "cgnat",
+        nameof(NatKind.DoubleNat) => "double_nat",
+        nameof(NatKind.Direct) => "direct",
+        _ => facts.RouterFound ? "router_no_wan" : "no_router",
+    };
+
+    // Router text can be anything and long; the page shows it, so it is cut short and kept printable.
+    private static string Short(string? text)
+    {
+        var t = new string((text ?? string.Empty).Where(c => !char.IsControl(c)).ToArray()).Trim();
+        return t.Length <= 64 ? t : t[..64];
+    }
+
+    private static T? Try<T>(Func<T> read, ILogger logger, string what)
+        where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception e)
+        {
+            logger.LogInformation("Trailhead's check couldn't read {What} ({Error}).", what, e.GetType().Name);
+            return null;
+        }
+    }
+}

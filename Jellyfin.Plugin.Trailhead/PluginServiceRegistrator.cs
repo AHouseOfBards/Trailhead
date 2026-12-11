@@ -74,6 +74,29 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // The router, the probe and the host firewall. Built on first use, so a broken network can't stop Jellyfin
         // starting; RenewForwardsTask is found by the same scan as RenewCertificateTask.
         serviceCollection.AddSingleton<RouterServices>();
+
+        // The setup runner and Remove (M5): built on first use. Its hosted service only hooks ApplicationStarted (to
+        // continue a setup that asked for the restart) and leaves the uninstall undo; it reads and makes nothing else.
+        serviceCollection.AddSingleton<Wizard.WizardServices>();
+        serviceCollection.AddSingleton<IHostedService>(WizardOrNothing);
+
+        // Notices forwarded headers in front of Jellyfin's own middleware (T40). It does nothing until Trailhead's page
+        // or setup arms it.
+        serviceCollection.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(sp => new Wizard.ForwardedHeaderFilter(sp.GetService<EdgeIdentity>()));
+    }
+
+    // As for Edge: a hosted service that can't be built mustn't stop Jellyfin's start.
+    private static IHostedService WizardOrNothing(IServiceProvider sp)
+    {
+        try
+        {
+            return sp.GetRequiredService<Wizard.WizardServices>();
+        }
+        catch (Exception e)
+        {
+            sp.GetService<ILoggerFactory>()?.CreateLogger<Wizard.WizardServices>().LogWarning("Trailhead's setup can't run here ({Error}); Jellyfin carries on without it", e.GetType().Name);
+            return new NoEdge();
+        }
     }
 
     // The host builds every hosted service before it starts any; an exception here would stop Jellyfin's start. So a
