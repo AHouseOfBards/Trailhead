@@ -79,6 +79,12 @@ internal sealed class CheckFacts
     /// <summary>True: an administrator has no password (T7). Null: couldn't be told.</summary>
     public bool? AdminWithoutPassword { get; set; }
 
+    /// <summary>
+    /// Which administrators have no password, as a short one-way hash of their sorted ids (null when none or unknown).
+    /// The attention item is fingerprinted by it, so dismissing one known account doesn't hide the next.
+    /// </summary>
+    public string? PasswordlessAdmins { get; set; }
+
     /// <summary>The router's forwards of Jellyfin's own ports to this host that aren't Trailhead's (T51). "Close these" removes them.</summary>
     public List<OldForward> OldForwards { get; set; } = new();
 
@@ -103,8 +109,8 @@ internal sealed class CheckInputs
     /// <summary>Addresses that sent forwarded headers recently, each with whether Jellyfin's live options trust it.</summary>
     internal required Func<IReadOnlyList<(IPAddress Source, bool Trusted)>> Forwarders { get; init; }
 
-    /// <summary>True when an enabled administrator has no password; null when the users can't be read.</summary>
-    internal required Func<bool?> AdminWithoutPassword { get; init; }
+    /// <summary>The ids of enabled administrators without a password; null when the users can't be read.</summary>
+    internal required Func<IReadOnlyCollection<string>?> PasswordlessAdmins { get; init; }
 
     /// <summary>
     /// The outside ports of Trailhead's own recorded forwards. A 443 mapping to this host that is in it is ours (a
@@ -186,7 +192,9 @@ internal static class SetupCheck
 
         try
         {
-            facts.AdminWithoutPassword = inputs.AdminWithoutPassword();
+            var ids = inputs.PasswordlessAdmins();
+            facts.AdminWithoutPassword = ids is null ? null : ids.Count > 0;
+            facts.PasswordlessAdmins = ids is { Count: > 0 } ? AdminSetHash(ids) : null;
         }
         catch (Exception e)
         {
@@ -202,6 +210,10 @@ internal static class SetupCheck
         logger.LogInformation("Trailhead's check: {Decision}.", Decision(facts));
         return facts;
     }
+
+    /// <summary>Order-free and one way: the setup record and the dismissed list hold no account id.</summary>
+    internal static string AdminSetHash(IEnumerable<string> ids)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', ids.Order(StringComparer.Ordinal)))))[..12].ToLowerInvariant();
 
     /// <summary>The check's verdict on the network, as a code (and the log's reason line).</summary>
     internal static string Decision(CheckFacts facts) => facts.Nat switch

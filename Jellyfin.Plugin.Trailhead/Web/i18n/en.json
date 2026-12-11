@@ -214,7 +214,7 @@
 
   "stop.not_set_up": "Add the Dynu key and the name first.",
   "stop.journal_damaged": "Trailhead's undo record couldn't be read. Look at it first, then continue.",
-  "stop.cgnat": "Your internet provider shares one public address between many homes (carrier-grade NAT), so nothing outside can reach this server. Ask your provider for a public IP address. Tailscale is an option for your own devices.",
+  "stop.cgnat": "Your internet provider shares one public address between many homes (carrier-grade NAT), so a port forward can't work. Ask them for a public IPv4 address, or to take you off carrier-grade NAT. Many do it for free. Then check again.",
   "stop.check_failed": "The network check didn't finish. Try again.",
   "stop.certificate_not_set_up": "There's no certificate yet and no Dynu key to get one with.",
   "stop.certificate_failed": "Trailhead couldn't get a certificate. It tries again on Continue.",

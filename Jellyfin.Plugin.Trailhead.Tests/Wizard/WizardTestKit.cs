@@ -191,7 +191,7 @@ internal sealed class RunnerRig : IAsyncDisposable
                     AdminKnownProxies = () => AdminProxies,
                     AdminPublishedUrls = () => Array.Empty<string>(),
                     Forwarders = () => Forwarders,
-                    AdminWithoutPassword = () => AdminWithoutPassword,
+                    PasswordlessAdmins = () => AdminWithoutPassword switch { null => null, true => new[] { "admin" }, false => Array.Empty<string>() },
                 },
                 HasUsableCertificate = _ => HasCertificate,
                 RenewCertificate = _ =>

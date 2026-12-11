@@ -597,7 +597,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                     AdminPublishedUrls = network.AdminOutsideUrls,
                     Forwarders = () => ForwardedHeaderWatch.Shared.Recent(TimeSpan.FromHours(1))
                         .Select(s => (s.Source, LiveTrust.Trusts(live?.Value, s.Source))).ToList(),
-                    AdminWithoutPassword = () => AdminWithoutPassword(sp.GetService<IUserManager>()),
+                    PasswordlessAdmins = () => PasswordlessAdmins(sp.GetService<IUserManager>()),
                     OurForwardPorts = () => router.RecordedForwards().Where(f => f.Owner == Router.RouterMapper.TrailheadOwner).Select(f => f.ExternalPort).ToList(),
                 },
                 HasUsableCertificate = host => Usable(certificates, host),
@@ -646,6 +646,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                     return closed;
                 },
                 RestoreSettings = (ids, ct) => network.RestoreAsync(ids, force: false, ct),
+                PublishedUrls = network.PublishedUrls,
                 StopEdge = async _ =>
                 {
                     if (sp.GetService<EdgeService>() is { } edge)
@@ -679,17 +680,18 @@ public sealed class WizardServices : IHostedService, IDisposable
     /// Disabled accounts can't sign in, and an account on another sign-in provider (LDAP, SSO) has no local password by
     /// design, so neither is warned about.
     /// </summary>
-    internal static bool? AdminWithoutPassword(IUserManager? users)
+    internal static IReadOnlyCollection<string>? PasswordlessAdmins(IUserManager? users)
     {
         if (users is null)
         {
             return null;
         }
 
-        return users.GetUsers().Any(u => u.HasPermission(PermissionKind.IsAdministrator)
+        return users.GetUsers().Where(u => u.HasPermission(PermissionKind.IsAdministrator)
             && !u.HasPermission(PermissionKind.IsDisabled)
             && string.IsNullOrEmpty(u.Password)
-            && (u.AuthenticationProviderId ?? string.Empty).EndsWith("DefaultAuthenticationProvider", StringComparison.Ordinal));
+            && (u.AuthenticationProviderId ?? string.Empty).EndsWith("DefaultAuthenticationProvider", StringComparison.Ordinal))
+            .Select(u => u.Id.ToString("N", System.Globalization.CultureInfo.InvariantCulture)).ToList();
     }
 
     /// <summary>A stored certificate for <paramref name="host"/> that is good for more than a day.</summary>
