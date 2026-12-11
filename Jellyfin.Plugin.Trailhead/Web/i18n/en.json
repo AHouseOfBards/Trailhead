@@ -63,7 +63,7 @@
   "error.dynu_unavailable": "Couldn't reach Dynu just now. Try again in a minute.",
   "error.rate_limited": "Too many tries. Wait a minute and try again.",
   "edge.gate.closed": "This server isn't ready for outside connections yet. Try again in a minute.",
-  "edge.throttle.tooMany": "Too many failed sign-ins. Wait a moment and try again.",
+  "edge.throttle.tooMany": "Too many sign-ins at once. Wait a moment and try again.",
   "edge.provision": "Set up HTTPS on Trailhead's page in the dashboard.",
 
   "error.bad_request": "Trailhead couldn't read that request.",

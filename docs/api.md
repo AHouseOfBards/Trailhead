@@ -66,10 +66,11 @@ from these:
   and `Forwarded`, `X-Real-IP` and `X-Original-*`, are dropped.
 - Headers named in the client's `Connection` header, and `Keep-Alive` and `Proxy-Connection`, are dropped.
 - Until its self-test passes, it answers `503` with `Retry-After` and a short plain-text reason, to everyone.
-- Failed sign-ins on `POST /Users/AuthenticateByName`, `POST /Users/{id}/Authenticate` and
-  `POST /Users/AuthenticateWithQuickConnect` slow down: after 3 failures for one name from one address (or 20 for
-  any names from one address), each next try waits, from 1 second doubling to 30. A success clears it. More than a few
-  tries waiting at once get `429` with `Retry-After`.
+- Failed sign-ins on `POST /Users/AuthenticateByName`, `POST /Users/{id}/Authenticate`,
+  `POST /Users/AuthenticateWithQuickConnect` and `POST /Users/ForgotPassword/Pin` slow down: after 3 failures for one
+  name from one address (or 20 for any names from one address), each next try waits, from 1 second doubling to 30.
+  Tries in flight count too, but no try waits more than 30 seconds, and a success clears it. Only when 256 tries are
+  waiting at once, across every address, does a new one get `429` with `Retry-After`.
 - Paths under `/.trailhead/` are Trailhead's own and never reach Jellyfin. `GET /.trailhead/phone/{token}` answers a
   short HTML page while the token from `POST /trailhead/phone-test` is live (15 minutes, one at a time); a request
   from outside the home network uses it up. Everything else there is `404`. Like every other path, it answers `503`

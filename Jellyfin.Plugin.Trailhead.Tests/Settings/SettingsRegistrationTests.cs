@@ -150,7 +150,7 @@ public sealed class SettingsRegistrationTests : IDisposable
         var result = await network.ApplyOneAsync(NetworkKeys.KnownProxies, new NetworkPlan(address!, "trailhead-test.example.com"), CancellationToken.None);
         var drift = network.CheckDrift();
 
-        Assert.Equal(IPAddress.Loopback, address);
+        Assert.Equal(ForwardingAddress.EdgeLoopback, address);
         Assert.Equal(SettingOutcome.Written, result.Outcome);
         Assert.True(File.Exists(Path.Combine(_folder.File("campground"), "trailhead", "journal.json")));
 
