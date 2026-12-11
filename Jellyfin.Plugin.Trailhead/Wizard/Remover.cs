@@ -79,6 +79,12 @@ internal sealed class RemoveEnvironment
     /// <summary>Deletes a Dynu name made by Trailhead: the sealed key, the name. Returns an outcome code.</summary>
     internal required Func<string, string, CancellationToken, Task<string>> DeleteName { get; init; }
 
+    /// <summary>
+    /// The DNS lock the address sync holds (<c>trailhead.locks/dns</c>). The Name step takes it, so a sync can't see
+    /// the name gone part way and claim it again (T52) after Remove deleted it.
+    /// </summary>
+    internal SemaphoreSlim? DnsLock { get; init; }
+
     internal required Func<bool> HasCertificate { get; init; }
 
     internal required Action DeleteCertificate { get; init; }
@@ -95,6 +101,9 @@ internal sealed class RemoveEnvironment
 /// </summary>
 internal sealed class Remover
 {
+    // A sync is a lookup plus a few Dynu calls, each with its own timeout; two minutes is well past one.
+    private static readonly TimeSpan DnsLockWait = TimeSpan.FromMinutes(2);
+
     private readonly RemoveEnvironment _env;
     private readonly ILogger _logger;
 
@@ -197,9 +206,30 @@ internal sealed class Remover
                 return (PartOutcomes.Kept, new List<RemoveItem> { new(name, name, PartOutcomes.Kept, "still_published") });
             }
 
-            var outcome = await _env.DeleteName(config.DynuKey, name, ct).ConfigureAwait(false);
-            nameLeft = outcome is not (NameDeleteOutcomes.Deleted or NameDeleteOutcomes.AlreadyGone);
-            return (nameLeft ? PartOutcomes.Failed : PartOutcomes.Done, new List<RemoveItem> { new(name, name, outcome) });
+            // Under the address sync's lock, and with the name cleared before it is deleted: a sync part way through
+            // used to find the name gone, see it was Trailhead's, and claim it again (T52) just as Remove forgot it.
+            // A sync that can't be waited out leaves the name for a later Remove rather than racing it.
+            var dns = _env.DnsLock;
+            if (dns is not null && !await dns.WaitAsync(DnsLockWait, ct).ConfigureAwait(false))
+            {
+                return (PartOutcomes.Failed, new List<RemoveItem> { new(name, name, NameDeleteOutcomes.Busy) });
+            }
+
+            try
+            {
+                _env.UpdateConfig(c =>
+                {
+                    c.Hostname = string.Empty;
+                    c.PendingName = string.Empty;
+                });
+                var outcome = await _env.DeleteName(config.DynuKey, name, ct).ConfigureAwait(false);
+                nameLeft = outcome is not (NameDeleteOutcomes.Deleted or NameDeleteOutcomes.AlreadyGone);
+                return (nameLeft ? PartOutcomes.Failed : PartOutcomes.Done, new List<RemoveItem> { new(name, name, outcome) });
+            }
+            finally
+            {
+                dns?.Release();
+            }
         }).ConfigureAwait(false));
 
         parts.Add(await PartAsync(RemoveParts.Certificate, () =>
@@ -321,5 +351,8 @@ internal static class NameDeleteOutcomes
     internal const string Deleted = "deleted";
     internal const string AlreadyGone = "already_gone";
     internal const string KeyUnavailable = "key_unavailable";
+
+    /// <summary>The address sync held the DNS lock too long; the name is left for a later Remove.</summary>
+    internal const string Busy = "busy";
     internal const string Failed = "failed";
 }

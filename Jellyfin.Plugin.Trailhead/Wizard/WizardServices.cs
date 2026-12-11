@@ -671,6 +671,8 @@ public sealed class WizardServices : IHostedService, IDisposable
                         sp.GetRequiredService<PortTable>().ReleaseEdge();
                     }
                 },
+                // The same one the address sync holds (HealthServices).
+                DnsLock = (SemaphoreSlim)Campground.Shared.Registry.CampgroundRegistry.Section("trailhead.locks").GetOrAdd("dns", _ => new SemaphoreSlim(1, 1)),
                 DeleteName = async (sealedKey, name, ct) =>
                 {
                     if (!new DynuKey(SecretBox.ForPurpose("trailhead")).TryOpen(sealedKey, out var key))

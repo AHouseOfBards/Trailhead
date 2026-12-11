@@ -23,12 +23,15 @@ public sealed class RemoverTests
         internal bool FirewallThrows { get; set; }
 
         internal bool CertificateThere { get; set; } = true;
+
+        internal string? HostnameAtDelete { get; set; }
     }
 
-    private static Remover Make(RunnerRig rig, Calls calls)
+    private static Remover Make(RunnerRig rig, Calls calls, SemaphoreSlim? dnsLock = null)
         => new(
             new RemoveEnvironment
             {
+                DnsLock = dnsLock,
                 Config = () => rig.Config,
                 UpdateConfig = change => change(rig.Config),
                 Journal = rig.Network.Journal,
@@ -60,6 +63,7 @@ public sealed class RemoverTests
                 },
                 DeleteName = (_, name, _) =>
                 {
+                    calls.HostnameAtDelete = rig.Config.Hostname;
                     calls.Order.Add("name");
                     calls.NamesDeleted.Add(name);
                     return Task.FromResult(NameDeleteOutcomes.Deleted);
@@ -163,6 +167,32 @@ public sealed class RemoverTests
         rig.Network.Config.SaveConfiguration("network", xml);
         await Make(rig, calls).RunAsync(Array.Empty<string>(), true, true, CancellationToken.None);
         Assert.Equal(new[] { RunnerRig.Host }, calls.NamesDeleted);
+    }
+
+    [Fact]
+    public async Task The_name_is_deleted_under_the_dns_lock_and_only_once_the_sync_has_let_go_of_it()
+    {
+        var (rig, _) = await SetUpAsync();
+        await using var __ = rig;
+        rig.Config.NameCreatedByTrailhead = RunnerRig.Host;
+        var calls = new Calls();
+        using var dns = new SemaphoreSlim(1, 1);
+
+        // A sync is running: it holds the lock.
+        await dns.WaitAsync();
+        var remove = Make(rig, calls, dns).RunAsync(Array.Empty<string>(), true, true, CancellationToken.None);
+        await Task.Delay(500);
+        Assert.Empty(calls.NamesDeleted);
+        Assert.False(remove.IsCompleted);
+
+        dns.Release();
+        await remove.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(new[] { RunnerRig.Host }, calls.NamesDeleted);
+
+        // The name was already cleared when it was deleted, so a sync that ran next saw nothing to claim again.
+        Assert.Equal(string.Empty, calls.HostnameAtDelete);
+        Assert.Equal(1, dns.CurrentCount);
     }
 
     [Fact]
