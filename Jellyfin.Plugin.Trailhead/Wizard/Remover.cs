@@ -73,6 +73,9 @@ internal sealed class RemoveEnvironment
 
     internal required Func<CancellationToken, Task> StopEdge { get; init; }
 
+    /// <summary>Jellyfin's saved PublishedServerUriBySubnet entries, read after the settings step.</summary>
+    internal required Func<IReadOnlyList<string>> PublishedUrls { get; init; }
+
     /// <summary>Deletes a Dynu name made by Trailhead: the sealed key, the name. Returns an outcome code.</summary>
     internal required Func<string, string, CancellationToken, Task<string>> DeleteName { get; init; }
 
@@ -185,6 +188,15 @@ internal sealed class Remover
                 return (PartOutcomes.NotOurs, new List<RemoveItem> { new(name, name, PartOutcomes.NotOurs) });
             }
 
+            // Left until proven gone: a throw below must not let the Setup step forget a name still on Dynu.
+            nameLeft = true;
+            if (StillPublished(_env.PublishedUrls(), name))
+            {
+                // The admin kept Trailhead's published URL, or the restore left it. Deleting the name would let anyone
+                // claim it, get a certificate, and receive the clients Jellyfin sends there. Kept for a later Remove.
+                return (PartOutcomes.Kept, new List<RemoveItem> { new(name, name, PartOutcomes.Kept, "still_published") });
+            }
+
             var outcome = await _env.DeleteName(config.DynuKey, name, ct).ConfigureAwait(false);
             nameLeft = outcome is not (NameDeleteOutcomes.Deleted or NameDeleteOutcomes.AlreadyGone);
             return (nameLeft ? PartOutcomes.Failed : PartOutcomes.Done, new List<RemoveItem> { new(name, name, outcome) });
@@ -258,6 +270,19 @@ internal sealed class Remover
         deletes = string.Equals(host, made, StringComparison.OrdinalIgnoreCase);
         return host;
     }
+
+    // Any entry (external=, all= or a subnet) whose URL's host is the name.
+    private static bool StillPublished(IReadOnlyList<string> entries, string name) => entries.Any(e =>
+    {
+        var eq = e.IndexOf('=', StringComparison.Ordinal);
+        var value = (eq < 0 ? e : e[(eq + 1)..]).Trim();
+        if (!value.Contains("://", StringComparison.Ordinal))
+        {
+            value = "https://" + value;
+        }
+
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && string.Equals(uri.Host.TrimEnd('.'), name, StringComparison.OrdinalIgnoreCase);
+    });
 
     private static string Outcome(int count, int left) => count == 0 ? PartOutcomes.Nothing : left == 0 ? PartOutcomes.Done : left == count ? PartOutcomes.Failed : PartOutcomes.Partly;
 

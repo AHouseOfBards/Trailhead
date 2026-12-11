@@ -52,6 +52,7 @@ public sealed class RemoverTests
                     calls.Order.Add("settings");
                     return await rig.Network.Network.RestoreAsync(ids, false, ct);
                 },
+                PublishedUrls = rig.Network.Network.PublishedUrls,
                 StopEdge = _ =>
                 {
                     calls.Order.Add("listener");
@@ -136,6 +137,32 @@ public sealed class RemoverTests
         Assert.DoesNotContain("127.0.0.1", xml.KnownProxies);
         Assert.Empty(rig.Network.Journal.Entries());
         Assert.Contains(parts.Single(p => p.Part == RemoveParts.Settings).Items, i => i.Id == published.Id && i.Outcome == PartOutcomes.Kept);
+    }
+
+    [Fact]
+    public async Task Trailheads_name_is_not_deleted_while_Jellyfin_still_publishes_a_url_on_it()
+    {
+        var (rig, _) = await SetUpAsync();
+        await using var __ = rig;
+        rig.Config.NameCreatedByTrailhead = RunnerRig.Host;
+        var published = rig.Network.Journal.Find(JournalKinds.JellyfinSetting, NetworkKeys.PublishedServerUri)!;
+        var calls = new Calls();
+
+        // Kept: Jellyfin goes on sending clients to https://<name>. Deleting the name would free it for anyone to claim.
+        var parts = await Make(rig, calls).RunAsync(new[] { published.Id }, true, true, CancellationToken.None);
+
+        Assert.Contains("external=https://" + RunnerRig.Host, rig.Network.Config.ReadFile().PublishedServerUriBySubnet);
+        Assert.Empty(calls.NamesDeleted);
+        var name = parts.Single(p => p.Part == RemoveParts.Name);
+        Assert.Equal(PartOutcomes.Kept, name.Outcome);
+        Assert.Equal(RunnerRig.Host, rig.Config.NameCreatedByTrailhead);
+
+        // Once the URL is gone, the next Remove deletes it.
+        var xml = rig.Network.Config.ReadFile();
+        xml.PublishedServerUriBySubnet = Array.Empty<string>();
+        rig.Network.Config.SaveConfiguration("network", xml);
+        await Make(rig, calls).RunAsync(Array.Empty<string>(), true, true, CancellationToken.None);
+        Assert.Equal(new[] { RunnerRig.Host }, calls.NamesDeleted);
     }
 
     [Fact]

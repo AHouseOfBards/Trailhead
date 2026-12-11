@@ -646,6 +646,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                     return closed;
                 },
                 RestoreSettings = (ids, ct) => network.RestoreAsync(ids, force: false, ct),
+                PublishedUrls = network.PublishedUrls,
                 StopEdge = async _ =>
                 {
                     if (sp.GetService<EdgeService>() is { } edge)
