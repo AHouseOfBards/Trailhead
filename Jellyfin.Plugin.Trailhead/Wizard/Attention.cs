@@ -69,7 +69,14 @@ internal static class Attention
             {
                 // The button is Keep my proxy's one change (T40), so it is offered only there; with Trailhead's own
                 // listener in front, Known proxies is Trailhead's and the admin's proxy is told about, not trusted.
-                list.Add(new AttentionItem("untrusted_proxy", Hash(check.UntrustedProxy ?? string.Empty), keep && check.UntrustedProxy is not null ? AttentionFixes.TrustProxy : null));
+                // The address goes on the line and the button, so the admin confirms that one address. The button
+                // used to trust whatever sent the last forwarded header, unseen.
+                var proxy = check.UntrustedProxy;
+                list.Add(new AttentionItem(
+                    "untrusted_proxy",
+                    Hash(proxy ?? string.Empty),
+                    keep && proxy is not null ? AttentionFixes.TrustProxy : null,
+                    proxy is null ? null : new Dictionary<string, string> { ["address"] = proxy }));
             }
 
             // Gone once the admin's "Allow Trailhead on this network" added the rule (T47); a command shown isn't proof.

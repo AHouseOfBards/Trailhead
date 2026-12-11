@@ -609,7 +609,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                     AdminKnownProxies = network.AdminKnownProxies,
                     AdminPublishedUrls = network.AdminOutsideUrls,
                     Forwarders = () => ForwardedHeaderWatch.Shared.Recent(TimeSpan.FromHours(1))
-                        .Select(s => (s.Source, LiveTrust.Trusts(live?.Value, s.Source))).ToList(),
+                        .Select(s => (s.Source, LiveTrust.Trusts(live?.Value, s.Source), s.Count)).ToList(),
                     PasswordlessAdmins = () => PasswordlessAdmins(sp.GetService<IUserManager>()),
                     OurForwardPorts = () => router.RecordedForwards().Where(f => f.Owner == Router.RouterMapper.TrailheadOwner).Select(f => f.ExternalPort).ToList(),
                 },

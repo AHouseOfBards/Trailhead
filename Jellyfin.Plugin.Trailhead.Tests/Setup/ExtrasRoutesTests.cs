@@ -204,6 +204,26 @@ public sealed class ExtrasRoutesTests : ApiTestBase
         Assert.True(ConfigGate.Read().UpdateCheckAllowed);
     }
 
+    [Theory]
+    [InlineData("{}", HttpStatusCode.BadRequest)]
+    [InlineData("{\"Address\":\"192.168.1.66\"}", HttpStatusCode.Conflict)]
+    public async Task Trust_my_proxy_writes_only_the_address_the_page_showed(string body, HttpStatusCode status)
+    {
+        Rig.Config.KeepMyProxy = true;
+        Rig.Progress.SaveCheck(new CheckFacts { ProxySigns = { ProxySigns.UntrustedProxy }, UntrustedProxy = "192.168.1.2" });
+
+        using (var response = await SendAsync(HttpMethod.Post, "Trailhead/proxy/trust", body: body))
+        {
+            Assert.Equal(status, response.StatusCode);
+        }
+
+        Assert.Empty(Rig.Network.Journal.Entries());
+
+        using var ok = await PostAsync("Trailhead/proxy/trust", new { Address = "192.168.1.2" });
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal(new[] { "192.168.1.2" }, Rig.Network.Config.ReadFile().KnownProxies);
+    }
+
     [Fact]
     public async Task Restart_restarts_once_per_press()
     {

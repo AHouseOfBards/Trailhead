@@ -82,7 +82,7 @@ public sealed class AttentionTests
             {
                 AdminKnownProxies = () => Array.Empty<string>(),
                 AdminPublishedUrls = () => Array.Empty<string>(),
-                Forwarders = () => Array.Empty<(System.Net.IPAddress, bool)>(),
+                Forwarders = () => Array.Empty<(System.Net.IPAddress, bool, long)>(),
                 PasswordlessAdmins = () => ids,
             }, DateTimeOffset.UtcNow, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
         }

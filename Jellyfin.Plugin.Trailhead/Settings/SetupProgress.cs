@@ -37,6 +37,12 @@ internal sealed class SetupAnswers
     /// <summary>What to do about a reverse proxy the check found (T31, T40): <see cref="ProxyChoices"/>, or null when not asked.</summary>
     public string? Proxy { get; set; }
 
+    /// <summary>
+    /// With <see cref="ProxyChoices.Trust"/>: the one address the admin saw on the button and confirmed. Setup trusts
+    /// it only while the check still names the same address; any other answer asks again.
+    /// </summary>
+    public string? ProxyAddress { get; set; }
+
     /// <summary>The admin has seen the "an administrator has no password" warning (T7). It never blocks more than that.</summary>
     public bool AdminWarningSeen { get; set; }
 }
@@ -343,6 +349,7 @@ internal sealed class SetupProgress
         DockerSubnet = a.DockerSubnet,
         FinishRouterLater = a.FinishRouterLater,
         Proxy = a.Proxy,
+        ProxyAddress = a.ProxyAddress,
         AdminWarningSeen = a.AdminWarningSeen,
     };
 

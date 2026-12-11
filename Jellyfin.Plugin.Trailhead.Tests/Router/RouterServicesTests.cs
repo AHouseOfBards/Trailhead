@@ -202,7 +202,7 @@ public sealed class RouterServicesTests : IDisposable
         {
             AdminKnownProxies = () => Array.Empty<string>(),
             AdminPublishedUrls = () => Array.Empty<string>(),
-            Forwarders = () => Array.Empty<(IPAddress, bool)>(),
+            Forwarders = () => Array.Empty<(IPAddress, bool, long)>(),
             PasswordlessAdmins = () => Array.Empty<string>(),
             OurForwardPorts = () => ours,
         };

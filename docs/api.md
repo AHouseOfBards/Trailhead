@@ -43,7 +43,7 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/ports/auto` | admin | Turns "Open ports for Campground plugins without asking" on or off (`{"enabled": true}`). |
 | `POST` | `/trailhead/router/close-old` | admin | "Close these": removes the old router forwards of Jellyfin's own ports (8096, 8920, 1900, 7359) that the check found pointing at this server, and no others. |
 | `POST` | `/trailhead/router/close-left` | admin | "Try again" for router forwards still to close: forwards whose release (Remove, a closed plugin range) the router didn't finish. Releases only those, and only on the router each was made on. Answers `{"results": [...], "left": n}`. The lease task also retries them every ten minutes and never renews them. |
-| `POST` | `/trailhead/proxy/trust` | admin | Trust my proxy, after setup chose Keep my proxy: adds the proxy to Known proxies (journalled). |
+| `POST` | `/trailhead/proxy/trust` | admin | Trust my proxy, after setup chose Keep my proxy: takes `{ Address }`, the address the page showed, and adds it to Known proxies (journalled). Any other address is `proxy_changed`. |
 | `POST` | `/trailhead/restart` | admin | Restarts Jellyfin, for a saved setting that waits for it. |
 | `POST` | `/trailhead/attention/dismiss` | admin | Hides one "Needs attention" item until it changes (`{"id": "...", "fingerprint": "..."}`). |
 | `POST` | `/trailhead/status/public-note-seen` | admin | The "your name is public" note has been read; it isn't shown again. |
@@ -105,8 +105,10 @@ administrator gives 403. The Dynu key goes in a request body only, never the que
 - `SuggestedSubnet` is the /24 of the caller's private IPv4 address for the Docker question, or null.
 
 `POST /trailhead/setup/run` answers the runner state. `POST /trailhead/setup/answer` takes any of
-`{ Proxy, DockerSubnet, FinishRouterLater, AdminWarningSeen }` (`Proxy` is `keep`, `trust` or `full`; an empty
-`DockerSubnet` means none) and answers the runner state.
+`{ Proxy, ProxyAddress, DockerSubnet, FinishRouterLater, AdminWarningSeen }` (`Proxy` is `keep`, `trust` or `full`; an empty
+`DockerSubnet` means none) and answers the runner state. `trust` needs `ProxyAddress`, the address the check offered
+(`Check.UntrustedProxy`, shown on the button): missing or unreadable is `bad_request`, any other address `proxy_changed`.
+Only a private home address seen steadily as the forwarder is ever offered.
 
 `GET /trailhead/remove` answers `{ Settings, Forwards, FirewallRules, Name, DeletesName, HasCertificate, RestartNeeded }`.
 `POST /trailhead/remove` takes `{ Keep, DeleteCertificate }` (`Keep` is a list of setting ids from `Settings`;
@@ -187,6 +189,7 @@ come with `Retry-After`.
 | `not_set_up` | 409 | There is no name yet, so there is nothing to test. |
 | `setup_running` | 409 | Setup is running; the route waits for it to stop. |
 | `answer_too_late` | 409 | Jellyfin's settings are already written, so this answer can't change them. Remove is the way back. |
+| `proxy_changed` | 409 | The proxy address the check offers isn't the one sent: the page is out of date. |
 | `not_found` | 404 | Trailhead hasn't journalled that setting. |
 | `no_test_link` | 404 | There is no live phone-test link (`phone-test/qr`). |
 | `no_listener` | 409 | `firewall/allow-public` before Trailhead's listener has a port. |

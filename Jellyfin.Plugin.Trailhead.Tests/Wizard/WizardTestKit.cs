@@ -92,7 +92,7 @@ internal sealed class RunnerRig : IAsyncDisposable
 
     internal List<string> AdminProxies { get; } = new();
 
-    internal List<(IPAddress Source, bool Trusted)> Forwarders { get; } = new();
+    internal List<(IPAddress Source, bool Trusted, long Count)> Forwarders { get; } = new();
 
     internal bool? AdminWithoutPassword { get; set; } = false;
 

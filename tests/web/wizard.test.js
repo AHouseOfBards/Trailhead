@@ -168,10 +168,18 @@ test('an existing proxy: Keep my proxy is the default, Trust only for an untrust
     assert.ok(/button-submit/.test(trusted.el('th-proxy-keep').className), 'Keep my proxy is the default button');
     assert.ok(trusted.el('th-heading-proxy').focused > 0);
 
-    const page = await open(t, routes({ 'GET setup': s.ok(waiting(['untrusted_proxy'])) }));
+    // The button names the one address it trusts and sends it back, so the admin confirms that address.
+    const offered = named({ Check: { ProxySigns: ['untrusted_proxy'], UntrustedProxy: '192.168.1.2', Ports: [] }, Runner: runner({ State: 'waiting', Question: 'proxy' }) });
+    const page = await open(t, routes({ 'GET setup': s.ok(offered) }));
     assert.ok(shown(page, 'th-proxy-trust') && shown(page, 'th-proxy-trust-hint'));
+    assert.ok(page.el('th-proxy-trust').textContent.includes('192.168.1.2'), 'the button names the address');
+    assert.ok(page.el('th-proxy-trust-hint').textContent.includes('192.168.1.2'));
     await page.click('th-proxy-trust');
-    assert.deepStrictEqual(calls(page, 'POST', 'setup/answer').map((r) => r.body), [{ Proxy: 'trust' }]);
+    assert.deepStrictEqual(calls(page, 'POST', 'setup/answer').map((r) => r.body), [{ Proxy: 'trust', ProxyAddress: '192.168.1.2' }]);
+
+    // An untrusted sign with no address offers no Trust button at all.
+    const bare = await open(t, routes({ 'GET setup': s.ok(waiting(['untrusted_proxy'])) }));
+    assert.ok(!shown(bare, 'th-proxy-trust'));
     assert.strictEqual(calls(page, 'POST', 'setup/run').length, 1);
 
     await trusted.click('th-proxy-keep');
@@ -437,6 +445,20 @@ test('T47/T51: on a Public network the attention item carries the one button; do
     assert.strictEqual(calls(page, 'POST', 'firewall/allow-public').length, 1);
     assert.strictEqual(text(page, 'th-notice'), en['public.added']);
     assert.ok(!shown(page, 'th-attention'));
+});
+
+test('Trust my proxy on the status page names the address and sends that one back', async (t) => {
+    const item = { Id: 'untrusted_proxy', Fingerprint: 'h', Fix: 'trust_proxy', Values: { address: '192.168.1.2' } };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('proxy_kept')),
+        'GET status': seq([s.ok(statusView({ Attention: [item] })), s.ok(statusView())]),
+        'POST proxy/trust': s.ok({ Outcome: 'Applied' })
+    }));
+    assert.ok(attentionTexts(page)[0].includes('192.168.1.2'));
+    const fix = attentionButton(page, 0, 0);
+    assert.ok(fix.children[0].textContent.includes('192.168.1.2'), 'the button names the address');
+    await clickNode(fix);
+    assert.deepStrictEqual(calls(page, 'POST', 'proxy/trust').map((r) => r.body), [{ Address: '192.168.1.2' }]);
 });
 
 test('T47: not elevated, the page shows the one command to run, with Copy; it never says switch to Private', async (t) => {
