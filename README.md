@@ -24,7 +24,7 @@ Then turn Wi-Fi off on your phone and open your address to try it for real.
 
 ## What Trailhead changes
 
-- **Your router:** one forward, outside port 443 to Trailhead's port on this server. Trailhead only touches forwards it made, with one exception: if your router still forwards Jellyfin's own ports (8096, 8920, 1900, 7359) to this server, the page offers to close them, and only does it when you press the button.
+- **Your router:** one forward, outside port 443 to Trailhead's port on this server. Trailhead only touches forwards it made, with one exception: if your router still forwards Jellyfin's own ports (8096 and 8920, or the ones you moved it to, and 1900 and 7359) to this server, the page offers to close them, and only does it when you press the button.
 - **This server's firewall:** one rule for Trailhead's port, limited to Jellyfin's program and to private networks.
 - **Jellyfin's network settings:** allow remote connections, trust Trailhead as a proxy, your published address, and your home networks. Each one is written down before it's changed, so it can be put back.
 - **Your Dynu account:** the name you picked, pointed at your home's address and kept up to date when that address changes.

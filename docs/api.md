@@ -41,7 +41,7 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/ports/approve` | admin | Approves one pending request (`{"key": "..."}`) and opens it. Answers why when it can't (`Refused`). |
 | `POST` | `/trailhead/ports/revoke` | admin | Closes one plugin's range and drops its approval. |
 | `POST` | `/trailhead/ports/auto` | admin | Turns "Open ports for Campground plugins without asking" on or off (`{"enabled": true}`). |
-| `POST` | `/trailhead/router/close-old` | admin | "Close these": removes the old router forwards of Jellyfin's own ports (8096, 8920, 1900, 7359) that the check found pointing at this server, and no others. |
+| `POST` | `/trailhead/router/close-old` | admin | "Close these": removes the old router forwards of Jellyfin's own ports (the ports it listens on, read from its settings, 8096 and 8920 by default, plus UDP 1900 and 7359) that the check found pointing at this server, on the router the check saw, and no others. |
 | `POST` | `/trailhead/router/close-left` | admin | "Try again" for router forwards still to close: forwards whose release (Remove, a closed plugin range) the router didn't finish. Releases only those, and only on the router each was made on. Answers `{"results": [...], "left": n}`. The lease task also retries them every ten minutes and never renews them. |
 | `POST` | `/trailhead/proxy/trust` | admin | Trust my proxy, after setup chose Keep my proxy: takes `{ Address }`, the address the page showed, and adds it to Known proxies (journalled). Any other address is `proxy_changed`. |
 | `POST` | `/trailhead/restart` | admin | Restarts Jellyfin, for a saved setting that waits for it. |
@@ -226,12 +226,17 @@ Fields keep their type and meaning within a major version. Callers ignore fields
 `campground.ports.v1`, minor 0, in-process through Campground.Shared `PortsClient`:
 
 - `request` waits as `pending` until an admin approves it on Trailhead's page, unless "Open ports for Campground
-  plugins without asking" is on or the same plugin, protocol and range were approved before. An approved range is
-  one router forward per port (outside port = inside port) and, when asked, a firewall rule for Jellyfin's program.
-  It answers within about 8 seconds; a range that takes longer answers `pending` and the plugin asks `status` later.
-- Refused before the router is asked: more than 100 ports, any of Jellyfin's own ports (8096, 8920 TCP; 1900, 7359
-  UDP), Trailhead's own (443, 10443 and its listener's port), a range that overlaps another approved one or another
-  owner's forward, and a port something outside Jellyfin holds.
+  plugins without asking" is on or exactly the same request was approved before. An approval covers the plugin, protocol, range,
+  router or firewall-only, and purpose; a request that changes any of them waits as `pending` again. An approved
+  range is one router forward per port (outside port = inside port) and, when asked, a firewall rule for Jellyfin's
+  program. It answers within about 8 seconds; a range that takes longer answers `pending` and the plugin asks
+  `status` later.
+- Refused before the router is asked: more than 100 ports in a range or in all of one plugin's ranges; more than 10
+  waiting requests from one plugin or 50 in all; ports below 1024 and the remote-login ports 135, 139, 445, 3389,
+  5900, 5985 and 5986; Jellyfin's own ports (the ones in its settings and the ones it listens on, plus UDP 1900 and
+  7359); Trailhead's own (443, 10443 and its listener's port); a range that overlaps another approved one or another
+  owner's forward; and a port something outside Jellyfin holds, checked again when the range opens and while it
+  stays open (a range closes if another program starts on one of its ports).
 - `release` closes the forwards and keeps the approval. `status` answers the state and, for `manual`, the steps.
 - When Jellyfin's plugin list says the plugin is disabled, its forwards close (the approval stays). When it's
   uninstalled, the approval goes too. There is no timer: a server switched off for a weekend keeps its forwards.
