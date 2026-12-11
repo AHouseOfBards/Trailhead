@@ -37,6 +37,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public string NameCreatedByTrailhead { get; set; } = string.Empty;
 
     /// <summary>
+    /// The admin chose "Keep my proxy" (T31): Edge never starts, and Trailhead changes no router forward and no Jellyfin
+    /// network setting (Trust my proxy's one Known-proxies entry aside, T40). Set by setup, cleared by Remove.
+    /// </summary>
+    [TrailheadOwned]
+    public bool KeepMyProxy { get; set; }
+
+    /// <summary>
     /// The admin lets Trailhead ask check-host.net to connect to the name from outside (T9, T17). Off by default, and
     /// it does nothing until the code's own <c>OutsideCheckSwitch.CheckHostTermsConfirmed</c> is on too (plan-finish
     /// choice 1): the checker publishes a report page with the name for every check.

@@ -81,6 +81,7 @@ internal sealed class AuthoritativeDnsWaiter
         {
             var answers = await Task.WhenAll(servers.Select(s => ServesAsync(s, host, value, ct))).ConfigureAwait(false);
             var seen = answers.Count(a => a);
+            DnsWaitProgress.Report(round, seen, servers.Count);
             _logger.LogDebug("DNS challenge round {Round}: {Seen} of {Total} nameservers serve the record.", round, seen, servers.Count);
             if (seen == servers.Count)
             {

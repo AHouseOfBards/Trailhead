@@ -389,6 +389,21 @@ internal sealed class FakeDynu : IAsyncDisposable
                 await DeleteRecordAsync(ctx, d, r).ConfigureAwait(false);
                 return;
             }
+
+            if (parts.Length == 3 && ctx.Request.Method == "DELETE" && long.TryParse(parts[2], out var gone))
+            {
+                // Live Dynu answers 200 with statusCode 200 for a name on the account (research/dynu-live-check.md).
+                // A name not on it gets the same 501 envelope a bad id gets elsewhere.
+                bool had;
+                lock (_gate)
+                {
+                    had = _domains.RemoveAll(x => x.Id == gone) > 0;
+                    _records.RemoveAll(x => x.DomainId == gone);
+                }
+
+                await WriteAsync(ctx, 200, had ? "{\"statusCode\":200}" : Envelope(501, "Argument Exception", "Argument is invalid.")).ConfigureAwait(false);
+                return;
+            }
         }
 
         await WriteAsync(ctx, 404, Envelope(404, "Not Found")).ConfigureAwait(false);

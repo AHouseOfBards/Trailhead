@@ -27,6 +27,8 @@ internal static class EdgeNotRunning
     internal const string JournalUnavailable = "journal_unavailable";
     internal const string StartFailed = "start_failed";
     internal const string Stopping = "stopping";
+    internal const string ProxyKept = "proxy_kept";
+    internal const string Removed = "removed";
 }
 
 /// <summary>
@@ -258,6 +260,13 @@ public sealed class EdgeService : IHostedService, IDisposable
         {
             // Do no harm (a): not set up means nothing bound and nothing read or made.
             _notRunning = EdgeNotRunning.NotSetUp;
+            return;
+        }
+
+        if (config.KeepMyProxy)
+        {
+            // The admin's own reverse proxy does Edge's job (T31). A second listener would only be one more open port.
+            _notRunning = EdgeNotRunning.ProxyKept;
             return;
         }
 
@@ -502,6 +511,17 @@ public sealed class EdgeService : IHostedService, IDisposable
     }
 
     private void OnCertificateIssued() => _ = Task.Run(() => EnsureStartedAsync(CancellationToken.None));
+
+    /// <summary>
+    /// Remove's stop (T11): closes Edge for the rest of this start and gives its port back. A start after this (a
+    /// renewal's event) finds the stop token cancelled and stays off; the restart that follows Remove finds no name.
+    /// </summary>
+    internal async Task StopForRemoveAsync()
+    {
+        await StopEdgeAsync().ConfigureAwait(false);
+        _notRunning = EdgeNotRunning.Removed;
+        _ports.ReleaseEdge();
+    }
 
     private async Task StopEdgeAsync()
     {

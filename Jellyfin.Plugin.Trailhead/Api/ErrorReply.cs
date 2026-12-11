@@ -20,6 +20,9 @@ internal static class ApiCodes
     internal const string RequestTooLarge = "request_too_large";
     internal const string SaveFailed = "save_failed";
     internal const string NotSetUp = "not_set_up";
+    internal const string SetupRunning = "setup_running";
+    internal const string AnswerTooLate = "answer_too_late";
+    internal const string NotFound = "not_found";
     internal const string Internal = "internal";
 }
 
