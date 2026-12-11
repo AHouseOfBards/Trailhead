@@ -307,6 +307,68 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
+    public async Task Firewalld_whose_runtime_add_fails_takes_the_permanent_rule_back_or_keeps_it_for_Remove()
+    {
+        var firewall = Make(Linux(LinuxFirewall.Firewalld, true, "/usr/bin/firewall-cmd"));
+        var removeWorks = false;
+        _runner.Answer = c => string.Join(' ', c.Args) switch
+        {
+            var a when a.StartsWith("--query", StringComparison.Ordinal) => new ProcessResult(1, string.Empty),
+            "--permanent --add-port=8443/tcp" => new ProcessResult(0, "success"),
+            "--add-port=8443/tcp" => new ProcessResult(1, "Error: something"),
+            var a when a.Contains("--remove-port", StringComparison.Ordinal) => new ProcessResult(removeWorks ? 0 : 1, string.Empty),
+            _ => new ProcessResult(0, string.Empty),
+        };
+
+        var result = await firewall.OpenAsync("8443", 8443, true, CancellationToken.None);
+
+        // The permanent rule is in place and would open the port at the next reload, so it can't be forgotten.
+        Assert.Equal(FirewallOutcome.Failed, result.Outcome);
+        Assert.Contains(_runner.Ran, c => string.Join(' ', c.Args) == "--permanent --remove-port=8443/tcp");
+        Assert.Equal("partial", Assert.Single(firewall.Recorded).State);
+
+        removeWorks = true;
+        _runner.Ran.Clear();
+        await firewall.CloseAllAsync(CancellationToken.None);
+        Assert.Contains(_runner.Ran, c => string.Join(' ', c.Args) == "--permanent --remove-port=8443/tcp");
+        Assert.Empty(firewall.Recorded);
+    }
+
+    [Fact]
+    public async Task Firewalld_range_whose_runtime_add_fails_is_taken_back_at_once_when_it_can_be()
+    {
+        var firewall = Make(Linux(LinuxFirewall.Firewalld, true, "/usr/bin/firewall-cmd"));
+        _runner.Answer = c => string.Join(' ', c.Args) switch
+        {
+            var a when a.StartsWith("--query", StringComparison.Ordinal) => new ProcessResult(1, string.Empty),
+            "--add-port=50000-50002/udp" => new ProcessResult(1, "Error: something"),
+            _ => new ProcessResult(0, "success"),
+        };
+
+        var result = await firewall.OpenSpanAsync("plugin-x", new PortSpan("udp", 50000, 50002), CancellationToken.None);
+
+        Assert.Equal(FirewallOutcome.Failed, result.Outcome);
+        Assert.Contains(_runner.Ran, c => string.Join(' ', c.Args) == "--permanent --remove-port=50000-50002/udp");
+        Assert.Empty(firewall.Recorded);
+    }
+
+    [Fact]
+    public async Task A_ufw_v6_rule_added_beside_the_admins_v4_rule_is_ours_and_Remove_closes_it()
+    {
+        // With IPv6 on, ufw skips the v4 rule the admin already had and adds the v6 one.
+        _runner.Answer = c => c.Args.Contains("delete") ? new ProcessResult(0, "Rule deleted") : new ProcessResult(0, "Skipping adding existing rule\nRule added (v6)");
+        var firewall = Make(Linux(LinuxFirewall.Ufw, true, "/usr/sbin/ufw"));
+
+        var result = await firewall.OpenAsync("8443", 8443, true, CancellationToken.None);
+
+        Assert.Equal(FirewallOutcome.Added, result.Outcome);
+        Assert.Equal("active", Assert.Single(firewall.Recorded).State);
+        await firewall.CloseAllAsync(CancellationToken.None);
+        Assert.Contains(_runner.Ran, c => c.Args.SequenceEqual(new[] { "delete", "allow", "8443/tcp" }));
+        Assert.Empty(firewall.Recorded);
+    }
+
+    [Fact]
     public async Task Linux_with_no_firewall_needs_nothing()
     {
         var firewall = Make(Linux(LinuxFirewall.None, true, string.Empty) with { Tool = null });

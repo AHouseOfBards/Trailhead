@@ -201,6 +201,13 @@ internal sealed class AddressSync
                     return (SyncOutcome.NameGone, true);
                 }
 
+                // Read again just before: the settings were read before the lookup, and Remove may have let the name
+                // go since. Claiming then would leave a name on the account that nothing knows about.
+                if (!StillOursToClaim(hostname))
+                {
+                    return (SyncOutcome.NotSetUp, false);
+                }
+
                 var (again, outcome) = await ClaimAgainAsync(dynu, hostname, update, ct).ConfigureAwait(false);
                 if (again is null)
                 {
@@ -238,6 +245,22 @@ internal sealed class AddressSync
             // The message is built by DynuClient from the method, path and status only.
             _logger.LogInformation("Trailhead's address check didn't finish: {Reason}", e.Message);
             return (SyncOutcome.DynuFailed, e.Kind == FailureKind.Permanent);
+        }
+    }
+
+    // The live settings still name this host, and Trailhead still made it. A settings read that throws counts as no.
+    private bool StillOursToClaim(string hostname)
+    {
+        try
+        {
+            var now = _config();
+            static string Clean(string? s) => s?.Trim().TrimEnd('.') ?? string.Empty;
+            return string.Equals(Clean(now.Hostname), hostname, StringComparison.OrdinalIgnoreCase)
+                   && string.Equals(Clean(now.NameCreatedByTrailhead), hostname, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

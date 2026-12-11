@@ -118,7 +118,7 @@ public sealed class LoginThrottleTests
     }
 
     [Fact]
-    public void Tries_in_flight_count_so_a_burst_cant_all_go_at_once()
+    public void Tries_in_flight_count_so_a_burst_cant_all_go_at_once_and_none_waits_past_the_ceiling()
     {
         var throttle = Throttle();
         for (var i = 0; i < 3; i++)
@@ -126,12 +126,48 @@ public sealed class LoginThrottleTests
             Try(throttle, _time, Home, "alice", SignInOutcome.Failure);
         }
 
-        var burst = Enumerable.Range(0, 4).Select(_ => throttle.Enter(Home, "alice")).ToList();
-        var fifth = throttle.Enter(Home, "alice");
+        var burst = Enumerable.Range(0, 6).Select(_ => throttle.Enter(Home, "alice")).ToList();
 
-        Assert.Equal(new double[] { 1, 3, 7, 15 }, burst.Select(t => t.Wait.TotalSeconds).ToArray());
-        Assert.True(fifth.IsRefused);
-        Assert.True(fifth.Wait >= TimeSpan.FromSeconds(1));
+        Assert.All(burst, t => Assert.False(t.IsRefused));
+        Assert.Equal(new double[] { 1, 3, 7, 15, 30, 30 }, burst.Select(t => t.Wait.TotalSeconds).ToArray());
+    }
+
+    [Fact]
+    public void A_busy_address_slows_a_new_name_but_never_refuses_it()
+    {
+        // A guesser on a shared (CGNAT) address: 21 failures over 21 names, then 16 tries kept in flight.
+        var throttle = Throttle();
+        for (var i = 1; i <= 21; i++)
+        {
+            Try(throttle, _time, Home, "n" + i, SignInOutcome.Failure);
+        }
+
+        var held = Enumerable.Range(1, 16).Select(i => throttle.Enter(Home, "g" + i)).ToList();
+        Assert.All(held, t => Assert.False(t.IsRefused));
+
+        var alice = throttle.Enter(Home, "alice");
+
+        Assert.False(alice.IsRefused);
+        Assert.True(alice.Wait <= TimeSpan.FromSeconds(30), "alice would wait " + alice.Wait);
+    }
+
+    [Fact]
+    public void Past_the_total_cap_a_try_is_refused_and_one_finishing_makes_room()
+    {
+        var throttle = Throttle(new ThrottleOptions { MaxWaitingTotal = 3 });
+        var held = Enumerable.Range(1, 3).Select(i => throttle.Enter(IPAddress.Parse("198.51.100." + i), "alice")).ToList();
+        Assert.All(held, t => Assert.False(t.IsRefused));
+
+        var fourth = throttle.Enter(IPAddress.Parse("203.0.113.9"), "bob");
+        held[0].Finish(SignInOutcome.Neither);
+        held[0].Finish(SignInOutcome.Neither);
+        var fifth = throttle.Enter(IPAddress.Parse("203.0.113.9"), "bob");
+        var sixth = throttle.Enter(IPAddress.Parse("203.0.113.10"), "carol");
+
+        Assert.True(fourth.IsRefused);
+        Assert.True(fourth.Wait >= TimeSpan.FromSeconds(1));
+        Assert.False(fifth.IsRefused);
+        Assert.True(sixth.IsRefused, "a ticket finished twice made room twice");
     }
 
     [Fact]
@@ -185,9 +221,34 @@ public sealed class LoginThrottleTests
     [InlineData("GET", "/Users/AuthenticateByName", "", "None")]
     [InlineData("POST", "/Users/Me", "", "None")]
     [InlineData("POST", "/QuickConnect/Initiate", "", "None")]
+    [InlineData("POST", "/Users/ForgotPassword/Pin", "", "Pin")]
+    [InlineData("POST", "/jf/users/forgotpassword/pin/", "/jf", "Pin")]
+    [InlineData("POST", "/Users/ForgotPassword", "", "None")]
+    [InlineData("GET", "/Users/ForgotPassword/Pin", "", "None")]
     public void The_routes_are_Jellyfins_sign_in_routes(string method, string path, string baseUrl, string expected)
     {
         Assert.Equal(expected, SignInRoutes.Match(method, path, baseUrl, out _).ToString());
+    }
+
+    [Fact]
+    public void The_obsolete_id_route_keys_one_user_whatever_way_the_id_is_written()
+    {
+        // Jellyfin binds the id as a Guid (UserController.cs:178-186, v12.4), so all four forms are the same user.
+        var forms = new[]
+        {
+            "0f2c4a0e5b6d4c8f9a1b2c3d4e5f6a7b",
+            "0F2C4A0E-5B6D-4C8F-9A1B-2C3D4E5F6A7B",
+            "{0f2c4a0e-5b6d-4c8f-9a1b-2c3d4e5f6a7b}",
+            "(0f2c4a0e-5b6d-4c8f-9a1b-2c3d4e5f6a7b)",
+        };
+
+        var ids = forms.Select(f =>
+        {
+            Assert.Equal(SignInRoute.ById, SignInRoutes.Match("POST", "/Users/" + f + "/Authenticate", string.Empty, out var id));
+            return id;
+        }).ToList();
+
+        Assert.All(ids, id => Assert.Equal("0f2c4a0e5b6d4c8f9a1b2c3d4e5f6a7b", id));
     }
 
     [Theory]
@@ -256,5 +317,48 @@ public sealed class LoginThrottlePipelineTests : IAsyncLifetime
 
         // The body still reached Jellyfin whole after Edge read the name from it.
         Assert.Equal(HttpStatusCode.Unauthorized, afterSuccess.StatusCode);
+    }
+
+    [Fact]
+    public async Task Decoy_names_before_the_real_one_dont_give_each_try_a_fresh_key()
+    {
+        // Jellyfin's binder takes the last "username" (System.Text.Json, case-insensitive); Edge must not key on a decoy.
+        using var client = _rig.Client("127.0.0.8");
+        var took = new List<TimeSpan>();
+        for (var i = 1; i <= 4; i++)
+        {
+            var body = "{\"Username\":\"decoy" + i + "\",\"Pw\":\"wrong\",\"username\":\"admin\"}";
+            var clock = Stopwatch.StartNew();
+            var r = await client.Http.PostAsync("Users/AuthenticateByName", new StringContent(body, Encoding.UTF8, "application/json"));
+            took.Add(clock.Elapsed);
+            Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+        }
+
+        // Two free failures, then each try waits.
+        Assert.True(took[2] >= Step - TimeSpan.FromMilliseconds(50), "the third try waited only " + took[2]);
+        Assert.True(took[3] >= Step - TimeSpan.FromMilliseconds(50), "the fourth try waited only " + took[3]);
+    }
+
+    [Fact]
+    public async Task A_refusal_still_counts_when_the_client_drops_while_it_is_copied()
+    {
+        var from = IPAddress.Parse("127.0.0.9");
+        var client = _rig.Client(from.ToString());
+        using (var request = new HttpRequestMessage(HttpMethod.Post, "Users/AuthenticateByName") { Content = new StringContent("{\"Username\":\"victim\",\"Pw\":\"stall\"}", Encoding.UTF8, "application/json") })
+        using (var response = await client.Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+
+        // Gone mid-body: the connection is closed under the copy.
+        client.Dispose();
+
+        var clock = Stopwatch.StartNew();
+        while (_rig.Service!.Throttle.FailuresFor(from, "victim") == 0 && clock.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.Equal(1, _rig.Service.Throttle.FailuresFor(from, "victim"));
     }
 }

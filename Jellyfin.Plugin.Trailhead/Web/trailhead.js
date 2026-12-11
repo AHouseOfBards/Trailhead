@@ -100,7 +100,7 @@ export const FALLBACK = Object.freeze({
 });
 
 const ERROR_CODES = ['dynu_key_invalid', 'dynu_key_rejected', 'dynu_key_missing', 'dynu_unavailable', 'rate_limited',
-    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'answer_too_late', 'not_found', 'no_test_link', 'no_listener', 'internal'];
+    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'answer_too_late', 'proxy_changed', 'not_found', 'no_test_link', 'no_listener', 'internal'];
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -439,9 +439,13 @@ export function grantLine(g) {
         else if (g.Outcome === 'closed' || g.Outcome === 'waiting') { stateKey = 'ports.state.closed'; }
         else { stateKey = 'ports.state.failed'; }
     }
+    if (g.Closing) { stateKey = 'ports.state.closing'; }
+    // Whether it reaches the internet is part of what the admin approves (a firewall-only range stays on this computer).
+    const reachKey = g.NeedsRouterForward ? 'ports.reach.internet' : 'ports.reach.local';
     return {
         key: 'ports.line',
         args: { plugin: g.PluginId, protocol: String(g.Protocol || '').toUpperCase(), range: range, purpose: g.Purpose },
+        reachKey: reachKey,
         stateKey: stateKey,
         action: g.State === 'approved' ? 'revoke' : 'approve'
     };
@@ -698,7 +702,15 @@ export function createController(view, env) {
         if (question === 'proxy') {
             const signs = (state.Check && state.Check.ProxySigns) || [];
             fillList('th-proxy-signs', signs.filter(function (s) { return has('proxySign.' + s); }).map(function (s) { return t('proxySign.' + s); }));
-            const untrusted = signs.indexOf('untrusted_proxy') !== -1;
+            // The button names the one address it trusts, and sends it back: the server refuses any other.
+            const address = (state.Check && state.Check.UntrustedProxy) || '';
+            const untrusted = signs.indexOf('untrusted_proxy') !== -1 && !!address;
+            if (untrusted) {
+                const btn = $('th-proxy-trust');
+                const label = (btn.querySelector && btn.querySelector('span')) || btn;
+                label.textContent = t('question.proxy.trust', { address: address });
+                setText('th-proxy-trust-hint', t('question.proxy.trustHint', { address: address }));
+            }
             show('th-proxy-trust', untrusted);
             show('th-proxy-trust-hint', untrusted);
         }
@@ -843,7 +855,7 @@ export function createController(view, env) {
             }
             const row = el('div', undefined, 'th-row');
             if (item.Fix && has('attention.fix.' + item.Fix)) {
-                row.appendChild(button(t('attention.fix.' + item.Fix), function () { fix(item.Fix); }, true));
+                row.appendChild(button(t('attention.fix.' + item.Fix, item.Values || {}), function () { fix(item.Fix, item); }, true));
             }
             row.appendChild(button(t('attention.dismiss'), function () { dismiss(item); }));
             li.appendChild(row);
@@ -863,7 +875,7 @@ export function createController(view, env) {
         grants.forEach(function (g) {
             const line = grantLine(g);
             const li = el('li');
-            li.appendChild(el('span', t(line.key, line.args) + ' ' + t(line.stateKey) + ' '));
+            li.appendChild(el('span', t(line.key, Object.assign({ reach: t(line.reachKey) }, line.args)) + ' ' + t(line.stateKey) + ' '));
             li.appendChild(button(t('ports.' + line.action), function () { portAction(line.action, g.Key); }, line.action === 'approve'));
             if (g.Command) { li.appendChild(el('pre', g.Command, 'th-code')); }
             list.appendChild(li);
@@ -1097,20 +1109,28 @@ export function createController(view, env) {
         });
     }
 
-    function fix(kind) {
+    function fix(kind, item) {
         if (kind === 'allow_public') { return allowPublic(); }
         return act(function () {
             if (kind === 'trust_proxy') {
-                return call('POST', 'proxy/trust').then(function () {
+                const address = (item && item.Values && item.Values.address) || '';
+                return call('POST', 'proxy/trust', { Address: address }).then(function () {
                     return reloadStatus().then(function () { notice(t('attention.trusted')); });
                 });
             }
             if (kind === 'close_old_forwards') {
                 return call('POST', 'router/close-old').then(function (res) {
                     const results = (res && res.Results) || [];
-                    const failed = results.some(function (r) { return r.Outcome === 'failed' || r.Outcome === 'no_router'; });
+                    const failed = results.some(function (r) { return r.Outcome === 'failed' || r.Outcome === 'no_router' || r.Outcome === 'other_router'; });
                     const path = (ui.guide && ui.guide.Guide && ui.guide.Guide.Path) || t('guide.other');
                     return reloadStatus().then(function () { notice(failed ? t('attention.closeFailed', { path: path }) : t('attention.closed')); });
+                });
+            }
+            if (kind === 'close_left_forwards') {
+                return call('POST', 'router/close-left').then(function (res) {
+                    const left = (res && res.Left) || 0;
+                    const path = (ui.guide && ui.guide.Guide && ui.guide.Guide.Path) || t('guide.other');
+                    return reloadStatus().then(function () { notice(left > 0 ? t('attention.closeFailed', { path: path }) : t('attention.closed')); });
                 });
             }
             return undefined;
@@ -1729,7 +1749,7 @@ export function createController(view, env) {
     on('th-remove-go', 'click', runRemove);
     on('th-remove-cancel', 'click', cancelRemove);
     on('th-proxy-keep', 'click', function () { answer({ Proxy: 'keep' }); });
-    on('th-proxy-trust', 'click', function () { answer({ Proxy: 'trust' }); });
+    on('th-proxy-trust', 'click', function () { answer({ Proxy: 'trust', ProxyAddress: (state.Check && state.Check.UntrustedProxy) || '' }); });
     on('th-proxy-full', 'click', function () { answer({ Proxy: 'full' }); });
     on('th-admin-ok', 'click', function () { answer({ AdminWarningSeen: true }); });
     on('th-docker-form', 'submit', function (e) {

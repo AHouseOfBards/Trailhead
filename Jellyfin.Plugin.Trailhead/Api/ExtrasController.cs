@@ -1,3 +1,4 @@
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Campground.Shared.Contracts;
@@ -116,17 +117,55 @@ public class ExtrasController : ControllerBase
             return Ok(new { Results = results });
         });
 
-    /// <summary>Trust my proxy, from the status page (T40, T51).</summary>
-    [HttpPost("proxy/trust")]
-    public Task<IActionResult> TrustProxy()
-        => Guard(async ct =>
+    /// <summary>"Try again" for router forwards still to close (a Remove or a closed range the router didn't finish).</summary>
+    [HttpPost("router/close-left")]
+    public Task<IActionResult> CloseLeft()
+        => Guard(async _ =>
         {
             if (_wizard.Runner.IsRunning)
             {
                 return Fail(409, ApiCodes.SetupRunning);
             }
 
-            var result = await _wizard.Runner.TrustProxyAsync(ct).ConfigureAwait(false);
+            // Not the request's token: a release cut off part way is the worse end.
+            var reports = await _wizard.CloseLeftForwardsAsync(CancellationToken.None).ConfigureAwait(false);
+            return Ok(new
+            {
+                Results = reports.Select(r => new { Port = r.Record.ExternalPort, r.Record.Protocol, Outcome = r.Outcome.ToString() }).ToList(),
+                Left = reports.Count(r => r.Outcome is not (Router.ForwardOutcome.Released or Router.ForwardOutcome.LeftAlone)),
+            });
+        });
+
+    /// <summary>Trust my proxy, from the status page (T40, T51).</summary>
+    [HttpPost("proxy/trust")]
+    [RequestSizeLimit(MaxBodyBytes)]
+    public Task<IActionResult> TrustProxy()
+        => Guard(async ct =>
+        {
+            // The body names the address the button showed. Jellyfin trusts only that one, and only while the check
+            // still offers it: a press must never trust an address the admin didn't see.
+            var (body, bad) = await ReadBodyAsync<TrustRequest>(ct).ConfigureAwait(false);
+            if (body?.Address is not { Length: > 0 } text || !IPAddress.TryParse(text, out var confirmed))
+            {
+                return bad ?? Fail(400, ApiCodes.BadRequest);
+            }
+
+            if (_wizard.Runner.IsRunning)
+            {
+                return Fail(409, ApiCodes.SetupRunning);
+            }
+
+            if (_wizard.Runner.OfferedProxy() is not { } offered)
+            {
+                return Fail(404, ApiCodes.NotFound);
+            }
+
+            if (!offered.Equals(confirmed))
+            {
+                return Fail(409, ApiCodes.ProxyChanged);
+            }
+
+            var result = await _wizard.Runner.TrustProxyAsync(confirmed, ct).ConfigureAwait(false);
             if (result is null)
             {
                 return Fail(404, ApiCodes.NotFound);
@@ -245,6 +284,7 @@ public class ExtrasController : ControllerBase
                 g.Command,
                 g.NeedsRouterForward,
                 g.NeedsHostFirewall,
+                g.Closing,
             }).ToList(),
         };
     }
@@ -290,6 +330,8 @@ public class ExtrasController : ControllerBase
     }
 
     private sealed record KeyRequest(string? Key);
+
+    private sealed record TrustRequest(string? Address);
 
     private sealed record ToggleRequest(bool? Enabled);
 

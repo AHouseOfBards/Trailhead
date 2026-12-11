@@ -124,21 +124,52 @@ public sealed class DriftAndRestoreTests
     }
 
     [Fact]
+    public async Task Restore_takes_only_Trailheads_known_proxy_out_of_a_list_the_admin_added_to_since()
+    {
+        using var rig = new NetworkRig(new NetworkConfiguration());
+        await rig.Network.ApplyOneAsync(NetworkKeys.KnownProxies, NetworkRig.Plan(), CancellationToken.None);
+        var edited = rig.Config.ReadFile();
+        edited.KnownProxies = edited.KnownProxies.Append("10.0.0.9").ToArray();
+        rig.Config.SaveConfiguration("network", edited);
+
+        var result = Assert.Single(await rig.Network.RestoreAsync(null, false, CancellationToken.None));
+
+        Assert.Equal(RestoreOutcome.Restored, result.Outcome);
+        Assert.Equal(new[] { "10.0.0.9" }, rig.Config.ReadFile().KnownProxies);
+        Assert.Empty(rig.Journal.Entries());
+    }
+
+    [Fact]
+    public async Task Restore_takes_only_Trailheads_published_url_out_and_keeps_the_admins_lan_entry()
+    {
+        using var rig = new NetworkRig(new NetworkConfiguration { PublishedServerUriBySubnet = new[] { "10.0.0.0/8=http://old.lan:8096" } });
+        await rig.Network.ApplyOneAsync(NetworkKeys.PublishedServerUri, NetworkRig.Plan(), CancellationToken.None);
+        var edited = rig.Config.ReadFile();
+        edited.PublishedServerUriBySubnet = edited.PublishedServerUriBySubnet.Append("192.168.1.0/24=http://media.lan:8096").ToArray();
+        rig.Config.SaveConfiguration("network", edited);
+
+        var result = Assert.Single(await rig.Network.RestoreAsync(null, false, CancellationToken.None));
+
+        Assert.Equal(RestoreOutcome.Restored, result.Outcome);
+        Assert.Equal(new[] { "10.0.0.0/8=http://old.lan:8096", "192.168.1.0/24=http://media.lan:8096" }, rig.Config.ReadFile().PublishedServerUriBySubnet);
+    }
+
+    [Fact]
     public async Task Restore_leaves_a_value_the_admin_changed_since_and_keeps_its_entry()
     {
-        using var rig = new NetworkRig(new NetworkConfiguration { EnableRemoteAccess = false, KnownProxies = new[] { "10.0.0.5" } });
-        await rig.Network.ApplyAsync(NetworkRig.Plan(), CancellationToken.None);
+        using var rig = new NetworkRig(new NetworkConfiguration { EnableRemoteAccess = false });
+        await rig.Network.ApplyAsync(NetworkRig.Plan(subnet: "192.168.1.0/24"), CancellationToken.None);
         var edited = rig.Config.ReadFile();
-        edited.KnownProxies = new[] { "10.0.0.5", "127.0.0.1", "10.0.0.9" };
+        edited.LocalNetworkSubnets = new[] { "192.168.1.0/24", "10.0.0.0/8" };
         rig.Config.SaveConfiguration("network", edited);
 
         var results = await rig.Network.RestoreAsync(null, false, CancellationToken.None);
 
-        Assert.Equal(RestoreOutcome.ChangedSince, results.Single(r => r.Key == NetworkKeys.KnownProxies).Outcome);
+        Assert.Equal(RestoreOutcome.ChangedSince, results.Single(r => r.Key == NetworkKeys.LocalNetworkSubnets).Outcome);
         Assert.Equal(RestoreOutcome.Restored, results.Single(r => r.Key == NetworkKeys.EnableRemoteAccess).Outcome);
-        Assert.Equal(new[] { "10.0.0.5", "127.0.0.1", "10.0.0.9" }, rig.Config.ReadFile().KnownProxies);
+        Assert.Equal(new[] { "192.168.1.0/24", "10.0.0.0/8" }, rig.Config.ReadFile().LocalNetworkSubnets);
         Assert.False(rig.Config.ReadFile().EnableRemoteAccess);
-        Assert.Equal(NetworkKeys.KnownProxies, Assert.Single(rig.Journal.Entries(), e => e.Kind == JournalKinds.JellyfinSetting).Key);
+        Assert.Equal(NetworkKeys.LocalNetworkSubnets, Assert.Single(rig.Journal.Entries(), e => e.Kind == JournalKinds.JellyfinSetting).Key);
     }
 
     [Fact]

@@ -330,6 +330,13 @@ public sealed class WizardServices : IHostedService, IDisposable
     /// <summary>For tests: the router's close of old forwards.</summary>
     internal Func<IReadOnlyList<OldForward>, CancellationToken, Task<IReadOnlyList<OldForwardResult>>>? CloseOldOverride { get; init; }
 
+    /// <summary>For tests: the router's release of the forwards still to close.</summary>
+    internal Func<CancellationToken, Task<IReadOnlyList<ForwardReport>>>? CloseLeftOverride { get; init; }
+
+    /// <summary>"Try again" for forwards still to close: releases only those, each only on its own router.</summary>
+    internal Task<IReadOnlyList<ForwardReport>> CloseLeftForwardsAsync(CancellationToken ct)
+        => CloseLeftOverride is { } fake ? fake(ct) : _services!.GetRequiredService<RouterServices>().Mapper.ReleaseLeftAsync(ct);
+
     /// <summary>
     /// "Close these" (T51): removes the old forwards of Jellyfin's own ports that the check listed, and no others. The
     /// list comes from setup's own record, never from the request, so the page can't name a mapping to delete. What
@@ -443,6 +450,7 @@ public sealed class WizardServices : IHostedService, IDisposable
         var health = sp.GetRequiredService<HealthServices>();
         var ports = sp.GetRequiredService<PortTable>();
         var network = sp.GetRequiredService<JellyfinNetwork>();
+        var router = sp.GetRequiredService<RouterServices>();
         return new StatusInputs
         {
             Config = ConfigGate.Read,
@@ -470,6 +478,11 @@ public sealed class WizardServices : IHostedService, IDisposable
                 BonfirePinLogin = bonfirePinLogin,
                 Hairpin = health.Health.Last?.Hairpin,
                 Sync = health.Sync.Last?.Outcome,
+                StillToClose = router.RecordedForwards().Where(f => f.State == ForwardStates.Closing).Select(f => f.ExternalPort.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + f.Protocol).ToList(),
+
+                // Trailhead's own working forward meeting another device is health's to report; this is for the rest.
+                OtherRouter = router.LastRun?.Forwards.Any(r => r.Outcome == ForwardOutcome.OtherRouter
+                    && !(r.Record.Owner == Router.RouterMapper.TrailheadOwner && r.Record.State != ForwardStates.Closing)) == true,
             },
         };
     }
@@ -596,8 +609,8 @@ public sealed class WizardServices : IHostedService, IDisposable
                     AdminKnownProxies = network.AdminKnownProxies,
                     AdminPublishedUrls = network.AdminOutsideUrls,
                     Forwarders = () => ForwardedHeaderWatch.Shared.Recent(TimeSpan.FromHours(1))
-                        .Select(s => (s.Source, LiveTrust.Trusts(live?.Value, s.Source))).ToList(),
-                    AdminWithoutPassword = () => AdminWithoutPassword(sp.GetService<IUserManager>()),
+                        .Select(s => (s.Source, LiveTrust.Trusts(live?.Value, s.Source), s.Count)).ToList(),
+                    PasswordlessAdmins = () => PasswordlessAdmins(sp.GetService<IUserManager>()),
                     OurForwardPorts = () => router.RecordedForwards().Where(f => f.Owner == Router.RouterMapper.TrailheadOwner).Select(f => f.ExternalPort).ToList(),
                 },
                 HasUsableCertificate = host => Usable(certificates, host),
@@ -646,6 +659,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                     return closed;
                 },
                 RestoreSettings = (ids, ct) => network.RestoreAsync(ids, force: false, ct),
+                PublishedUrls = network.PublishedUrls,
                 StopEdge = async _ =>
                 {
                     if (sp.GetService<EdgeService>() is { } edge)
@@ -657,6 +671,8 @@ public sealed class WizardServices : IHostedService, IDisposable
                         sp.GetRequiredService<PortTable>().ReleaseEdge();
                     }
                 },
+                // The same one the address sync holds (HealthServices).
+                DnsLock = (SemaphoreSlim)Campground.Shared.Registry.CampgroundRegistry.Section("trailhead.locks").GetOrAdd("dns", _ => new SemaphoreSlim(1, 1)),
                 DeleteName = async (sealedKey, name, ct) =>
                 {
                     if (!new DynuKey(SecretBox.ForPurpose("trailhead")).TryOpen(sealedKey, out var key))
@@ -679,17 +695,18 @@ public sealed class WizardServices : IHostedService, IDisposable
     /// Disabled accounts can't sign in, and an account on another sign-in provider (LDAP, SSO) has no local password by
     /// design, so neither is warned about.
     /// </summary>
-    internal static bool? AdminWithoutPassword(IUserManager? users)
+    internal static IReadOnlyCollection<string>? PasswordlessAdmins(IUserManager? users)
     {
         if (users is null)
         {
             return null;
         }
 
-        return users.GetUsers().Any(u => u.HasPermission(PermissionKind.IsAdministrator)
+        return users.GetUsers().Where(u => u.HasPermission(PermissionKind.IsAdministrator)
             && !u.HasPermission(PermissionKind.IsDisabled)
             && string.IsNullOrEmpty(u.Password)
-            && (u.AuthenticationProviderId ?? string.Empty).EndsWith("DefaultAuthenticationProvider", StringComparison.Ordinal));
+            && (u.AuthenticationProviderId ?? string.Empty).EndsWith("DefaultAuthenticationProvider", StringComparison.Ordinal))
+            .Select(u => u.Id.ToString("N", System.Globalization.CultureInfo.InvariantCulture)).ToList();
     }
 
     /// <summary>A stored certificate for <paramref name="host"/> that is good for more than a day.</summary>

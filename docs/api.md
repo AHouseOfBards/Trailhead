@@ -41,8 +41,9 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/ports/approve` | admin | Approves one pending request (`{"key": "..."}`) and opens it. Answers why when it can't (`Refused`). |
 | `POST` | `/trailhead/ports/revoke` | admin | Closes one plugin's range and drops its approval. |
 | `POST` | `/trailhead/ports/auto` | admin | Turns "Open ports for Campground plugins without asking" on or off (`{"enabled": true}`). |
-| `POST` | `/trailhead/router/close-old` | admin | "Close these": removes the old router forwards of Jellyfin's own ports (8096, 8920, 1900, 7359) that the check found pointing at this server, and no others. |
-| `POST` | `/trailhead/proxy/trust` | admin | Trust my proxy, after setup chose Keep my proxy: adds the proxy to Known proxies (journalled). |
+| `POST` | `/trailhead/router/close-old` | admin | "Close these": removes the old router forwards of Jellyfin's own ports (the ports it listens on, read from its settings, 8096 and 8920 by default, plus UDP 1900 and 7359) that the check found pointing at this server, on the router the check saw, and no others. |
+| `POST` | `/trailhead/router/close-left` | admin | "Try again" for router forwards still to close: forwards whose release (Remove, a closed plugin range) the router didn't finish. Releases only those, and only on the router each was made on. Answers `{"results": [...], "left": n}`. The lease task also retries them every ten minutes and never renews them. |
+| `POST` | `/trailhead/proxy/trust` | admin | Trust my proxy, after setup chose Keep my proxy: takes `{ Address }`, the address the page showed, and adds it to Known proxies (journalled). Any other address is `proxy_changed`. |
 | `POST` | `/trailhead/restart` | admin | Restarts Jellyfin, for a saved setting that waits for it. |
 | `POST` | `/trailhead/attention/dismiss` | admin | Hides one "Needs attention" item until it changes (`{"id": "...", "fingerprint": "..."}`). |
 | `POST` | `/trailhead/status/public-note-seen` | admin | The "your name is public" note has been read; it isn't shown again. |
@@ -66,10 +67,11 @@ from these:
   and `Forwarded`, `X-Real-IP` and `X-Original-*`, are dropped.
 - Headers named in the client's `Connection` header, and `Keep-Alive` and `Proxy-Connection`, are dropped.
 - Until its self-test passes, it answers `503` with `Retry-After` and a short plain-text reason, to everyone.
-- Failed sign-ins on `POST /Users/AuthenticateByName`, `POST /Users/{id}/Authenticate` and
-  `POST /Users/AuthenticateWithQuickConnect` slow down: after 3 failures for one name from one address (or 20 for
-  any names from one address), each next try waits, from 1 second doubling to 30. A success clears it. More than a few
-  tries waiting at once get `429` with `Retry-After`.
+- Failed sign-ins on `POST /Users/AuthenticateByName`, `POST /Users/{id}/Authenticate`,
+  `POST /Users/AuthenticateWithQuickConnect` and `POST /Users/ForgotPassword/Pin` slow down: after 3 failures for one
+  name from one address (or 20 for any names from one address), each next try waits, from 1 second doubling to 30.
+  Tries in flight count too, but no try waits more than 30 seconds, and a success clears it. Only when 256 tries are
+  waiting at once, across every address, does a new one get `429` with `Retry-After`.
 - Paths under `/.trailhead/` are Trailhead's own and never reach Jellyfin. `GET /.trailhead/phone/{token}` answers a
   short HTML page while the token from `POST /trailhead/phone-test` is live (15 minutes, one at a time); a request
   from outside the home network uses it up. Everything else there is `404`. Like every other path, it answers `503`
@@ -103,8 +105,10 @@ administrator gives 403. The Dynu key goes in a request body only, never the que
 - `SuggestedSubnet` is the /24 of the caller's private IPv4 address for the Docker question, or null.
 
 `POST /trailhead/setup/run` answers the runner state. `POST /trailhead/setup/answer` takes any of
-`{ Proxy, DockerSubnet, FinishRouterLater, AdminWarningSeen }` (`Proxy` is `keep`, `trust` or `full`; an empty
-`DockerSubnet` means none) and answers the runner state.
+`{ Proxy, ProxyAddress, DockerSubnet, FinishRouterLater, AdminWarningSeen }` (`Proxy` is `keep`, `trust` or `full`; an empty
+`DockerSubnet` means none) and answers the runner state. `trust` needs `ProxyAddress`, the address the check offered
+(`Check.UntrustedProxy`, shown on the button): missing or unreadable is `bad_request`, any other address `proxy_changed`.
+Only a private home address seen steadily as the forwarder is ever offered.
 
 `GET /trailhead/remove` answers `{ Settings, Forwards, FirewallRules, Name, DeletesName, HasCertificate, RestartNeeded }`.
 `POST /trailhead/remove` takes `{ Keep, DeleteCertificate }` (`Keep` is a list of setting ids from `Settings`;
@@ -185,6 +189,7 @@ come with `Retry-After`.
 | `not_set_up` | 409 | There is no name yet, so there is nothing to test. |
 | `setup_running` | 409 | Setup is running; the route waits for it to stop. |
 | `answer_too_late` | 409 | Jellyfin's settings are already written, so this answer can't change them. Remove is the way back. |
+| `proxy_changed` | 409 | The proxy address the check offers isn't the one sent: the page is out of date. |
 | `not_found` | 404 | Trailhead hasn't journalled that setting. |
 | `no_test_link` | 404 | There is no live phone-test link (`phone-test/qr`). |
 | `no_listener` | 409 | `firewall/allow-public` before Trailhead's listener has a port. |
@@ -221,12 +226,17 @@ Fields keep their type and meaning within a major version. Callers ignore fields
 `campground.ports.v1`, minor 0, in-process through Campground.Shared `PortsClient`:
 
 - `request` waits as `pending` until an admin approves it on Trailhead's page, unless "Open ports for Campground
-  plugins without asking" is on or the same plugin, protocol and range were approved before. An approved range is
-  one router forward per port (outside port = inside port) and, when asked, a firewall rule for Jellyfin's program.
-  It answers within about 8 seconds; a range that takes longer answers `pending` and the plugin asks `status` later.
-- Refused before the router is asked: more than 100 ports, any of Jellyfin's own ports (8096, 8920 TCP; 1900, 7359
-  UDP), Trailhead's own (443, 10443 and its listener's port), a range that overlaps another approved one or another
-  owner's forward, and a port something outside Jellyfin holds.
+  plugins without asking" is on or exactly the same request was approved before. An approval covers the plugin, protocol, range,
+  router or firewall-only, and purpose; a request that changes any of them waits as `pending` again. An approved
+  range is one router forward per port (outside port = inside port) and, when asked, a firewall rule for Jellyfin's
+  program. It answers within about 8 seconds; a range that takes longer answers `pending` and the plugin asks
+  `status` later.
+- Refused before the router is asked: more than 100 ports in a range or in all of one plugin's ranges; more than 10
+  waiting requests from one plugin or 50 in all; ports below 1024 and the remote-login ports 135, 139, 445, 3389,
+  5900, 5985 and 5986; Jellyfin's own ports (the ones in its settings and the ones it listens on, plus UDP 1900 and
+  7359); Trailhead's own (443, 10443 and its listener's port); a range that overlaps another approved one or another
+  owner's forward; and a port something outside Jellyfin holds, checked again when the range opens and while it
+  stays open (a range closes if another program starts on one of its ports).
 - `release` closes the forwards and keeps the approval. `status` answers the state and, for `manual`, the steps.
 - When Jellyfin's plugin list says the plugin is disabled, its forwards close (the approval stays). When it's
   uninstalled, the approval goes too. There is no timer: a server switched off for a weekend keeps its forwards.

@@ -25,12 +25,10 @@ internal sealed class ThrottleOptions
     internal TimeSpan Forget { get; init; } = TimeSpan.FromMinutes(30);
 
     /// <summary>
-    /// Tries one pair may have waiting at once. One person never has more than one or two in flight; a guesser who
-    /// opens hundreds of connections at once would otherwise all wait out the same delay and then go together.
+    /// Tries that may be waiting or in flight at once, over every address. Past it a try is refused (429), the only
+    /// refusal there is. See <see cref="LoginThrottle.Enter"/> for why it isn't per address.
     /// </summary>
-    internal int MaxWaitingPerPair { get; init; } = 4;
-
-    internal int MaxWaitingPerAddress { get; init; } = 16;
+    internal int MaxWaitingTotal { get; init; } = 256;
 
     /// <summary>Most keys held at once (each table). See <see cref="LoginThrottle"/> for what happens at the cap.</summary>
     internal int MaxKeys { get; init; } = 10_000;
@@ -49,6 +47,12 @@ internal enum SignInRoute
 
     /// <summary><c>POST /Users/AuthenticateWithQuickConnect</c> (UserController.cs:245).</summary>
     QuickConnect,
+
+    /// <summary>
+    /// <c>POST /Users/ForgotPassword/Pin</c> (UserController.cs:566), anonymous: a right PIN sets that user's password
+    /// to the PIN (DefaultPasswordResetProvider.cs:77). A wrong one is a 404, see <see cref="SignInRoutes.Outcome"/>.
+    /// </summary>
+    Pin,
 }
 
 internal static class SignInRoutes
@@ -83,11 +87,18 @@ internal static class SignInRoutes
             return SignInRoute.QuickConnect;
         }
 
+        if (p.Equals("/Users/ForgotPassword/Pin", StringComparison.OrdinalIgnoreCase))
+        {
+            return SignInRoute.Pin;
+        }
+
         var parts = p.Split('/');
         if (parts.Length == 4 && parts[0].Length == 0 && parts[1].Equals("Users", StringComparison.OrdinalIgnoreCase)
             && parts[3].Equals("Authenticate", StringComparison.OrdinalIgnoreCase) && parts[2].Length is > 0 and <= 64)
         {
-            userId = parts[2].ToLowerInvariant();
+            // Jellyfin binds the id as a Guid (UserController.cs:178-186), from any of its written forms: keyed on the
+            // raw text, writing the same id four ways gave four keys for one user.
+            userId = Guid.TryParse(parts[2], out var id) ? id.ToString("N") : parts[2].ToLowerInvariant();
             return SignInRoute.ById;
         }
 
@@ -97,8 +108,10 @@ internal static class SignInRoutes
     /// <summary>
     /// What Jellyfin's answer means. 401 is a wrong name or password (SessionManager.cs:1745 throws
     /// AuthenticationException, which ExceptionMiddleware.cs:128 turns into 401), 403 a user not allowed in from that
-    /// device or at their session limit (SessionManager.cs:1751-1759), and 404 an unknown user id or Quick Connect
-    /// secret (UserController.cs:189, QuickConnectManager.cs:180). Anything else is neither: a 400 guesses nothing.
+    /// device or at their session limit (SessionManager.cs:1751-1759), and 404 an unknown user id, Quick Connect
+    /// secret (UserController.cs:189, QuickConnectManager.cs:180) or password-reset PIN (DefaultPasswordResetProvider.cs:85
+    /// throws ResourceNotFoundException, which ExceptionMiddleware.cs:132 turns into 404; a right PIN is a 200).
+    /// Anything else is neither: a 400 guesses nothing.
     /// </summary>
     internal static SignInOutcome Outcome(int status) => status switch
     {
@@ -136,6 +149,7 @@ internal sealed class LoginThrottle
     private readonly Table _pairs;
     private readonly Table _addresses;
     private DateTimeOffset _lastPrune;
+    private int _waiting;
 
     internal LoginThrottle(ThrottleOptions options, TimeProvider time)
     {
@@ -144,6 +158,15 @@ internal sealed class LoginThrottle
         _lastPrune = time.GetUtcNow();
         _pairs = new Table(options.MaxKeys, options.FreePerPair);
         _addresses = new Table(options.MaxKeys, options.FreePerAddress);
+    }
+
+    /// <summary>The failures counted for one address and name (tests).</summary>
+    internal int FailuresFor(IPAddress client, string user)
+    {
+        lock (_gate)
+        {
+            return _pairs.Find(PairKey(client, user))?.Failures ?? 0;
+        }
     }
 
     /// <summary>How many pairs are held (tests).</summary>
@@ -180,27 +203,44 @@ internal sealed class LoginThrottle
     /// Asks for a try. The ticket says how long to wait before sending it on, or that too many are waiting already.
     /// Every ticket that isn't refused must be finished with <see cref="Finish"/>.
     /// </summary>
+    /// <remarks>
+    /// Tries in flight push the next start back, but no try waits longer than <see cref="ThrottleOptions.MaxDelay"/>:
+    /// a longer wait is a refusal by another name for any client that gives up first. There used to be caps per
+    /// address (16) and per pair (4) that answered 429, and they were the lock-out T7 rules out: a guesser on a CGNAT
+    /// address keeping 16 tries in flight refused every other sign-in from it (security review 1, #2). So the only
+    /// cap is over every address, and it is there for memory: each try held here is a parked request with its
+    /// connection and up to 64 KB of body. A per-address share of it would bring the lock-out back. The cost is that
+    /// one address with many connections can fill it; then everyone gets 429 until those tries end, which happens
+    /// within the delay ceiling. It also bounds a guesser to <c>MaxWaitingTotal</c> tries per ceiling.
+    /// </remarks>
     internal Ticket Enter(IPAddress client, string user)
     {
         var address = "a|" + AddressKey(client);
-        var pair = "p|" + AddressKey(client) + "|" + (user ?? string.Empty).Trim().ToLowerInvariant();
+        var pair = PairKey(client, user);
         lock (_gate)
         {
             var now = _time.GetUtcNow();
+            if (_waiting >= _options.MaxWaitingTotal)
+            {
+                return Ticket.Refused(_options.MaxDelay);
+            }
+
             Prune(now);
             var a = _addresses.GetOrAdd(address, now);
             var p = _pairs.GetOrAdd(pair, now);
-            if ((p?.Waiting ?? 0) >= _options.MaxWaitingPerPair || (a?.Waiting ?? 0) >= _options.MaxWaitingPerAddress)
-            {
-                var until = Max(p?.NextStart ?? now, a?.NextStart ?? now);
-                return Ticket.Refused(Max(until - now, TimeSpan.FromSeconds(1)));
-            }
-
-            var start = Max(now, Max(p?.NextStart ?? now, a?.NextStart ?? now));
+            var start = now + Max(Until(p, now), Until(a, now));
             Reserve(p, start, _options.FreePerPair);
             Reserve(a, start, _options.FreePerAddress);
+            _waiting++;
             return new Ticket(this, address, pair, start - now);
         }
+    }
+
+    // How long a key holds the next try back, never past the ceiling.
+    private TimeSpan Until(Entry? entry, DateTimeOffset now)
+    {
+        var wait = (entry?.NextStart ?? now) - now;
+        return wait <= TimeSpan.Zero ? TimeSpan.Zero : wait > _options.MaxDelay ? _options.MaxDelay : wait;
     }
 
     /// <summary>The wait before a try, after this many failures that count against the free ones.</summary>
@@ -221,6 +261,7 @@ internal sealed class LoginThrottle
         lock (_gate)
         {
             var now = _time.GetUtcNow();
+            _waiting = Math.Max(0, _waiting - 1);
             foreach (var (table, key, free) in new[] { (_pairs, pair, _options.FreePerPair), (_addresses, address, _options.FreePerAddress) })
             {
                 if (table.Find(key) is not { } entry)
@@ -277,6 +318,9 @@ internal sealed class LoginThrottle
         _pairs.Prune(now, _options.Forget);
         _addresses.Prune(now, _options.Forget);
     }
+
+    private static string PairKey(IPAddress client, string? user)
+        => "p|" + AddressKey(client) + "|" + (user ?? string.Empty).Trim().ToLowerInvariant();
 
     private static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 

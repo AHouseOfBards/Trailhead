@@ -214,6 +214,7 @@ public sealed class PortsServices : IHostedService, IDisposable
                 Owner = id => plugins is null
                     ? OwnerState.Running
                     : PluginOwners.Of(plugins.Plugins.Select(p => (p.Name, p.Manifest.Status)), id),
+                JellyfinPorts = router.JellyfinPorts,
                 Journal = sp.GetRequiredService<Journal>(),
             },
             _logger);

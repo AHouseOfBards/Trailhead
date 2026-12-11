@@ -353,7 +353,8 @@ internal sealed class HealthService : IDisposable
             return new HealthCheck(CheckIds.Router, CheckState.CouldNotTell, "check_failed", null, false);
         }
 
-        var ours = forwards.Where(f => f.Owner == RouterMapper.TrailheadOwner).ToList();
+        // A forward still to close isn't what remote access runs on; the status page lists it on its own.
+        var ours = forwards.Where(f => f.Owner == RouterMapper.TrailheadOwner && f.State != ForwardStates.Closing).ToList();
         if (hostname.Length == 0 || ours.Count == 0)
         {
             // Not set up, or "finish the router later" (T38): shown on the page, never a fault.
@@ -365,8 +366,8 @@ internal sealed class HealthService : IDisposable
             return new HealthCheck(CheckIds.Router, CheckState.CouldNotTell, "not_run_yet", null, false);
         }
 
-        var mine = run.Forwards.Where(r => r.Record.Owner == RouterMapper.TrailheadOwner).ToList();
-        var bad = mine.FirstOrDefault(r => r.Fault) ?? mine.FirstOrDefault(r => r.Outcome is ForwardOutcome.PointsElsewhere or ForwardOutcome.RouterMissing or ForwardOutcome.Failed);
+        var mine = run.Forwards.Where(r => r.Record.Owner == RouterMapper.TrailheadOwner && r.Record.State != ForwardStates.Closing).ToList();
+        var bad = mine.FirstOrDefault(r => r.Fault) ?? mine.FirstOrDefault(r => r.Outcome is ForwardOutcome.PointsElsewhere or ForwardOutcome.RouterMissing or ForwardOutcome.Failed or ForwardOutcome.OtherRouter);
         if (bad is null)
         {
             return new HealthCheck(CheckIds.Router, CheckState.Ok, "in_place", run.At, false);
@@ -377,6 +378,7 @@ internal sealed class HealthService : IDisposable
         {
             ForwardOutcome.PointsElsewhere => "points_elsewhere",
             ForwardOutcome.RouterMissing => "router_missing",
+            ForwardOutcome.OtherRouter => "other_router",
             _ => "failed",
         };
         return new HealthCheck(CheckIds.Router, CheckState.Problem, code, null, bad.Fault);

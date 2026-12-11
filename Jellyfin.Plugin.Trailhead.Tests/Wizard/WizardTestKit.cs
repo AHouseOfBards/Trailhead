@@ -92,7 +92,7 @@ internal sealed class RunnerRig : IAsyncDisposable
 
     internal List<string> AdminProxies { get; } = new();
 
-    internal List<(IPAddress Source, bool Trusted)> Forwarders { get; } = new();
+    internal List<(IPAddress Source, bool Trusted, long Count)> Forwarders { get; } = new();
 
     internal bool? AdminWithoutPassword { get; set; } = false;
 
@@ -191,7 +191,7 @@ internal sealed class RunnerRig : IAsyncDisposable
                     AdminKnownProxies = () => AdminProxies,
                     AdminPublishedUrls = () => Array.Empty<string>(),
                     Forwarders = () => Forwarders,
-                    AdminWithoutPassword = () => AdminWithoutPassword,
+                    PasswordlessAdmins = () => AdminWithoutPassword switch { null => null, true => new[] { "admin" }, false => Array.Empty<string>() },
                 },
                 HasUsableCertificate = _ => HasCertificate,
                 RenewCertificate = _ =>

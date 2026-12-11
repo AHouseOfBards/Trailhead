@@ -23,12 +23,15 @@ public sealed class RemoverTests
         internal bool FirewallThrows { get; set; }
 
         internal bool CertificateThere { get; set; } = true;
+
+        internal string? HostnameAtDelete { get; set; }
     }
 
-    private static Remover Make(RunnerRig rig, Calls calls)
+    private static Remover Make(RunnerRig rig, Calls calls, SemaphoreSlim? dnsLock = null)
         => new(
             new RemoveEnvironment
             {
+                DnsLock = dnsLock,
                 Config = () => rig.Config,
                 UpdateConfig = change => change(rig.Config),
                 Journal = rig.Network.Journal,
@@ -52,6 +55,7 @@ public sealed class RemoverTests
                     calls.Order.Add("settings");
                     return await rig.Network.Network.RestoreAsync(ids, false, ct);
                 },
+                PublishedUrls = rig.Network.Network.PublishedUrls,
                 StopEdge = _ =>
                 {
                     calls.Order.Add("listener");
@@ -59,6 +63,7 @@ public sealed class RemoverTests
                 },
                 DeleteName = (_, name, _) =>
                 {
+                    calls.HostnameAtDelete = rig.Config.Hostname;
                     calls.Order.Add("name");
                     calls.NamesDeleted.Add(name);
                     return Task.FromResult(NameDeleteOutcomes.Deleted);
@@ -136,6 +141,58 @@ public sealed class RemoverTests
         Assert.DoesNotContain("127.0.0.1", xml.KnownProxies);
         Assert.Empty(rig.Network.Journal.Entries());
         Assert.Contains(parts.Single(p => p.Part == RemoveParts.Settings).Items, i => i.Id == published.Id && i.Outcome == PartOutcomes.Kept);
+    }
+
+    [Fact]
+    public async Task Trailheads_name_is_not_deleted_while_Jellyfin_still_publishes_a_url_on_it()
+    {
+        var (rig, _) = await SetUpAsync();
+        await using var __ = rig;
+        rig.Config.NameCreatedByTrailhead = RunnerRig.Host;
+        var published = rig.Network.Journal.Find(JournalKinds.JellyfinSetting, NetworkKeys.PublishedServerUri)!;
+        var calls = new Calls();
+
+        // Kept: Jellyfin goes on sending clients to https://<name>. Deleting the name would free it for anyone to claim.
+        var parts = await Make(rig, calls).RunAsync(new[] { published.Id }, true, true, CancellationToken.None);
+
+        Assert.Contains("external=https://" + RunnerRig.Host, rig.Network.Config.ReadFile().PublishedServerUriBySubnet);
+        Assert.Empty(calls.NamesDeleted);
+        var name = parts.Single(p => p.Part == RemoveParts.Name);
+        Assert.Equal(PartOutcomes.Kept, name.Outcome);
+        Assert.Equal(RunnerRig.Host, rig.Config.NameCreatedByTrailhead);
+
+        // Once the URL is gone, the next Remove deletes it.
+        var xml = rig.Network.Config.ReadFile();
+        xml.PublishedServerUriBySubnet = Array.Empty<string>();
+        rig.Network.Config.SaveConfiguration("network", xml);
+        await Make(rig, calls).RunAsync(Array.Empty<string>(), true, true, CancellationToken.None);
+        Assert.Equal(new[] { RunnerRig.Host }, calls.NamesDeleted);
+    }
+
+    [Fact]
+    public async Task The_name_is_deleted_under_the_dns_lock_and_only_once_the_sync_has_let_go_of_it()
+    {
+        var (rig, _) = await SetUpAsync();
+        await using var __ = rig;
+        rig.Config.NameCreatedByTrailhead = RunnerRig.Host;
+        var calls = new Calls();
+        using var dns = new SemaphoreSlim(1, 1);
+
+        // A sync is running: it holds the lock.
+        await dns.WaitAsync();
+        var remove = Make(rig, calls, dns).RunAsync(Array.Empty<string>(), true, true, CancellationToken.None);
+        await Task.Delay(500);
+        Assert.Empty(calls.NamesDeleted);
+        Assert.False(remove.IsCompleted);
+
+        dns.Release();
+        await remove.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(new[] { RunnerRig.Host }, calls.NamesDeleted);
+
+        // The name was already cleared when it was deleted, so a sync that ran next saw nothing to claim again.
+        Assert.Equal(string.Empty, calls.HostnameAtDelete);
+        Assert.Equal(1, dns.CurrentCount);
     }
 
     [Fact]

@@ -366,7 +366,9 @@ internal sealed class SetupRunner : IDisposable
                     return true;
                 }
 
-                if (facts.HasProxy && !ProxyChoices.IsKnown(answers.Proxy))
+                // Trust is an answer about one address. If the check now names another (or none was confirmed), the
+                // admin hasn't approved this one, so ask again rather than trust it.
+                if (facts.HasProxy && (!ProxyChoices.IsKnown(answers.Proxy) || (answers.Proxy == ProxyChoices.Trust && ConfirmedProxy(facts, answers) is null)))
                 {
                     Ask(Questions.Proxy);
                     return false;
@@ -507,9 +509,9 @@ internal sealed class SetupRunner : IDisposable
 
         if (facts is not null && facts.HasProxy && answers.Proxy is ProxyChoices.Keep or ProxyChoices.Trust)
         {
-            if (answers.Proxy == ProxyChoices.Trust && facts.UntrustedProxy is { } text && IPAddress.TryParse(text, out var proxy))
+            if (answers.Proxy == ProxyChoices.Trust && ConfirmedProxy(facts, answers) is { } proxy)
             {
-                // T40: the one Jellyfin setting Keep my proxy may change, and only because the admin pressed it.
+                // T40: the one Jellyfin setting Keep my proxy may change, and only the address the admin confirmed.
                 var trust = await _env.ApplyOne(NetworkKeys.KnownProxies, new NetworkPlan(proxy, Hostname()), ct).ConfigureAwait(false);
                 if (trust.Outcome == SettingOutcome.Failed)
                 {
@@ -758,13 +760,20 @@ internal sealed class SetupRunner : IDisposable
         return false;
     }
 
-    /// <summary>Trust my proxy, from the status page. Null when there's nothing to trust or a run owns the settings.</summary>
-    internal async Task<SettingResult?> TrustProxyAsync(CancellationToken ct)
+    /// <summary>The address Trust my proxy would add, as the page shows it, or null when there's nothing to trust.</summary>
+    internal IPAddress? OfferedProxy()
+        => _env.Config().KeepMyProxy && _env.Progress.Read().Check?.UntrustedProxy is { } text && IPAddress.TryParse(text, out var proxy) ? proxy : null;
+
+    /// <summary>
+    /// Trust my proxy, from the status page, for the one address the admin confirmed. Null when there's nothing to
+    /// trust, the offered address is another one, or a run owns the settings.
+    /// </summary>
+    internal async Task<SettingResult?> TrustProxyAsync(IPAddress confirmed, CancellationToken ct)
     {
         // T51's fix button for "a proxy left untrusted": Trust my proxy (T40) after setup, the same one journalled
         // Known-proxies entry, and only under Keep my proxy, where Known proxies isn't Trailhead's own.
         var position = _env.Progress.Read();
-        if (IsRunning || !_env.Config().KeepMyProxy || position.Check?.UntrustedProxy is not { } text || !IPAddress.TryParse(text, out var proxy))
+        if (IsRunning || OfferedProxy() is not { } proxy || !proxy.Equals(confirmed) || position.Check is null)
         {
             return null;
         }
@@ -772,7 +781,11 @@ internal sealed class SetupRunner : IDisposable
         var result = await _env.ApplyOne(NetworkKeys.KnownProxies, new NetworkPlan(proxy, Hostname()), ct).ConfigureAwait(false);
         if (result.Outcome != SettingOutcome.Failed)
         {
-            _env.Progress.Answer(a => a.Proxy = ProxyChoices.Trust);
+            _env.Progress.Answer(a =>
+            {
+                a.Proxy = ProxyChoices.Trust;
+                a.ProxyAddress = proxy.ToString();
+            });
             var check = _env.Progress.Read().Check ?? position.Check;
             check.ProxySigns.Remove(ProxySigns.UntrustedProxy);
             _env.Progress.SaveCheck(check);
@@ -798,7 +811,8 @@ internal sealed class SetupRunner : IDisposable
         if (config.KeepMyProxy)
         {
             // With Keep my proxy the only setting Trailhead wrote is the proxy's own Known-proxies entry (T40).
-            forwarding = position.Check?.UntrustedProxy is { } text && IPAddress.TryParse(text, out var proxy) ? proxy : null;
+            // The address the admin confirmed; setups from before that was kept fall back to the check's.
+            forwarding = (position.Answers.ProxyAddress ?? position.Check?.UntrustedProxy) is { } text && IPAddress.TryParse(text, out var proxy) ? proxy : null;
         }
         else
         {
@@ -1006,6 +1020,13 @@ internal sealed class SetupRunner : IDisposable
             _state = state;
         }
     }
+
+    /// <summary>The proxy to trust: the check's offer, only when it is the very address the admin confirmed.</summary>
+    internal static IPAddress? ConfirmedProxy(CheckFacts facts, SetupAnswers answers)
+        => facts.UntrustedProxy is { } offered && IPAddress.TryParse(offered, out var proxy)
+           && answers.ProxyAddress is { } confirmed && IPAddress.TryParse(confirmed, out var said) && proxy.Equals(said)
+            ? proxy
+            : null;
 
     private void Ask(string question)
     {

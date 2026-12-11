@@ -86,7 +86,8 @@ internal sealed class SelfTest
 
     /// <summary>
     /// The address the self-test connects from: in 127.0.0.0/8, which every host has on loopback (Windows and Linux
-    /// alike), so it needs no network and is never the forwarding address (which is 127.0.0.1, ::1 or a LAN address).
+    /// alike), so it needs no network and is never the forwarding address (Edge's own 127.84.72.1, 127.0.0.1, ::1 or a
+    /// LAN address).
     /// </summary>
     internal static IPAddress SourceFor(IPAddress forwarding)
         => forwarding.Equals(IPAddress.Parse("127.0.0.2")) ? IPAddress.Parse("127.0.0.3") : IPAddress.Parse("127.0.0.2");

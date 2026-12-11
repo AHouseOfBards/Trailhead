@@ -384,10 +384,10 @@ public sealed class SetupRunnerTests
     public async Task Trust_my_proxy_journals_the_one_address_and_restarts()
     {
         await using var rig = await ProvenRig();
-        rig.Forwarders.Add((IPAddress.Parse("192.168.1.2"), false));
+        rig.Forwarders.Add((IPAddress.Parse("192.168.1.2"), false, 50));
 
         await rig.RunAsync();
-        rig.Progress.Answer(a => a.Proxy = ProxyChoices.Trust);
+        rig.Progress.Answer(a => { a.Proxy = ProxyChoices.Trust; a.ProxyAddress = "192.168.1.2"; });
         var snap = await rig.RunThroughAsync();
 
         Assert.Equal(EndStates.ProxyKept, snap.Outcome?.State);

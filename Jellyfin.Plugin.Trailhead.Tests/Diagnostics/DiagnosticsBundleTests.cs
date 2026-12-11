@@ -138,6 +138,38 @@ public sealed class DiagnosticsBundleTests : IDisposable
         Assert.Equal("{\"ok\":true}", files["journal.json"]);
     }
 
+    [Fact]
+    public void An_old_published_domain_the_windows_user_and_a_short_ipv6_are_hidden_by_default()
+    {
+        // The documents as WizardServices serialises them: the journal's before-value holds the admin's own earlier
+        // published URL, and a JSON path doubles its backslashes.
+        var journal = "[{\"Kind\":\"network\",\"Key\":\"PublishedServerUriBySubnet\",\"Before\":[\"external=https://media.example.org\",\"internal=lan.example.net\"],\"Written\":[\"external=https://" + Name + "\"]}]";
+        var firewall = "[{\"Program\":\"C:\\\\Users\\\\alice\\\\Jellyfin\\\\jellyfin.exe\",\"Other\":\"/home/bobby/jellyfin/jellyfin\"}]";
+        var zip = DiagnosticsBundle.Build(
+            Inputs(new[] { Log("[2026-12-11 10:00:00.000 +00:00] [INF] [1] Jellyfin.Plugin.Trailhead.Health.AddressSync: seen 2001::5 and ::1 at 10:00:00") }, ("journal", () => journal), ("firewall", () => firewall)),
+            showAddresses: false);
+
+        var text = All(zip);
+        foreach (var never in new[] { "media.example.org", "lan.example.net", "alice", "bobby", "2001::5" })
+        {
+            Assert.DoesNotContain(never, text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Contains("%USERPROFILE%\\\\Jellyfin\\\\jellyfin.exe", text, StringComparison.Ordinal);
+        Assert.Contains("~/jellyfin/jellyfin", text, StringComparison.Ordinal);
+        Assert.Contains("::1 at 10:00:00", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("seen 2001::5 here", "seen [public address] here")]
+    [InlineData("seen 2a02::1 here", "seen [public address] here")]
+    [InlineData("seen ::1 here", "seen ::1 here")]
+    [InlineData("seen fe80::1 here", "seen fe80::1 here")]
+    [InlineData("at 10:00:00.000", "at 10:00:00.000")]
+    [InlineData("mac aa:bb:cc:dd:ee:ff", "mac aa:bb:cc:dd:ee:ff")]
+    public void Short_ipv6_forms_are_candidates_and_only_public_ones_are_replaced(string text, string expected)
+        => Assert.Equal(expected, DiagnosticsBundle.Redact(text, Array.Empty<string>(), Array.Empty<string>(), showAddresses: false));
+
     [Theory]
     [InlineData("10.0.0.1", false)]
     [InlineData("172.16.5.4", false)]

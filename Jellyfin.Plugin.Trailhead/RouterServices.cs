@@ -32,6 +32,9 @@ internal sealed class RouterOverrides
     internal Func<FirewallEnvironment>? Firewall { get; init; }
 
     internal TimeSpan? SearchWindow { get; init; }
+
+    /// <summary>Jellyfin's own ports. Production reads them live from Jellyfin (<see cref="Settings.JellyfinOwnPorts"/>).</summary>
+    internal Func<Settings.JellyfinPortList>? JellyfinPorts { get; init; }
 }
 
 /// <summary>The last lease run and when it finished. In memory only.</summary>
@@ -58,8 +61,8 @@ public sealed class RouterServices : IDisposable
     private LastLeaseRun? _last;
     private bool _disposed;
 
-    public RouterServices(IApplicationPaths applicationPaths, ILogger<RouterServices> logger)
-        : this(logger, new RouterOverrides(), applicationPaths)
+    public RouterServices(IApplicationPaths applicationPaths, ILogger<RouterServices> logger, IServiceProvider services)
+        : this(logger, new RouterOverrides { JellyfinPorts = Settings.JellyfinOwnPorts.FromJellyfin(services) }, applicationPaths)
     {
     }
 
@@ -89,7 +92,7 @@ public sealed class RouterServices : IDisposable
             lock (_gate)
             {
                 Ready();
-                return _mapper ??= new RouterMapper(Finder(), LanFor, Client, new ForwardsStore(Path.Combine(Folder(), "forwards.json")), Time, RouterLock(), _logger);
+                return _mapper ??= new RouterMapper(Finder(), LanFor, Client, new ForwardsStore(Path.Combine(Folder(), "forwards.json")), Time, RouterLock(), _logger) { JellyfinPorts = JellyfinPorts };
             }
         }
     }
@@ -101,7 +104,7 @@ public sealed class RouterServices : IDisposable
             lock (_gate)
             {
                 Ready();
-                return _probe ??= new NetworkProbe(Finder(), _overrides.PublicLookup ?? (_ownLookup ??= new PublicAddressLookup()), View, Files, Client, _logger);
+                return _probe ??= new NetworkProbe(Finder(), _overrides.PublicLookup ?? (_ownLookup ??= new PublicAddressLookup()), View, Files, Client, _logger) { JellyfinPorts = JellyfinPorts };
             }
         }
     }
@@ -122,6 +125,9 @@ public sealed class RouterServices : IDisposable
             }
         }
     }
+
+    /// <summary>Jellyfin's own ports here, read live. The broker's refusal and "Close these" both use this one list.</summary>
+    internal Func<Settings.JellyfinPortList> JellyfinPorts => _overrides.JellyfinPorts ?? (() => Settings.JellyfinOwnPorts.Defaults);
 
     /// <summary>The recorded forwards, read from the file; nothing is asked of the router.</summary>
     internal IReadOnlyList<ForwardRecord> RecordedForwards() => new ForwardsStore(Path.Combine(Folder(), "forwards.json")).Load();
