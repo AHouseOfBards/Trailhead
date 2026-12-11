@@ -549,15 +549,20 @@ test('T53: the outside check opt-out says what it does and saves on change', asy
 });
 
 test('ports: a waiting request has Approve; a refusal is said in words', async (t) => {
-    const grant = { Key: 'gametent/udp/50000-50002', PluginId: 'gametent', Purpose: 'Game streaming', Protocol: 'UDP', FirstPort: 50000, LastPort: 50002, State: 'pending', Open: false, Outcome: 'waiting', Command: null };
+    const grant = { Key: 'gametent/udp/50000-50002', PluginId: 'gametent', Purpose: 'Game streaming', Protocol: 'UDP', FirstPort: 50000, LastPort: 50002, State: 'pending', Open: false, Outcome: 'waiting', Command: null, NeedsRouterForward: true };
+    const local = { Key: 'gametent/udp/50010-50010', PluginId: 'gametent', Purpose: 'LAN discovery', Protocol: 'UDP', FirstPort: 50010, LastPort: 50010, State: 'pending', Open: false, Outcome: 'waiting', Command: null, NeedsRouterForward: false, NeedsHostFirewall: true };
+    const closing = { Key: 'gametent/tcp/50020-50020', PluginId: 'gametent', Purpose: 'x', Protocol: 'TCP', FirstPort: 50020, LastPort: 50020, State: 'approved', Open: true, Outcome: 'closed', Command: null, NeedsRouterForward: true, Closing: true };
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
-        'GET ports': s.ok({ AutoApprove: false, Grants: [grant] }),
+        'GET ports': s.ok({ AutoApprove: false, Grants: [grant, local, closing] }),
         'POST ports/approve': s.ok({ Refused: 'port_in_use', Ports: { AutoApprove: false, Grants: [grant] } })
     }));
     assert.ok(shown(page, 'th-ports') && !shown(page, 'th-ports-none'));
+    // Whether a range reaches the internet is part of what the admin approves.
+    assert.strictEqual(page.el('th-ports-list').children[1].children[0].textContent.indexOf('gametent: UDP 50010, ' + en['ports.reach.local'] + ' (LAN discovery)'), 0);
+    assert.ok(page.el('th-ports-list').children[2].children[0].textContent.indexOf(en['ports.state.closing']) > 0);
     const li = page.el('th-ports-list').children[0];
-    assert.ok(li.children[0].textContent.indexOf('gametent: UDP 50000-50002 (Game streaming)') === 0);
+    assert.strictEqual(li.children[0].textContent.indexOf('gametent: UDP 50000-50002, ' + en['ports.reach.internet'] + ' (Game streaming)'), 0);
     await clickNode(li.children[1]);
     assert.deepStrictEqual(calls(page, 'POST', 'ports/approve').map((r) => r.body), [{ Key: grant.Key }]);
     assert.strictEqual(text(page, 'th-notice'), en['ports.refused'].replace('{reason}', en['ports.status.port_in_use']));

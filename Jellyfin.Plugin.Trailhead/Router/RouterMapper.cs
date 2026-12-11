@@ -136,6 +136,9 @@ internal sealed class RouterMapper
         _logger = logger;
     }
 
+    /// <summary>Jellyfin's own ports here, read live (<see cref="Settings.JellyfinOwnPorts"/>), for "Close these".</summary>
+    internal Func<Settings.JellyfinPortList> JellyfinPorts { get; init; } = () => Settings.JellyfinOwnPorts.Defaults;
+
     internal IReadOnlyList<ForwardRecord> Recorded => _store.Load();
 
     /// <summary>
@@ -274,7 +277,7 @@ internal sealed class RouterMapper
                 return null;
             }
 
-            return await OldForwards.FindAsync(_client(target.Device.Service), lan, _store.Load(), ct).ConfigureAwait(false);
+            return await OldForwards.FindAsync(_client(target.Device.Service), lan, _store.Load(), JellyfinPorts().Listening, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -327,14 +330,14 @@ internal sealed class RouterMapper
 
             // Asked again now, not trusted from the check: the table may have changed since, and only a forward that is
             // still a Jellyfin port to this machine, and not ours, may go.
-            if (!OldForwards.IsOld(seen, lan, ours))
+            if (!OldForwards.IsOld(seen, lan, ours, JellyfinPorts().Listening))
             {
                 return new OldForwardResult(item, OldForwardOutcomes.Kept);
             }
 
             await client.DeleteAsync(item.ExternalPort, protocol, ct).ConfigureAwait(false);
             var after = await client.GetAsync(item.ExternalPort, protocol, ct).ConfigureAwait(false);
-            if (after is not null && OldForwards.IsOld(after, lan, ours))
+            if (after is not null && OldForwards.IsOld(after, lan, ours, JellyfinPorts().Listening))
             {
                 return new OldForwardResult(item, OldForwardOutcomes.Failed);
             }

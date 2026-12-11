@@ -439,9 +439,13 @@ export function grantLine(g) {
         else if (g.Outcome === 'closed' || g.Outcome === 'waiting') { stateKey = 'ports.state.closed'; }
         else { stateKey = 'ports.state.failed'; }
     }
+    if (g.Closing) { stateKey = 'ports.state.closing'; }
+    // Whether it reaches the internet is part of what the admin approves (a firewall-only range stays on this computer).
+    const reachKey = g.NeedsRouterForward ? 'ports.reach.internet' : 'ports.reach.local';
     return {
         key: 'ports.line',
         args: { plugin: g.PluginId, protocol: String(g.Protocol || '').toUpperCase(), range: range, purpose: g.Purpose },
+        reachKey: reachKey,
         stateKey: stateKey,
         action: g.State === 'approved' ? 'revoke' : 'approve'
     };
@@ -863,7 +867,7 @@ export function createController(view, env) {
         grants.forEach(function (g) {
             const line = grantLine(g);
             const li = el('li');
-            li.appendChild(el('span', t(line.key, line.args) + ' ' + t(line.stateKey) + ' '));
+            li.appendChild(el('span', t(line.key, Object.assign({ reach: t(line.reachKey) }, line.args)) + ' ' + t(line.stateKey) + ' '));
             li.appendChild(button(t('ports.' + line.action), function () { portAction(line.action, g.Key); }, line.action === 'approve'));
             if (g.Command) { li.appendChild(el('pre', g.Command, 'th-code')); }
             list.appendChild(li);
