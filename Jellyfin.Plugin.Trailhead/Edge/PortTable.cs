@@ -92,6 +92,27 @@ internal sealed class PortTable
         }
     }
 
+    /// <summary>
+    /// Gives Edge's port back (Remove): the reservation goes from the table, then its journal entry. Nothing happens
+    /// when there is none. A port is Trailhead's own and changes nothing outside, so there is nothing to restore.
+    /// </summary>
+    internal void ReleaseEdge()
+    {
+        lock (Gate)
+        {
+            var doc = Load();
+            if (doc is not null && doc.Reservations.RemoveAll(IsEdge) > 0)
+            {
+                new AtomicJsonFile(_path()).Save(doc);
+            }
+
+            if (_journal.Find(JournalKinds.PortReservation, EdgeJournalKey) is { } entry)
+            {
+                _journal.Remove(new[] { entry.Id });
+            }
+        }
+    }
+
     private static bool IsEdge(PortReservation r)
         => r.Owner == EdgeOwner && r.Purpose == EdgePurpose && string.Equals(r.Protocol, "tcp", StringComparison.OrdinalIgnoreCase);
 

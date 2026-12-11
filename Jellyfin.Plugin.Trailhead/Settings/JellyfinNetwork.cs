@@ -184,6 +184,20 @@ internal sealed class JellyfinNetwork
         }
     }
 
+    /// <summary>The Known proxies entries that are the admin's: saved now and not added by Trailhead (T31's check).</summary>
+    internal IReadOnlyList<string> AdminKnownProxies()
+    {
+        var ours = Ours(_journal.Find(JournalKinds.JellyfinSetting, NetworkKeys.KnownProxies));
+        return (ReadSaved().KnownProxies ?? Array.Empty<string>()).Where(p => !ours.Contains(p)).ToList();
+    }
+
+    /// <summary>The <c>external=</c>/<c>all=</c> published URLs that are the admin's, not Trailhead's (T31's check).</summary>
+    internal IReadOnlyList<string> AdminOutsideUrls()
+    {
+        var ours = Ours(_journal.Find(JournalKinds.JellyfinSetting, NetworkKeys.PublishedServerUri));
+        return (ReadSaved().PublishedServerUriBySubnet ?? Array.Empty<string>()).Where(p => !ours.Contains(p) && IsOutsideEntry(p)).ToList();
+    }
+
     /// <summary>
     /// Compares each journalled setting with what is saved now (T20). Known proxies that are saved but not yet in
     /// the live forwarded-headers options read as <see cref="DriftState.SavedNotInEffect"/>: Jellyfin builds those
