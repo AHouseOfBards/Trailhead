@@ -758,6 +758,29 @@ internal sealed class SetupRunner : IDisposable
         return false;
     }
 
+    /// <summary>Trust my proxy, from the status page. Null when there's nothing to trust or a run owns the settings.</summary>
+    internal async Task<SettingResult?> TrustProxyAsync(CancellationToken ct)
+    {
+        // T51's fix button for "a proxy left untrusted": Trust my proxy (T40) after setup, the same one journalled
+        // Known-proxies entry, and only under Keep my proxy, where Known proxies isn't Trailhead's own.
+        var position = _env.Progress.Read();
+        if (IsRunning || !_env.Config().KeepMyProxy || position.Check?.UntrustedProxy is not { } text || !IPAddress.TryParse(text, out var proxy))
+        {
+            return null;
+        }
+
+        var result = await _env.ApplyOne(NetworkKeys.KnownProxies, new NetworkPlan(proxy, Hostname()), ct).ConfigureAwait(false);
+        if (result.Outcome != SettingOutcome.Failed)
+        {
+            _env.Progress.Answer(a => a.Proxy = ProxyChoices.Trust);
+            var check = _env.Progress.Read().Check ?? position.Check;
+            check.ProxySigns.Remove(ProxySigns.UntrustedProxy);
+            _env.Progress.SaveCheck(check);
+        }
+
+        return result;
+    }
+
     /// <summary>
     /// "Put it back" for one drifted setting (T20): the same journalled write setup made, with today's plan. Null when
     /// the key isn't one Trailhead journalled, or while a run owns the settings.

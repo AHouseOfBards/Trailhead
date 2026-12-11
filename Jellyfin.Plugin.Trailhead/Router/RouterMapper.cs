@@ -144,7 +144,7 @@ internal sealed class RouterMapper
     /// instead and says so (<see cref="MapOutcome.Remapped"/>). Safe to run again: a mapping of ours that is in place
     /// is found and kept.
     /// </summary>
-    internal async Task<MapResult> MapAsync(int external, int internalPort, string protocol, CancellationToken ct)
+    internal async Task<MapResult> MapAsync(int external, int internalPort, string protocol, CancellationToken ct, string owner = TrailheadOwner)
     {
         protocol = Protocols.Normalise(protocol);
         CheckPort(external);
@@ -166,14 +166,14 @@ internal sealed class RouterMapper
             var client = _client(target.Device.Service);
             var lan = target.LanAddress.ToString();
             var allowFallback = external == 443 && internalPort != 443;
-            var first = await MapOnceAsync(client, lan, external, internalPort, protocol, allowFallback, ct).ConfigureAwait(false);
+            var first = await MapOnceAsync(client, lan, external, internalPort, protocol, allowFallback, owner, ct).ConfigureAwait(false);
             if (first.Reason == FallbackReason.None || first.Outcome != MapOutcome.Conflict && first.Outcome != MapOutcome.Failed)
             {
                 return first with { Router = status };
             }
 
             _logger.LogInformation("The router couldn't send outside port {External} here ({Reason}), so Trailhead is mapping outside port {Internal} instead.", external, first.Reason, internalPort);
-            var second = await MapOnceAsync(client, lan, internalPort, internalPort, protocol, false, ct).ConfigureAwait(false);
+            var second = await MapOnceAsync(client, lan, internalPort, internalPort, protocol, false, owner, ct).ConfigureAwait(false);
             return second.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease
                 ? second with { Outcome = MapOutcome.Remapped, Reason = first.Reason, Router = status }
                 : second with { Reason = first.Reason, Router = status };
@@ -260,6 +260,95 @@ internal sealed class RouterMapper
         }
     }
 
+    /// <summary>
+    /// The router's forwards of Jellyfin's own ports to this machine (T51), read only. Null when no router answered.
+    /// </summary>
+    internal async Task<IReadOnlyList<PortMapping>?> FindOldForwardsAsync(CancellationToken ct)
+    {
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var (target, _) = await LocateAsync(ct).ConfigureAwait(false);
+            if (target?.LanAddress is not { } lan)
+            {
+                return null;
+            }
+
+            return await OldForwards.FindAsync(_client(target.Device.Service), lan, _store.Load(), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// "Close these" (T51): deletes exactly the listed forwards of Jellyfin's own ports, each only if it still points at
+    /// this machine's address on the router's subnet and isn't one of Trailhead's own. The one place Trailhead deletes a
+    /// forward it didn't make, and only on the admin's press. Each is read back after.
+    /// </summary>
+    internal async Task<IReadOnlyList<OldForwardResult>> CloseOldForwardsAsync(IReadOnlyList<OldForward> listed, CancellationToken ct)
+    {
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var (target, _) = await LocateAsync(ct).ConfigureAwait(false);
+            if (target?.LanAddress is not { } lan)
+            {
+                return listed.Select(l => new OldForwardResult(l, OldForwardOutcomes.NoRouter)).ToList();
+            }
+
+            var client = _client(target.Device.Service);
+            var ours = _store.Load();
+            var results = new List<OldForwardResult>();
+            foreach (var item in listed)
+            {
+                results.Add(await CloseOneOldAsync(client, lan, ours, item, ct).ConfigureAwait(false));
+            }
+
+            return results;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    private async Task<OldForwardResult> CloseOneOldAsync(IgdClient client, IPAddress lan, IReadOnlyList<ForwardRecord> ours, OldForward item, CancellationToken ct)
+    {
+        try
+        {
+            var protocol = Protocols.Normalise(item.Protocol);
+            var seen = await client.GetAsync(item.ExternalPort, protocol, ct).ConfigureAwait(false);
+            if (seen is null)
+            {
+                return new OldForwardResult(item, OldForwardOutcomes.Gone);
+            }
+
+            // Asked again now, not trusted from the check: the table may have changed since, and only a forward that is
+            // still a Jellyfin port to this machine, and not ours, may go.
+            if (!OldForwards.IsOld(seen, lan, ours))
+            {
+                return new OldForwardResult(item, OldForwardOutcomes.Kept);
+            }
+
+            await client.DeleteAsync(item.ExternalPort, protocol, ct).ConfigureAwait(false);
+            var after = await client.GetAsync(item.ExternalPort, protocol, ct).ConfigureAwait(false);
+            if (after is not null && OldForwards.IsOld(after, lan, ours))
+            {
+                return new OldForwardResult(item, OldForwardOutcomes.Failed);
+            }
+
+            _logger.LogInformation("Trailhead removed the old router forward of {Protocol} port {External}, as the admin asked.", protocol, item.ExternalPort);
+            return new OldForwardResult(item, OldForwardOutcomes.Closed);
+        }
+        catch (Exception e) when (IsRouterTrouble(e, ct) || e is ArgumentException)
+        {
+            _logger.LogInformation("Trailhead couldn't remove an old router forward ({Error}).", e.GetType().Name);
+            return new OldForwardResult(item, OldForwardOutcomes.Failed);
+        }
+    }
+
     private async Task<(RouterTarget? Target, RouterStatus Status)> LocateAsync(CancellationToken ct)
     {
         var found = await _finder.FindAsync(ct).ConfigureAwait(false);
@@ -271,9 +360,16 @@ internal sealed class RouterMapper
         return (new RouterTarget(found.Device, _lanFor(found.Device.Address)), found.Status);
     }
 
-    private async Task<MapResult> MapOnceAsync(IgdClient client, string lan, int external, int internalPort, string protocol, bool allowFallback, CancellationToken ct)
+    private async Task<MapResult> MapOnceAsync(IgdClient client, string lan, int external, int internalPort, string protocol, bool allowFallback, string owner, CancellationToken ct)
     {
         var record = _store.Load().FirstOrDefault(r => r.ExternalPort == external && r.Protocol == protocol);
+        if (record is not null && !string.Equals(record.Owner, owner, StringComparison.Ordinal))
+        {
+            // Another owner's forward on this port (Trailhead's listener, or another plugin's range). The broker refuses
+            // overlaps before it gets here; this is the second line, so one owner can never take over another's.
+            return new MapResult(MapOutcome.Conflict, Reason: FallbackReason.None);
+        }
+
         PortMapping? existing;
         try
         {
@@ -318,7 +414,7 @@ internal sealed class RouterMapper
             }
         }
 
-        var pending = new ForwardRecord(record?.Id ?? NewId(), record?.Owner ?? TrailheadOwner, protocol, external, internalPort, lan, ForwardStates.Pending, 0, record?.RecordedAt ?? Now, record?.AddedAt, record?.ConfirmedAt);
+        var pending = new ForwardRecord(record?.Id ?? NewId(), record?.Owner ?? owner, protocol, external, internalPort, lan, ForwardStates.Pending, 0, record?.RecordedAt ?? Now, record?.AddedAt, record?.ConfirmedAt);
         _store.Put(pending);
 
         var add = await AddWithLeasesAsync(client, pending, ct).ConfigureAwait(false);

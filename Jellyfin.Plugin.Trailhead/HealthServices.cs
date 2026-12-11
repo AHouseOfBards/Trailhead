@@ -29,6 +29,7 @@ public sealed class HealthServices : IDisposable
     private HealthService? _health;
     private CheckHostClient? _checkHost;
     private PhoneTest? _phone;
+    private UpdateCheck? _updates;
     private bool _disposed;
 
     public HealthServices(IServiceProvider services, ILogger<HealthServices> logger)
@@ -94,6 +95,31 @@ public sealed class HealthServices : IDisposable
         }
     }
 
+    /// <summary>The Jellyfin update check (T35, T49). Built on first use; asks nothing until run.</summary>
+    internal UpdateCheck Updates
+    {
+        get
+        {
+            lock (_gate)
+            {
+                ThrowIfDisposed();
+                if (_updates is null)
+                {
+                    var sp = _services!;
+                    var host = sp.GetService<MediaBrowser.Controller.IServerApplicationHost>();
+                    _updates = new UpdateCheck(
+                        Path.Combine(Folder(), "update-check.json"),
+                        () => host?.ApplicationVersion ?? new Version(0, 0),
+                        () => ConfigGate.Read().UpdateCheckAllowed,
+                        () => Network.ContainerCheck.InContainer(Network.SystemFileProbe.Instance),
+                        _logger);
+                }
+
+                return _updates;
+            }
+        }
+    }
+
     public void Dispose()
     {
         lock (_gate)
@@ -106,6 +132,7 @@ public sealed class HealthServices : IDisposable
             _disposed = true;
             _health?.Dispose();
             _checkHost?.Dispose();
+            _updates?.Dispose();
         }
     }
 
@@ -141,7 +168,10 @@ public sealed class HealthServices : IDisposable
             // in-process restart and the new one never update the record at once.
             (SemaphoreSlim)CampgroundRegistry.Section("trailhead.locks").GetOrAdd("dns", _ => new SemaphoreSlim(1, 1)),
             TimeProvider.System,
-            _logger);
+            _logger)
+        {
+            UpdateConfig = change => ConfigGate.Update(change),
+        };
     }
 
     private HealthService BuildHealth()
@@ -167,6 +197,14 @@ public sealed class HealthServices : IDisposable
                 Outside = outside,
                 Phone = sp.GetService<PhoneTest>(),
                 Watch = sp.GetService<PublicAddressWatch>(),
+                Update = ct => Updates.RunAsync(ct),
+                Repair = async ct =>
+                {
+                    if (sp.GetService<EdgeService>() is { } edge)
+                    {
+                        await edge.EnsureStartedAsync(ct).ConfigureAwait(false);
+                    }
+                },
                 Alerts = new ActivityLogAlerts(() => sp.GetService<IActivityManager>()),
                 Folder = Folder,
             },

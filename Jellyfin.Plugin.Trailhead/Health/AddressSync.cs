@@ -26,6 +26,9 @@ internal enum SyncOutcome
     /// <summary>The saved name isn't on the Dynu account any more.</summary>
     NameGone,
 
+    /// <summary>The name Trailhead made went from the account, and someone else has it now (T52). Claiming it again failed.</summary>
+    NameTaken,
+
     /// <summary>Dynu refused the saved key, or it can't be opened on this server.</summary>
     KeyRejected,
 
@@ -79,6 +82,12 @@ internal sealed class AddressSync
         _time = time;
         _logger = logger;
     }
+
+    /// <summary>
+    /// Saves a settings change (the name in doubt before a re-claim, T52). Null: nothing is re-claimed, since the
+    /// claim couldn't be recorded first.
+    /// </summary>
+    internal Action<Action<PluginConfiguration>>? UpdateConfig { get; init; }
 
     /// <summary>The last sync as saved. Null when there has been none, or the file can't be read.</summary>
     internal SyncStatus? Last
@@ -184,8 +193,21 @@ internal sealed class AddressSync
             var domain = (await dynu.ListDomainsAsync(ct).ConfigureAwait(false)).FirstOrDefault(d => d.Name.Equals(hostname, StringComparison.OrdinalIgnoreCase));
             if (domain is null)
             {
-                _logger.LogWarning("Trailhead's name isn't on the Dynu account any more, so its address can't be kept up to date");
-                return (SyncOutcome.NameGone, true);
+                // T52: a name Trailhead made, gone from the account, is claimed again quietly. A name the admin made in
+                // Dynu's panel is theirs, and is never made again behind their back.
+                if (!string.Equals(config.NameCreatedByTrailhead?.Trim().TrimEnd('.'), hostname, StringComparison.OrdinalIgnoreCase) || UpdateConfig is not { } update)
+                {
+                    _logger.LogWarning("Trailhead's name isn't on the Dynu account any more, so its address can't be kept up to date");
+                    return (SyncOutcome.NameGone, true);
+                }
+
+                var (again, outcome) = await ClaimAgainAsync(dynu, hostname, update, ct).ConfigureAwait(false);
+                if (again is null)
+                {
+                    return (outcome, outcome == SyncOutcome.NameTaken);
+                }
+
+                domain = again;
             }
 
             var held = await dynu.GetDomainAsync(domain.Id, ct).ConfigureAwait(false);
@@ -216,6 +238,48 @@ internal sealed class AddressSync
             // The message is built by DynuClient from the method, path and status only.
             _logger.LogInformation("Trailhead's address check didn't finish: {Reason}", e.Message);
             return (SyncOutcome.DynuFailed, e.Kind == FailureKind.Permanent);
+        }
+    }
+
+    // Recorded as in doubt before the create, as setup's first claim does (SetupService.ClaimLockedAsync), so a lost
+    // answer still leaves the name known as Trailhead's.
+    private async Task<(DynuDomain? Domain, SyncOutcome Outcome)> ClaimAgainAsync(DynuClient dynu, string hostname, Action<Action<PluginConfiguration>> update, CancellationToken ct)
+    {
+        try
+        {
+            update(c => c.PendingName = hostname);
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Trailhead couldn't record its name before claiming it again ({Error})", e.GetType().Name);
+            return (null, SyncOutcome.NameGone);
+        }
+
+        try
+        {
+            var result = await dynu.CreateDomainAsync(hostname, ct).ConfigureAwait(false);
+            TryUpdate(update, c => c.PendingName = string.Empty);
+            _logger.LogInformation("Trailhead's name had gone from the Dynu account, so Trailhead claimed it again");
+            return (result.Domain, SyncOutcome.Updated);
+        }
+        catch (DynuException e) when (!e.AuthRejected && e.Kind != FailureKind.Transient && e.Status == 505)
+        {
+            // Dynu's 505: someone else has it now (NameClaimer's mapping). Only this reaches the admin.
+            TryUpdate(update, c => c.PendingName = string.Empty);
+            _logger.LogWarning("Trailhead's name had gone from the Dynu account and someone else has it now");
+            return (null, SyncOutcome.NameTaken);
+        }
+    }
+
+    private void TryUpdate(Action<Action<PluginConfiguration>> update, Action<PluginConfiguration> change)
+    {
+        try
+        {
+            update(change);
+        }
+        catch (Exception e)
+        {
+            _logger.LogInformation("Trailhead couldn't save a setting after claiming its name again ({Error})", e.GetType().Name);
         }
     }
 }

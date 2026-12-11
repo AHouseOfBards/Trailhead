@@ -79,6 +79,9 @@ internal sealed class CheckFacts
     /// <summary>True: an administrator has no password (T7). Null: couldn't be told.</summary>
     public bool? AdminWithoutPassword { get; set; }
 
+    /// <summary>The router's forwards of Jellyfin's own ports to this host that aren't Trailhead's (T51). "Close these" removes them.</summary>
+    public List<OldForward> OldForwards { get; set; } = new();
+
     internal bool IsDocker => Container == nameof(ContainerNetwork.Bridge);
 
     internal bool IsCgnat => Nat == nameof(NatKind.Cgnat);
@@ -166,6 +169,19 @@ internal static class SetupCheck
             // and the default answer (Keep my proxy) changes nothing.
             facts.ProxySigns.Add(ProxySigns.Router443);
             logger.LogInformation("Trailhead's check: the router already forwards port 443 to this server, so a reverse proxy may already take outside traffic.");
+        }
+
+        if (probe.OldForwards is { Count: > 0 } old)
+        {
+            var ours = Try(inputs.OurForwardPorts, logger, "Trailhead's forwards") ?? Array.Empty<int>();
+            facts.OldForwards = old.Where(m => !ours.Contains(m.ExternalPort))
+                .Select(m => new OldForward(m.ExternalPort, m.Protocol, m.InternalPort))
+                .Distinct()
+                .ToList();
+            if (facts.OldForwards.Count > 0)
+            {
+                logger.LogInformation("Trailhead's check: the router forwards {Count} of Jellyfin's own ports to this server; the page offers to close them.", facts.OldForwards.Count);
+            }
         }
 
         try

@@ -33,6 +33,15 @@
     #trailheadPage .th-address { font-size: 1.2em; font-weight: 600; overflow-wrap: anywhere; margin: 0; }
     #trailheadPage .th-check-line { display: flex; align-items: center; gap: 0.5em; margin: 0.5em 0; }
     #trailheadPage .th-muted { opacity: 0.8; }
+    /* The browser's default link blue is hard to read on the dark themes. */
+    #trailheadPage a:not(.emby-button) { color: inherit; text-decoration: underline; }
+    #trailheadPage .th-fold > summary { cursor: pointer; margin: 0.25em 0; }
+    #trailheadPage .th-fold[open] > summary { margin-bottom: 0.75em; }
+    #trailheadPage .th-attention { list-style: none; margin-left: 0; }
+    #trailheadPage .th-attention li { margin: 0 0 1em; }
+    #trailheadPage .th-attention .th-row { margin: 0.5em 0 0; }
+    #trailheadPage h4:focus { outline: none; }
+    #trailheadPage h4:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
     #trailheadPage [hidden] { display: none !important; }
     #trailheadPage h3:focus { outline: none; }
     #trailheadPage h3:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
@@ -273,6 +282,16 @@
                 <ul id="th-problems-list" class="th-list"></ul>
             </div>
 
+            <div id="th-attention" class="th-box" hidden>
+                <h4 id="th-heading-attention" class="sectionTitle" tabindex="-1" data-i18n="attention.heading">Needs attention</h4>
+                <ul id="th-attention-list" class="th-list th-attention"></ul>
+            </div>
+
+            <div id="th-public-note" class="th-box" hidden>
+                <p data-i18n="statusPage.public">Your name is public now: every certificate is listed in public logs, and scanners find new names within minutes. That's why Trailhead only opens the port once its checks pass.</p>
+                <button id="th-public-note-ok" is="emby-button" type="button" class="raised emby-button"><span data-i18n="question.admin_warning.ok">I've seen this</span></button>
+            </div>
+
             <div id="th-phone" class="th-box" hidden>
                 <h4 id="th-heading-phone" class="sectionTitle" tabindex="-1" data-i18n="phone.heading">Test from your phone</h4>
                 <p data-i18n="phone.how">Turn Wi-Fi off on your phone, then scan this code or open the link. The page here shows the result.</p>
@@ -296,14 +315,13 @@
                 </div>
             </div>
 
-            <div id="th-warnings" hidden>
-                <h4 class="sectionTitle" data-i18n="statusPage.warnings">Worth knowing</h4>
-                <ul id="th-warnings-list" class="th-list"></ul>
-            </div>
-
             <div id="th-drift" class="th-box" hidden>
                 <h4 class="sectionTitle" data-i18n="drift.heading">Changed since setup</h4>
                 <ul id="th-drift-list" class="th-list"></ul>
+                <div id="th-restart-box" hidden>
+                    <p data-i18n="restart.needed">Some settings wait for Jellyfin to restart.</p>
+                    <button id="th-restart-now" is="emby-button" type="button" class="raised emby-button"><span data-i18n="restart.button">Restart Jellyfin</span></button>
+                </div>
             </div>
 
             <div id="th-journal" class="th-box" hidden>
@@ -311,14 +329,26 @@
                 <button id="th-journal-ack" is="emby-button" type="button" class="raised emby-button"><span data-i18n="journal.acknowledge">I've seen this</span></button>
             </div>
 
-            <div id="th-router" class="th-box" hidden>
-                <h4 class="sectionTitle" data-i18n="router.values">Your router settings</h4>
+            <details id="th-router" class="th-box th-fold" hidden>
+                <summary class="sectionTitle" data-i18n="router.values">Your router settings</summary>
                 <p id="th-router-text"></p>
                 <ul id="th-router-values" class="th-list"></ul>
                 <p data-i18n="router.reservation">Give this server a fixed address on your router (a DHCP reservation), so the forward keeps working.</p>
                 <p class="th-muted" data-i18n="router.keep">Keep these for when the router is replaced or reset.</p>
                 <button id="th-router-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
-            </div>
+                <div id="th-guide" hidden>
+                    <h4 class="sectionTitle" data-i18n="guide.heading">Add the forward on your router</h4>
+                    <p id="th-guide-matched" hidden></p>
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="th-guide-pick" data-i18n="guide.which">Which router do you have?</label>
+                        <select id="th-guide-pick" is="emby-select"></select>
+                    </div>
+                    <ol id="th-guide-steps" class="th-list"></ol>
+                    <ul id="th-guide-fields" class="th-list"></ul>
+                    <p id="th-guide-note" class="th-muted" hidden></p>
+                    <p id="th-guide-source-box" class="th-muted" hidden><a id="th-guide-source" target="_blank" rel="noopener noreferrer" data-i18n="guide.source">Where these steps come from</a></p>
+                </div>
+            </details>
 
             <div id="th-docker" class="th-box" hidden>
                 <p data-i18n="router.docker">Publish the port in your compose file:</p>
@@ -333,7 +363,48 @@
                 <button id="th-firewall-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
             </div>
 
-            <p class="th-muted" data-i18n="statusPage.public">Your name is public now: every certificate is listed in public logs, and scanners find new names within minutes. That's why Trailhead only opens the port once its checks pass.</p>
+            <details id="th-ports" class="th-box th-fold">
+                <summary class="sectionTitle" data-i18n="ports.heading">Ports for other plugins</summary>
+                <ul id="th-ports-list" class="th-list"></ul>
+                <p id="th-ports-none" class="th-muted" data-i18n="ports.none">No plugin has asked for a port.</p>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label for="th-ports-auto">
+                        <input id="th-ports-auto" is="emby-checkbox" type="checkbox" />
+                        <span data-i18n="ports.auto">Open ports for Campground plugins without asking</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="ports.autoHint">Any installed plugin can use this.</div>
+                </div>
+            </details>
+
+            <details id="th-checks" class="th-box th-fold">
+                <summary class="sectionTitle" data-i18n="checks.heading">Checks Trailhead makes</summary>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label for="th-check-outside">
+                        <input id="th-check-outside" is="emby-checkbox" type="checkbox" />
+                        <span data-i18n="checks.outside">Check my address from outside</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="checks.outsideHint">This asks check-host.net to connect to your address. They keep a public record of each check.</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label for="th-check-update">
+                        <input id="th-check-update" is="emby-checkbox" type="checkbox" />
+                        <span data-i18n="checks.update">Check for Jellyfin updates</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="checks.updateHint">Once a day, Trailhead asks GitHub for Jellyfin's newest release.</div>
+                </div>
+            </details>
+
+            <details id="th-diagnostics" class="th-box th-fold">
+                <summary class="sectionTitle" data-i18n="diagnostics.heading">Diagnostics</summary>
+                <p class="th-muted" data-i18n="diagnostics.hint">A zip of Trailhead's log lines and settings, for when you ask for help. Keys and tokens are always taken out.</p>
+                <div class="checkboxContainer">
+                    <label for="th-diagnostics-addresses">
+                        <input id="th-diagnostics-addresses" is="emby-checkbox" type="checkbox" />
+                        <span data-i18n="diagnostics.addresses">Include my address and name</span>
+                    </label>
+                </div>
+                <button id="th-diagnostics-download" is="emby-button" type="button" class="raised emby-button"><span data-i18n="diagnostics.download">Download diagnostics</span></button>
+            </details>
 
             <div class="th-row">
                 <button id="th-remove-open" is="emby-button" type="button" class="raised emby-button"><span data-i18n="remove.open">Remove</span></button>

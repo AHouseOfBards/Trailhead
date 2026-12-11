@@ -156,8 +156,9 @@ public sealed class WizardPartsTests
 
         Assert.True(facts.CanAllowOnPublic);
         Assert.Null(facts.AdminWithoutPassword);
-        Assert.Contains("windows_public_network", StatusView.WarningsFor(facts, new Dictionary<string, string>(), 443, false));
-        var text = UiText.Table.Get("warning.windows_public_network", "en");
+        var item = Assert.Single(Attention.Build(facts, new Dictionary<string, string>(), 443, false, new AttentionFacts()), i => i.Id == "windows_public_network");
+        Assert.Equal(AttentionFixes.AllowPublic, item.Fix);
+        var text = UiText.Table.Get("attention.windows_public_network", "en");
         Assert.DoesNotContain("Private in Windows", text, StringComparison.Ordinal);
     }
 

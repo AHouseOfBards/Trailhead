@@ -123,7 +123,8 @@ public sealed class EdgeRegistrationTests : IDisposable
             await h.StopAsync(CancellationToken.None);
         }
 
-        Assert.Equal(3, hosted.Count);
+        Assert.Equal(4, hosted.Count);
+        Assert.Contains(hosted, h => h is Jellyfin.Plugin.Trailhead.Ports.PortsServices);
         Assert.Contains(hosted, h => h is Jellyfin.Plugin.Trailhead.Wizard.WizardServices);
         Assert.DoesNotContain(hosted, h => h is EdgeService);
     }

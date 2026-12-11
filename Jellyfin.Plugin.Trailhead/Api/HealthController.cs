@@ -46,7 +46,7 @@ public class HealthController : ControllerBase
         => Guard(async ct =>
         {
             var service = _health.Health;
-            var report = await service.RunAsync(ct).ConfigureAwait(false);
+            var report = await service.RunAsync(ct, askOutside: true).ConfigureAwait(false);
             return Ok(new { Report = report, Stale = false });
         });
 

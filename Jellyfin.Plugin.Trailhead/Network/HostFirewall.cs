@@ -120,7 +120,43 @@ internal static class FirewallKinds
 }
 
 /// <param name="State">"active" once the tool said yes; "pending" just before it is asked; "shown" when the admin was given the command.</param>
-internal sealed record FirewallRecord(string Id, string Name, string Kind, int Port, string Protocol, string Program, string State, DateTimeOffset RecordedAt);
+/// <param name="LastPort">The end of a ports.v1 range; 0 for one port (every rule before M6).</param>
+internal sealed record FirewallRecord(string Id, string Name, string Kind, int Port, string Protocol, string Program, string State, DateTimeOffset RecordedAt, int LastPort = 0)
+{
+    internal PortSpan Span => new(Protocol, Port, LastPort == 0 ? Port : LastPort);
+}
+
+/// <summary>A protocol and an inclusive port range, written the way each firewall tool wants it. Checked when made.</summary>
+internal sealed record PortSpan
+{
+    internal PortSpan(string protocol, int first, int last)
+    {
+        Protocol = protocol.ToUpperInvariant() is "TCP" or "UDP" ? protocol.ToUpperInvariant() : throw new ArgumentException("Protocol must be TCP or UDP.", nameof(protocol));
+        if (first is < 1 or > 65535 || last is < 1 or > 65535 || last < first)
+        {
+            throw new ArgumentOutOfRangeException(nameof(first), "A port range is 1 to 65535, first to last.");
+        }
+
+        First = first;
+        Last = last;
+    }
+
+    internal string Protocol { get; }
+
+    internal int First { get; }
+
+    internal int Last { get; }
+
+    internal string Netsh => First == Last ? N(First) : N(First) + "-" + N(Last);
+
+    internal string Ufw => (First == Last ? N(First) : N(First) + ":" + N(Last)) + "/" + Protocol.ToLowerInvariant();
+
+    internal string Firewalld => (First == Last ? N(First) : N(First) + "-" + N(Last)) + "/" + Protocol.ToLowerInvariant();
+
+    internal static PortSpan Tcp(int port) => new("TCP", port, port);
+
+    private static string N(int port) => port.ToString(CultureInfo.InvariantCulture);
+}
 
 internal sealed class FirewallFile
 {
@@ -169,52 +205,77 @@ internal static partial class FirewallCommands
     /// </summary>
     internal const string PublicProfile = "public";
 
-    internal static CommandLine WindowsAdd(string netsh, string name, int port, string program, string profiles = PrivateProfiles) => new(netsh, new[]
+    internal static CommandLine WindowsAdd(string netsh, string name, int port, string program, string profiles = PrivateProfiles)
+        => WindowsAdd(netsh, name, PortSpan.Tcp(port), program, profiles);
+
+    internal static CommandLine WindowsAdd(string netsh, string name, PortSpan span, string program, string profiles = PrivateProfiles) => new(netsh, new[]
     {
         "advfirewall", "firewall", "add", "rule",
-        "name=" + name, "dir=in", "action=allow", "protocol=TCP", "localport=" + Port(port), "program=" + program,
+        "name=" + name, "dir=in", "action=allow", "protocol=" + span.Protocol, "localport=" + span.Netsh, "program=" + program,
         "profile=" + Profiles(profiles), "enable=yes",
     });
 
-    internal static CommandLine WindowsDelete(string netsh, string name, int port, string program) => new(netsh, new[]
+    internal static CommandLine WindowsDelete(string netsh, string name, int port, string program) => WindowsDelete(netsh, name, PortSpan.Tcp(port), program);
+
+    internal static CommandLine WindowsDelete(string netsh, string name, PortSpan span, string program) => new(netsh, new[]
     {
-        "advfirewall", "firewall", "delete", "rule", "name=" + name, "dir=in", "protocol=TCP", "localport=" + Port(port), "program=" + program,
+        "advfirewall", "firewall", "delete", "rule", "name=" + name, "dir=in", "protocol=" + span.Protocol, "localport=" + span.Netsh, "program=" + program,
     });
 
     internal static CommandLine WindowsShow(string netsh, string name) => new(netsh, new[] { "advfirewall", "firewall", "show", "rule", "name=" + name });
 
-    internal static CommandLine UfwAdd(string ufw, string name, int port) => new(ufw, new[] { "allow", Port(port) + "/tcp", "comment", name });
+    internal static CommandLine UfwAdd(string ufw, string name, int port) => UfwAdd(ufw, name, PortSpan.Tcp(port));
 
-    internal static CommandLine UfwDelete(string ufw, int port) => new(ufw, new[] { "delete", "allow", Port(port) + "/tcp" });
+    internal static CommandLine UfwAdd(string ufw, string name, PortSpan span) => new(ufw, new[] { "allow", span.Ufw, "comment", name });
 
-    internal static CommandLine FirewalldQuery(string tool, int port) => new(tool, new[] { "--query-port=" + Port(port) + "/tcp" });
+    internal static CommandLine UfwDelete(string ufw, int port) => UfwDelete(ufw, PortSpan.Tcp(port));
+
+    internal static CommandLine UfwDelete(string ufw, PortSpan span) => new(ufw, new[] { "delete", "allow", span.Ufw });
+
+    internal static CommandLine FirewalldQuery(string tool, int port) => FirewalldQuery(tool, PortSpan.Tcp(port));
+
+    internal static CommandLine FirewalldQuery(string tool, PortSpan span) => new(tool, new[] { "--query-port=" + span.Firewalld });
+
+    internal static CommandLine[] FirewalldAdd(string tool, int port) => FirewalldAdd(tool, PortSpan.Tcp(port));
 
     // Permanent and runtime separately: a --reload would also drop every other runtime-only rule on the machine.
-    internal static CommandLine[] FirewalldAdd(string tool, int port) => new[]
+    internal static CommandLine[] FirewalldAdd(string tool, PortSpan span) => new[]
     {
-        new CommandLine(tool, new[] { "--permanent", "--add-port=" + Port(port) + "/tcp" }),
-        new CommandLine(tool, new[] { "--add-port=" + Port(port) + "/tcp" }),
+        new CommandLine(tool, new[] { "--permanent", "--add-port=" + span.Firewalld }),
+        new CommandLine(tool, new[] { "--add-port=" + span.Firewalld }),
     };
 
-    internal static CommandLine[] FirewalldRemove(string tool, int port) => new[]
+    internal static CommandLine[] FirewalldRemove(string tool, int port) => FirewalldRemove(tool, PortSpan.Tcp(port));
+
+    internal static CommandLine[] FirewalldRemove(string tool, PortSpan span) => new[]
     {
-        new CommandLine(tool, new[] { "--permanent", "--remove-port=" + Port(port) + "/tcp" }),
-        new CommandLine(tool, new[] { "--remove-port=" + Port(port) + "/tcp" }),
+        new CommandLine(tool, new[] { "--permanent", "--remove-port=" + span.Firewalld }),
+        new CommandLine(tool, new[] { "--remove-port=" + span.Firewalld }),
     };
 
     /// <summary>The command an admin types, as one line. Windows: in an administrator prompt. Linux: with sudo.</summary>
-    internal static string ForAdmin(string kind, bool add, string name, int port, string program, string profiles = PrivateProfiles) => kind switch
+    internal static string ForAdmin(string kind, bool add, string name, int port, string program, string profiles = PrivateProfiles)
+        => ForAdmin(kind, add, name, PortSpan.Tcp(port), program, profiles);
+
+    internal static string ForAdmin(string kind, bool add, string name, PortSpan span, string program, string profiles = PrivateProfiles) => kind switch
     {
         FirewallKinds.Netsh => add
-            ? $"netsh advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol=TCP localport={Port(port)} program=\"{program}\" profile={Profiles(profiles)} enable=yes"
-            : $"netsh advfirewall firewall delete rule name=\"{name}\" dir=in protocol=TCP localport={Port(port)} program=\"{program}\"",
+            ? $"netsh advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol={span.Protocol} localport={span.Netsh} program=\"{program}\" profile={Profiles(profiles)} enable=yes"
+            : $"netsh advfirewall firewall delete rule name=\"{name}\" dir=in protocol={span.Protocol} localport={span.Netsh} program=\"{program}\"",
         FirewallKinds.Ufw => add
-            ? $"sudo ufw allow {Port(port)}/tcp comment '{name}'"
-            : $"sudo ufw delete allow {Port(port)}/tcp",
+            ? $"sudo ufw allow {span.Ufw} comment '{name}'"
+            : $"sudo ufw delete allow {span.Ufw}",
         _ => add
-            ? $"sudo firewall-cmd --permanent --add-port={Port(port)}/tcp && sudo firewall-cmd --add-port={Port(port)}/tcp"
-            : $"sudo firewall-cmd --permanent --remove-port={Port(port)}/tcp && sudo firewall-cmd --remove-port={Port(port)}/tcp",
+            ? $"sudo firewall-cmd --permanent --add-port={span.Firewalld} && sudo firewall-cmd --add-port={span.Firewalld}"
+            : $"sudo firewall-cmd --permanent --remove-port={span.Firewalld} && sudo firewall-cmd --remove-port={span.Firewalld}",
     };
+
+    /// <summary>The compose <c>ports:</c> entry for a plugin's range (ports.v1).</summary>
+    internal static string DockerPorts(PortSpan span)
+    {
+        var range = span.First == span.Last ? Port(span.First) : Port(span.First) + "-" + Port(span.Last);
+        return "ports:\n  - \"" + range + ":" + range + "/" + span.Protocol.ToLowerInvariant() + "\"\n";
+    }
 
     /// <summary>The compose <c>ports:</c> entries: host 443 to the container's port when asked, and the port to itself.</summary>
     internal static string DockerPorts(int port, bool alsoHost443)
@@ -369,6 +430,69 @@ internal sealed class HostFirewall
     }
 
     /// <summary>
+    /// A ports.v1 range for another plugin: the same rules as Trailhead's own (recorded first, named, Jellyfin's program
+    /// only on Windows, the command when not allowed), for TCP or UDP and a range. Private and Domain only: a Public
+    /// network is never opened for a plugin (T35).
+    /// </summary>
+    internal async Task<FirewallResult> OpenSpanAsync(string id, PortSpan span, CancellationToken ct)
+    {
+        FirewallCommands.CheckId(id);
+        var name = FirewallCommands.RuleName(id);
+        var env = _environment();
+        if (env.InDocker)
+        {
+            return new FirewallResult(FirewallOutcome.Docker, name, FirewallCommands.DockerPorts(span));
+        }
+
+        var last = span.Last == span.First ? 0 : span.Last;
+        FirewallRecord Record(string kind, string state) => new(id, name, kind, span.First, span.Protocol, env.ProgramPath, state, Now, last);
+        switch (env.Os)
+        {
+            case HostOs.Windows when env.Tool is { } netsh:
+                FirewallCommands.CheckProgram(env.ProgramPath);
+                if (await SucceedsAsync(FirewallCommands.WindowsShow(netsh, name), ct).ConfigureAwait(false))
+                {
+                    Put(Record(FirewallKinds.Netsh, "active"));
+                    return new FirewallResult(FirewallOutcome.Added, name);
+                }
+
+                if (!env.Privilege.Elevated)
+                {
+                    Put(Record(FirewallKinds.Netsh, "shown"));
+                    return new FirewallResult(FirewallOutcome.Manual, name, FirewallCommands.ForAdmin(FirewallKinds.Netsh, true, name, span, env.ProgramPath));
+                }
+
+                return await AddAsync(Record(FirewallKinds.Netsh, "pending"), new[] { FirewallCommands.WindowsAdd(netsh, name, span, env.ProgramPath) }, ct).ConfigureAwait(false);
+
+            case HostOs.Linux when env.Linux == LinuxFirewall.Ufw && env.Tool is { } ufw:
+                if (!env.Privilege.NetAdmin)
+                {
+                    Put(Record(FirewallKinds.Ufw, "shown"));
+                    return new FirewallResult(FirewallOutcome.Manual, name, FirewallCommands.ForAdmin(FirewallKinds.Ufw, true, name, span, env.ProgramPath));
+                }
+
+                return await AddAsync(Record(FirewallKinds.Ufw, "pending"), new[] { FirewallCommands.UfwAdd(ufw, name, span) }, ct).ConfigureAwait(false);
+
+            case HostOs.Linux when env.Linux == LinuxFirewall.Firewalld && env.Tool is { } fwd:
+                if (!env.Privilege.NetAdmin)
+                {
+                    Put(Record(FirewallKinds.Firewalld, "shown"));
+                    return new FirewallResult(FirewallOutcome.Manual, name, FirewallCommands.ForAdmin(FirewallKinds.Firewalld, true, name, span, env.ProgramPath));
+                }
+
+                if (await SucceedsAsync(FirewallCommands.FirewalldQuery(fwd, span), ct).ConfigureAwait(false))
+                {
+                    return new FirewallResult(FirewallOutcome.AlreadyOpen, name);
+                }
+
+                return await AddAsync(Record(FirewallKinds.Firewalld, "pending"), FirewallCommands.FirewalldAdd(fwd, span), ct).ConfigureAwait(false);
+
+            default:
+                return new FirewallResult(FirewallOutcome.NothingNeeded, name);
+        }
+    }
+
+    /// <summary>
     /// T47: adds Trailhead's rule for the Public profile too, as its own rule <c>Trailhead &lt;id&gt;</c>, for Jellyfin's
     /// program and <paramref name="port"/> only. Windows only, and only when the admin pressed the button: a Public
     /// network is never opened silently (T35). Not elevated: the one command, recorded as shown.
@@ -413,7 +537,7 @@ internal sealed class HostFirewall
         }
 
         var env = _environment();
-        var command = FirewallCommands.ForAdmin(record.Kind, false, record.Name, record.Port, record.Program);
+        var command = FirewallCommands.ForAdmin(record.Kind, false, record.Name, record.Span, record.Program);
         switch (record.Kind)
         {
             case FirewallKinds.Netsh when env.Os == HostOs.Windows && env.Tool is { } netsh:
@@ -428,7 +552,7 @@ internal sealed class HostFirewall
                     return new FirewallResult(FirewallOutcome.Manual, record.Name, command);
                 }
 
-                return await RemoveAsync(record, new[] { FirewallCommands.WindowsDelete(netsh, record.Name, record.Port, record.Program) }, ct).ConfigureAwait(false);
+                return await RemoveAsync(record, new[] { FirewallCommands.WindowsDelete(netsh, record.Name, record.Span, record.Program) }, ct).ConfigureAwait(false);
 
             case FirewallKinds.Ufw when env.Tool is { } ufw && env.Linux == LinuxFirewall.Ufw:
                 if (record.State == "shown" || !env.Privilege.NetAdmin)
@@ -437,7 +561,7 @@ internal sealed class HostFirewall
                     return new FirewallResult(FirewallOutcome.Manual, record.Name, command);
                 }
 
-                return await RemoveAsync(record, new[] { FirewallCommands.UfwDelete(ufw, record.Port) }, ct).ConfigureAwait(false);
+                return await RemoveAsync(record, new[] { FirewallCommands.UfwDelete(ufw, record.Span) }, ct).ConfigureAwait(false);
 
             case FirewallKinds.Firewalld when env.Tool is { } fwd && env.Linux == LinuxFirewall.Firewalld:
                 if (record.State == "shown" || !env.Privilege.NetAdmin)
@@ -445,7 +569,7 @@ internal sealed class HostFirewall
                     return new FirewallResult(FirewallOutcome.Manual, record.Name, command);
                 }
 
-                return await RemoveAsync(record, FirewallCommands.FirewalldRemove(fwd, record.Port), ct).ConfigureAwait(false);
+                return await RemoveAsync(record, FirewallCommands.FirewalldRemove(fwd, record.Span), ct).ConfigureAwait(false);
 
             default:
                 // The firewall it was made in isn't there any more (ufw switched off, moved machine): show the command.
@@ -486,7 +610,7 @@ internal sealed class HostFirewall
             {
                 Forget(pending);
                 _logger.LogWarning("Trailhead couldn't add the firewall rule {Name} (exit code {Code}).", pending.Name, result.ExitCode);
-                return new FirewallResult(FirewallOutcome.Failed, pending.Name, FirewallCommands.ForAdmin(pending.Kind, true, pending.Name, pending.Port, pending.Program, profiles));
+                return new FirewallResult(FirewallOutcome.Failed, pending.Name, FirewallCommands.ForAdmin(pending.Kind, true, pending.Name, pending.Span, pending.Program, profiles));
             }
         }
 
@@ -505,7 +629,7 @@ internal sealed class HostFirewall
                 && !result.Output.Contains("NOT_ENABLED", StringComparison.Ordinal))
             {
                 _logger.LogWarning("Trailhead couldn't remove the firewall rule {Name} (exit code {Code}).", record.Name, result.ExitCode);
-                return new FirewallResult(FirewallOutcome.Failed, record.Name, FirewallCommands.ForAdmin(record.Kind, false, record.Name, record.Port, record.Program));
+                return new FirewallResult(FirewallOutcome.Failed, record.Name, FirewallCommands.ForAdmin(record.Kind, false, record.Name, record.Span, record.Program));
             }
         }
 

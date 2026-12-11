@@ -163,15 +163,6 @@ public class WizardController : ControllerBase
             return Ok(new { Parts = parts });
         });
 
-    /// <summary>The status page's data.</summary>
-    [HttpGet("status")]
-    public Task<IActionResult> GetStatus()
-        => Guard(_ =>
-        {
-            ForwardedHeaderWatch.Shared.Arm();
-            return Task.FromResult<IActionResult>(Ok(_wizard.Status()));
-        });
-
     /// <summary>"Put it back" for one drifted Jellyfin setting (T20). The key is the journal's, e.g. network.KnownProxies.</summary>
     [HttpPost("drift/{key}/restore")]
     public Task<IActionResult> RestoreDrift(string key)

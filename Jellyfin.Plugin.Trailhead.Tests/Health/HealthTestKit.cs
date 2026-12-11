@@ -83,6 +83,12 @@ internal sealed class HealthRig : IDisposable
 
     internal PublicAddressWatch Watch { get; } = new();
 
+    /// <summary>T52: Edge's own repair. Null: none (set before <see cref="Restart"/>).</summary>
+    internal Func<CancellationToken, Task>? RepairWith { get; set; }
+
+    /// <summary>The Jellyfin update check. Null: none (set before <see cref="Restart"/>).</summary>
+    internal Func<CancellationToken, Task<UpdateStatus>>? UpdateWith { get; set; }
+
     internal HealthService Service { get; private set; }
 
     internal string Folder => _folder.Path;
@@ -115,6 +121,8 @@ internal sealed class HealthRig : IDisposable
         Outside = Outside,
         Phone = Phone,
         Watch = Watch,
+        Repair = RepairWith,
+        Update = UpdateWith,
         Alerts = Sink,
         Folder = () => Folder,
         Time = Time,
