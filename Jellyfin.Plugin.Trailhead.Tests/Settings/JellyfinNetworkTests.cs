@@ -109,6 +109,24 @@ public sealed class JellyfinNetworkTests
         Assert.Equal(new[] { "10.0.0.5" }, Assert.Single(rig.Journal.Entries()).Before!.Value.Deserialize<string[]>());
     }
 
+    [Fact]
+    public async Task An_earlier_setups_127_0_0_1_goes_on_the_next_setup_and_Remove_takes_the_new_one_away()
+    {
+        // Setups before the listener had a loopback address of its own trusted 127.0.0.1. Running setup again swaps
+        // it for the new one, and Remove still puts back what the admin had before either.
+        using var rig = new NetworkRig(new NetworkConfiguration { KnownProxies = new[] { "10.0.0.5" } });
+        await rig.Network.ApplyOneAsync(NetworkKeys.KnownProxies, NetworkRig.Plan("127.0.0.1"), CancellationToken.None);
+        var wildcard = ForwardingAddress.Choose(new[] { new MediaBrowser.Model.Net.IPData(System.Net.IPAddress.Any, null) }, true, false)!;
+
+        await rig.Network.ApplyOneAsync(NetworkKeys.KnownProxies, NetworkRig.Plan(wildcard.ToString()), CancellationToken.None);
+        var after = rig.Config.ReadFile().KnownProxies;
+        var restored = Assert.Single(await rig.Network.RestoreAsync(null, false, CancellationToken.None));
+
+        Assert.Equal(new[] { "10.0.0.5", wildcard.ToString() }, after);
+        Assert.Equal(RestoreOutcome.Restored, restored.Outcome);
+        Assert.Equal(new[] { "10.0.0.5" }, rig.Config.ReadFile().KnownProxies);
+    }
+
     [Theory]
     [InlineData(443, "", Url)]
     [InlineData(8443, "", Url + ":8443")]

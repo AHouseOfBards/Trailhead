@@ -57,7 +57,17 @@ internal static partial class DiagnosticsBundle
             Add(zip, "trailhead-log.txt", Clean(Safe(() => LogLines(inputs.LogFiles()), "(Jellyfin's log couldn't be read)")));
             foreach (var (name, read) in inputs.Documents)
             {
-                Add(zip, name + ".json", Clean(Safe(read, null) ?? "null"));
+                var text = Safe(read, null) ?? "null";
+
+                // The journal's before-values hold the admin's own earlier published address, which isn't one of
+                // Trailhead's names. Only the journal: in the log a host is usually Dynu's or Let's Encrypt's, and
+                // hiding those would make the log useless.
+                if (!showAddresses && string.Equals(name, "journal", StringComparison.Ordinal))
+                {
+                    text = HideHosts(text);
+                }
+
+                Add(zip, name + ".json", Clean(text));
             }
         }
 
@@ -90,9 +100,29 @@ internal static partial class DiagnosticsBundle
             result = result.Replace(name, Name, StringComparison.OrdinalIgnoreCase);
         }
 
+        // A program path on a Windows tray or portable install carries the Windows user name.
+        result = WindowsProfilePattern().Replace(result, m => "%USERPROFILE%" + m.Groups["sep"].Value);
+        result = UnixHomePattern().Replace(result, "~/");
+
         result = V4Pattern().Replace(result, m => IPAddress.TryParse(m.Value, out var a) && IsPublic(a) ? PublicAddress : m.Value);
         result = V6Pattern().Replace(result, m => IPAddress.TryParse(m.Value, out var a) && a.AddressFamily == AddressFamily.InterNetworkV6 && IsPublic(a) ? PublicAddress : m.Value);
         return result;
+    }
+
+    /// <summary>
+    /// The host of every http(s) URL and every <c>external=</c>/<c>internal=</c> value becomes <see cref="Name"/>.
+    /// Address literals and localhost are left to the address pass, which keeps the private ones.
+    /// </summary>
+    internal static string HideHosts(string text)
+    {
+        string Host(Match m)
+        {
+            var host = m.Groups["host"].Value;
+            var keep = host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || IPAddress.TryParse(host.Trim('[', ']'), out _);
+            return keep ? m.Value : m.Groups["lead"].Value + Name;
+        }
+
+        return BareSubnetValuePattern().Replace(UrlHostPattern().Replace(text, Host), Host);
     }
 
     internal static bool IsPublic(IPAddress a)
@@ -215,6 +245,21 @@ internal static partial class DiagnosticsBundle
     [GeneratedRegex(@"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", RegexOptions.CultureInvariant)]
     private static partial Regex V4Pattern();
 
-    [GeneratedRegex(@"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4})*(?![0-9A-Fa-f:])", RegexOptions.CultureInvariant)]
+    // A loose candidate: any run of hex digits and colons with at least two colons. Requiring two leading "xxxx:"
+    // groups missed 2001::5 and 2a02::1. TryParse and IsPublic decide; a time like 10:00:00 or a MAC doesn't parse.
+    [GeneratedRegex(@"(?<![0-9A-Fa-f:])[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:]*(?![0-9A-Fa-f:])", RegexOptions.CultureInvariant)]
     private static partial Regex V6Pattern();
+
+    // C:\Users\<name>\ in any separator form, including JSON's doubled backslash.
+    [GeneratedRegex(@"(?i)\b[A-Z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[^\\/""\s]+(?<sep>\\{1,2}|/)", RegexOptions.CultureInvariant)]
+    private static partial Regex WindowsProfilePattern();
+
+    [GeneratedRegex(@"(?<![\w.])/(?:home|Users)/[^/""\s]+/", RegexOptions.CultureInvariant)]
+    private static partial Regex UnixHomePattern();
+
+    [GeneratedRegex(@"(?<lead>(?i:https?)://)(?<host>\[[0-9A-Fa-f:.]+\]|[^/:""\s\\,\]\[?#]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex UrlHostPattern();
+
+    [GeneratedRegex(@"(?<lead>(?i:\b(?:external|internal)=))(?!(?i:https?)://)(?<host>\[[0-9A-Fa-f:.]+\]|[^/:""\s\\,\]\[?#]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex BareSubnetValuePattern();
 }

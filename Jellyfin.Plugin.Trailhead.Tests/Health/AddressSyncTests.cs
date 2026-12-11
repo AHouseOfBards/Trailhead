@@ -20,10 +20,18 @@ internal sealed class FixedLookup : IPublicAddressLookup
 
     internal int Calls { get; private set; }
 
-    public Task<PublicAddresses> LookupAsync(CancellationToken ct)
+    /// <summary>Runs inside the lookup, so a test can act while a sync is part way through.</summary>
+    internal Func<Task>? During { get; set; }
+
+    public async Task<PublicAddresses> LookupAsync(CancellationToken ct)
     {
         Calls++;
-        return Task.FromResult(new PublicAddresses(V4, V6));
+        if (During is { } during)
+        {
+            await during();
+        }
+
+        return new PublicAddresses(V4, V6);
     }
 }
 
@@ -261,6 +269,26 @@ public sealed class AddressSyncTests : IAsyncLifetime
     {
         UpdateConfig = change => change(Config),
     };
+
+    [Fact]
+    public async Task A_name_Remove_let_go_of_during_a_sync_is_not_claimed_again()
+    {
+        // The sync read the settings, then Remove cleared the name and deleted it while the address lookup ran.
+        // Re-creating it then would leave a name on the admin's account pointing home that nothing knows about.
+        const string gone = "gone-name.freeddns.org";
+        Config.Hostname = gone;
+        Config.NameCreatedByTrailhead = gone;
+        _lookup.During = () =>
+        {
+            Config.Hostname = string.Empty;
+            return Task.CompletedTask;
+        };
+
+        await Reclaiming().RunAsync(CancellationToken.None);
+
+        Assert.DoesNotContain(gone, _dynu.DomainNames);
+        Assert.DoesNotContain(_dynu.Requests, r => r.Method == "POST" && r.Path == "/v2/dns");
+    }
 
     [Fact]
     public async Task T52_a_name_Trailhead_made_that_went_from_the_account_is_claimed_again_quietly()

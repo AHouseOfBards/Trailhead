@@ -592,13 +592,15 @@ internal sealed class HostFirewall
     {
         // Recorded first: if Jellyfin stops mid-way, Remove still knows to look for it.
         Put(pending);
-        foreach (var command in commands)
+        for (var i = 0; i < commands.Count; i++)
         {
-            var result = await RunAsync(command, ct).ConfigureAwait(false);
+            var result = await RunAsync(commands[i], ct).ConfigureAwait(false);
             // ufw's set_rule (src/backend_iptables.py, trunk) answers "Skipping adding existing rule" for an identical
             // rule, and "Rule updated" when only the comment differs, having put our comment on the admin's rule.
-            // Either way the rule was the admin's, so it isn't recorded and Remove leaves it.
+            // Either way the rule was the admin's, so it isn't recorded and Remove leaves it. Unless ufw also says
+            // "Rule added": with IPv6 on it skips the admin's v4 rule and adds a v6 one, and that one is ours.
             if (pending.Kind == FirewallKinds.Ufw
+                && !result.Output.Contains("Rule added", StringComparison.OrdinalIgnoreCase)
                 && (result.Output.Contains("Skipping adding existing rule", StringComparison.OrdinalIgnoreCase) || result.Output.Contains("Rule updated", StringComparison.OrdinalIgnoreCase)))
             {
                 // The admin's own rule already allows it. Not ours, so Remove must not delete it.
@@ -608,9 +610,26 @@ internal sealed class HostFirewall
 
             if (result.ExitCode != 0)
             {
-                Forget(pending);
                 _logger.LogWarning("Trailhead couldn't add the firewall rule {Name} (exit code {Code}).", pending.Name, result.ExitCode);
-                return new FirewallResult(FirewallOutcome.Failed, pending.Name, FirewallCommands.ForAdmin(pending.Kind, true, pending.Name, pending.Span, pending.Program, profiles));
+                var failed = new FirewallResult(FirewallOutcome.Failed, pending.Name, FirewallCommands.ForAdmin(pending.Kind, true, pending.Name, pending.Span, pending.Program, profiles));
+                if (i == 0)
+                {
+                    // Nothing was made: the first command is the one that persists.
+                    Forget(pending);
+                    return failed;
+                }
+
+                // firewalld's permanent rule is in, the runtime one isn't, and the port opens at the next reload.
+                // Forgetting it left a rule Remove never closed. Take it back now; if that fails too, the record stays
+                // so Remove tries again.
+                var partial = pending with { State = "partial" };
+                Put(partial);
+                if (pending.Kind == FirewallKinds.Firewalld)
+                {
+                    await RemoveAsync(partial, FirewallCommands.FirewalldRemove(commands[0].File, pending.Span), ct).ConfigureAwait(false);
+                }
+
+                return failed;
             }
         }
 

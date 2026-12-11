@@ -13,6 +13,7 @@ internal static class AttentionFixes
     internal const string TrustProxy = "trust_proxy";
     internal const string AllowPublic = "allow_public";
     internal const string CloseOldForwards = "close_old_forwards";
+    internal const string CloseLeftForwards = "close_left_forwards";
 }
 
 /// <summary>
@@ -36,6 +37,12 @@ internal sealed class AttentionFacts
 
     /// <summary>The address sync's last outcome (T52's name_taken reaches the admin; the rest are health's).</summary>
     internal SyncOutcome? Sync { get; init; }
+
+    /// <summary>Router forwards still to close ("443/TCP"): a release the router didn't finish (security review 1 #4).</summary>
+    internal IReadOnlyList<string> StillToClose { get; init; } = Array.Empty<string>();
+
+    /// <summary>The last lease run met a different device than the router a forward was made on, and health doesn't say so.</summary>
+    internal bool OtherRouter { get; init; }
 }
 
 /// <summary>
@@ -54,14 +61,22 @@ internal static class Attention
         {
             if (check.AdminWithoutPassword == true)
             {
-                list.Add(new AttentionItem("admin_without_password", "1"));
+                // By which accounts: a constant hid every later passwordless administrator once one was dismissed.
+                list.Add(new AttentionItem("admin_without_password", check.PasswordlessAdmins ?? "1"));
             }
 
             if (check.ProxySigns.Contains(ProxySigns.UntrustedProxy))
             {
                 // The button is Keep my proxy's one change (T40), so it is offered only there; with Trailhead's own
                 // listener in front, Known proxies is Trailhead's and the admin's proxy is told about, not trusted.
-                list.Add(new AttentionItem("untrusted_proxy", Hash(check.UntrustedProxy ?? string.Empty), keep && check.UntrustedProxy is not null ? AttentionFixes.TrustProxy : null));
+                // The address goes on the line and the button, so the admin confirms that one address. The button
+                // used to trust whatever sent the last forwarded header, unseen.
+                var proxy = check.UntrustedProxy;
+                list.Add(new AttentionItem(
+                    "untrusted_proxy",
+                    Hash(proxy ?? string.Empty),
+                    keep && proxy is not null ? AttentionFixes.TrustProxy : null,
+                    proxy is null ? null : new Dictionary<string, string> { ["address"] = proxy }));
             }
 
             // Gone once the admin's "Allow Trailhead on this network" added the rule (T47); a command shown isn't proof.
@@ -127,6 +142,17 @@ internal static class Attention
         if (facts.Sync == SyncOutcome.NameTaken)
         {
             list.Add(new AttentionItem("name_taken", "1"));
+        }
+
+        if (facts.StillToClose.Count > 0)
+        {
+            var ports = string.Join(", ", facts.StillToClose.Order(StringComparer.Ordinal));
+            list.Add(new AttentionItem("forwards_to_close", Hash(ports), AttentionFixes.CloseLeftForwards, new Dictionary<string, string> { ["ports"] = ports }));
+        }
+
+        if (facts.OtherRouter)
+        {
+            list.Add(new AttentionItem("other_router", "1"));
         }
 
         if (facts.Hairpin is not null)

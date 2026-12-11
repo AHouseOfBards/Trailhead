@@ -191,6 +191,9 @@ internal sealed class JellyfinNetwork
         return (ReadSaved().KnownProxies ?? Array.Empty<string>()).Where(p => !ours.Contains(p)).ToList();
     }
 
+    /// <summary>Every saved PublishedServerUriBySubnet entry, whoever wrote it.</summary>
+    internal IReadOnlyList<string> PublishedUrls() => ReadSaved().PublishedServerUriBySubnet ?? Array.Empty<string>();
+
     /// <summary>The <c>external=</c>/<c>all=</c> published URLs that are the admin's, not Trailhead's (T31's check).</summary>
     internal IReadOnlyList<string> AdminOutsideUrls()
     {
@@ -324,7 +327,23 @@ internal sealed class JellyfinNetwork
 
         if (!force && (entry.Written is not { } written || !JsonElement.DeepEquals(now, written)))
         {
-            return new RestoreResult(entry.Id, entry.Key, RestoreOutcome.ChangedSince);
+            // Known proxies and the published URLs are lists Trailhead only adds to. Leaving the whole key when the
+            // admin had added an item of their own kept 127.0.0.1 trusted for good, and kept external=https://<name>
+            // published while Remove deleted that name. So only Trailhead's own items come out.
+            if (entry.Key is not (NetworkKeys.KnownProxies or NetworkKeys.PublishedServerUri) || now.ValueKind != JsonValueKind.Array)
+            {
+                return new RestoreResult(entry.Id, entry.Key, RestoreOutcome.ChangedSince);
+            }
+
+            var ours = Ours(entry);
+            var current = ToList(now);
+            if (!current.Any(ours.Contains))
+            {
+                _journal.Remove(new[] { entry.Id });
+                return new RestoreResult(entry.Id, entry.Key, RestoreOutcome.AlreadyBefore);
+            }
+
+            before = List(current.Where(p => !ours.Contains(p)).ToArray());
         }
 
         setting.Set(copy, before);

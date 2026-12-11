@@ -69,11 +69,13 @@ internal sealed class FakeJellyfin : IAsyncDisposable
         return match[^1];
     }
 
-    internal static async Task<FakeJellyfin> StartAsync(EdgeIdentity identity, string[] knownProxies)
+    /// <param name="listen">The address it listens on. Not 0.0.0.0, which would ask the owner's firewall about a test;
+    /// for a loopback client, a wildcard Jellyfin answers on every 127.x address the same way.</param>
+    internal static async Task<FakeJellyfin> StartAsync(EdgeIdentity identity, string[] knownProxies, string listen = "127.0.0.1")
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.WebHost.UseUrls("http://" + listen + ":0");
         builder.Services.AddSingleton(identity);
         builder.Services.AddControllers().AddApplicationPart(typeof(Plugin).Assembly);
 
@@ -121,6 +123,23 @@ internal sealed class FakeJellyfin : IAsyncDisposable
             Interlocked.Increment(ref self!.SignIns);
             using var doc = await JsonDocument.ParseAsync(ctx.Request.Body).ConfigureAwait(false);
             var pw = doc.RootElement.TryGetProperty("Pw", out var p) ? p.GetString() : null;
+            if (pw == "stall")
+            {
+                // Jellyfin has decided (401) and sent the start of its answer, then the rest is slow to come.
+                ctx.Response.StatusCode = 401;
+                await ctx.Response.Body.WriteAsync("Er"u8.ToArray()).ConfigureAwait(false);
+                await ctx.Response.Body.FlushAsync().ConfigureAwait(false);
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ctx.RequestAborted).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                return Results.Empty;
+            }
+
             return pw == "right" ? Results.Json(new { AccessToken = "t" }) : Results.StatusCode(401);
         });
         app.MapGet("/big", async (HttpContext ctx) =>
@@ -336,10 +355,10 @@ internal sealed class EdgeRig : IAsyncDisposable
 
     internal int Port => Service?.Port ?? throw new InvalidOperationException("Edge isn't running.");
 
-    internal static async Task<EdgeRig> StartAsync(string[]? knownProxies = null)
+    internal static async Task<EdgeRig> StartAsync(string[]? knownProxies = null, string jellyfinListen = "127.0.0.1")
     {
         var identity = new EdgeIdentity();
-        var jellyfin = await FakeJellyfin.StartAsync(identity, knownProxies ?? new[] { "127.0.0.1" }).ConfigureAwait(false);
+        var jellyfin = await FakeJellyfin.StartAsync(identity, knownProxies ?? new[] { "127.0.0.1" }, jellyfinListen).ConfigureAwait(false);
         return new EdgeRig(jellyfin, identity, new ListLogger());
     }
 

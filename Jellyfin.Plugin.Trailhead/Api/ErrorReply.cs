@@ -22,6 +22,7 @@ internal static class ApiCodes
     internal const string NotSetUp = "not_set_up";
     internal const string SetupRunning = "setup_running";
     internal const string AnswerTooLate = "answer_too_late";
+    internal const string ProxyChanged = "proxy_changed";
     internal const string NotFound = "not_found";
     internal const string NoTestLink = "no_test_link";
     internal const string NoListener = "no_listener";

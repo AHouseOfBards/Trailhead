@@ -73,8 +73,17 @@ internal sealed class RemoveEnvironment
 
     internal required Func<CancellationToken, Task> StopEdge { get; init; }
 
+    /// <summary>Jellyfin's saved PublishedServerUriBySubnet entries, read after the settings step.</summary>
+    internal required Func<IReadOnlyList<string>> PublishedUrls { get; init; }
+
     /// <summary>Deletes a Dynu name made by Trailhead: the sealed key, the name. Returns an outcome code.</summary>
     internal required Func<string, string, CancellationToken, Task<string>> DeleteName { get; init; }
+
+    /// <summary>
+    /// The DNS lock the address sync holds (<c>trailhead.locks/dns</c>). The Name step takes it, so a sync can't see
+    /// the name gone part way and claim it again (T52) after Remove deleted it.
+    /// </summary>
+    internal SemaphoreSlim? DnsLock { get; init; }
 
     internal required Func<bool> HasCertificate { get; init; }
 
@@ -92,6 +101,9 @@ internal sealed class RemoveEnvironment
 /// </summary>
 internal sealed class Remover
 {
+    // A sync is a lookup plus a few Dynu calls, each with its own timeout; two minutes is well past one.
+    private static readonly TimeSpan DnsLockWait = TimeSpan.FromMinutes(2);
+
     private readonly RemoveEnvironment _env;
     private readonly ILogger _logger;
 
@@ -185,9 +197,39 @@ internal sealed class Remover
                 return (PartOutcomes.NotOurs, new List<RemoveItem> { new(name, name, PartOutcomes.NotOurs) });
             }
 
-            var outcome = await _env.DeleteName(config.DynuKey, name, ct).ConfigureAwait(false);
-            nameLeft = outcome is not (NameDeleteOutcomes.Deleted or NameDeleteOutcomes.AlreadyGone);
-            return (nameLeft ? PartOutcomes.Failed : PartOutcomes.Done, new List<RemoveItem> { new(name, name, outcome) });
+            // Left until proven gone: a throw below must not let the Setup step forget a name still on Dynu.
+            nameLeft = true;
+            if (StillPublished(_env.PublishedUrls(), name))
+            {
+                // The admin kept Trailhead's published URL, or the restore left it. Deleting the name would let anyone
+                // claim it, get a certificate, and receive the clients Jellyfin sends there. Kept for a later Remove.
+                return (PartOutcomes.Kept, new List<RemoveItem> { new(name, name, PartOutcomes.Kept, "still_published") });
+            }
+
+            // Under the address sync's lock, and with the name cleared before it is deleted: a sync part way through
+            // used to find the name gone, see it was Trailhead's, and claim it again (T52) just as Remove forgot it.
+            // A sync that can't be waited out leaves the name for a later Remove rather than racing it.
+            var dns = _env.DnsLock;
+            if (dns is not null && !await dns.WaitAsync(DnsLockWait, ct).ConfigureAwait(false))
+            {
+                return (PartOutcomes.Failed, new List<RemoveItem> { new(name, name, NameDeleteOutcomes.Busy) });
+            }
+
+            try
+            {
+                _env.UpdateConfig(c =>
+                {
+                    c.Hostname = string.Empty;
+                    c.PendingName = string.Empty;
+                });
+                var outcome = await _env.DeleteName(config.DynuKey, name, ct).ConfigureAwait(false);
+                nameLeft = outcome is not (NameDeleteOutcomes.Deleted or NameDeleteOutcomes.AlreadyGone);
+                return (nameLeft ? PartOutcomes.Failed : PartOutcomes.Done, new List<RemoveItem> { new(name, name, outcome) });
+            }
+            finally
+            {
+                dns?.Release();
+            }
         }).ConfigureAwait(false));
 
         parts.Add(await PartAsync(RemoveParts.Certificate, () =>
@@ -259,6 +301,19 @@ internal sealed class Remover
         return host;
     }
 
+    // Any entry (external=, all= or a subnet) whose URL's host is the name.
+    private static bool StillPublished(IReadOnlyList<string> entries, string name) => entries.Any(e =>
+    {
+        var eq = e.IndexOf('=', StringComparison.Ordinal);
+        var value = (eq < 0 ? e : e[(eq + 1)..]).Trim();
+        if (!value.Contains("://", StringComparison.Ordinal))
+        {
+            value = "https://" + value;
+        }
+
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && string.Equals(uri.Host.TrimEnd('.'), name, StringComparison.OrdinalIgnoreCase);
+    });
+
     private static string Outcome(int count, int left) => count == 0 ? PartOutcomes.Nothing : left == 0 ? PartOutcomes.Done : left == count ? PartOutcomes.Failed : PartOutcomes.Partly;
 
     private async Task<RemovePart> PartAsync(string part, Func<Task<(string Outcome, List<RemoveItem> Items)>> work)
@@ -296,5 +351,8 @@ internal static class NameDeleteOutcomes
     internal const string Deleted = "deleted";
     internal const string AlreadyGone = "already_gone";
     internal const string KeyUnavailable = "key_unavailable";
+
+    /// <summary>The address sync held the DNS lock too long; the name is left for a later Remove.</summary>
+    internal const string Busy = "busy";
     internal const string Failed = "failed";
 }

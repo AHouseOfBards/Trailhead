@@ -155,7 +155,7 @@ public sealed class RenewAndReleaseTests
     public async Task A_pending_record_whose_add_never_landed_is_dropped_not_added()
     {
         await using var rig = await RouterRig.StartAsync();
-        rig.Store.Put(new ForwardRecord("crashed", RouterMapper.TrailheadOwner, "TCP", 443, 8443, RouterRig.Lan, ForwardStates.Pending, 0, rig.Time.GetUtcNow(), null, null));
+        rig.Store.Put(new ForwardRecord("crashed", RouterMapper.TrailheadOwner, "TCP", 443, 8443, RouterRig.Lan, ForwardStates.Pending, 0, rig.Time.GetUtcNow(), null, null, rig.Igd.Udn));
 
         var report = Assert.Single(await rig.Mapper.RenewAsync(CancellationToken.None));
 
@@ -169,7 +169,7 @@ public sealed class RenewAndReleaseTests
     {
         await using var rig = await RouterRig.StartAsync();
         rig.Igd.Seed(443, 8443, RouterRig.Lan, IgdClient.Description);
-        rig.Store.Put(new ForwardRecord("crashed", RouterMapper.TrailheadOwner, "TCP", 443, 8443, RouterRig.Lan, ForwardStates.Pending, 0, rig.Time.GetUtcNow(), null, null));
+        rig.Store.Put(new ForwardRecord("crashed", RouterMapper.TrailheadOwner, "TCP", 443, 8443, RouterRig.Lan, ForwardStates.Pending, 0, rig.Time.GetUtcNow(), null, null, rig.Igd.Udn));
 
         var report = Assert.Single(await rig.Mapper.RenewAsync(CancellationToken.None));
 

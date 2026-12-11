@@ -150,8 +150,8 @@ public sealed class WizardPartsTests
         {
             AdminKnownProxies = () => Array.Empty<string>(),
             AdminPublishedUrls = () => Array.Empty<string>(),
-            Forwarders = () => Array.Empty<(IPAddress, bool)>(),
-            AdminWithoutPassword = () => throw new InvalidOperationException("users unreadable"),
+            Forwarders = () => Array.Empty<(IPAddress, bool, long)>(),
+            PasswordlessAdmins = () => throw new InvalidOperationException("users unreadable"),
         }, DateTimeOffset.UtcNow, new ListLogger());
 
         Assert.True(facts.CanAllowOnPublic);

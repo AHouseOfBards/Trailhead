@@ -24,6 +24,10 @@ public sealed class ExtrasRoutesTests : ApiTestBase
 
     private string CloseOutcome { get; set; } = OldForwardOutcomes.Closed;
 
+    private int CloseLeftCalls { get; set; }
+
+    private IReadOnlyList<ForwardReport> CloseLeftReports { get; set; } = Array.Empty<ForwardReport>();
+
     private sealed class CountingRestart : IJellyfinRestart
     {
         internal int Calls;
@@ -64,6 +68,11 @@ public sealed class ExtrasRoutesTests : ApiTestBase
                 CloseCalls.Add(listed);
                 return Task.FromResult<IReadOnlyList<OldForwardResult>>(listed.Select(l => new OldForwardResult(l, CloseOutcome)).ToList());
             },
+            CloseLeftOverride = _ =>
+            {
+                CloseLeftCalls++;
+                return Task.FromResult(CloseLeftReports);
+            },
             RestartOverride = Restarts,
             DiagnosticsInputsOverride = new DiagnosticsInputs
             {
@@ -102,6 +111,21 @@ public sealed class ExtrasRoutesTests : ApiTestBase
         using var again = await PostAsync("Trailhead/router/close-old", new { });
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         Assert.Single(CloseCalls);
+    }
+
+    [Fact]
+    public async Task Try_again_releases_the_forwards_still_to_close_and_says_how_many_are_left()
+    {
+        ForwardRecord Rec(int port) => new("r" + port, RouterMapper.TrailheadOwner, "TCP", port, port, "192.168.1.50", ForwardStates.Closing, 0, DateTimeOffset.UnixEpoch, null, null, "uuid:a");
+        CloseLeftReports = new[] { new ForwardReport(Rec(443), ForwardOutcome.Released, false), new ForwardReport(Rec(5000), ForwardOutcome.OtherRouter, true) };
+
+        using var response = await PostAsync("Trailhead/router/close-left", new { });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, CloseLeftCalls);
+        using var doc = await JsonAsync(response);
+        Assert.Equal(1, doc.RootElement.GetProperty("Left").GetInt32());
+        Assert.Equal("OtherRouter", doc.RootElement.GetProperty("Results")[1].GetProperty("Outcome").GetString());
     }
 
     [Fact]
@@ -178,6 +202,26 @@ public sealed class ExtrasRoutesTests : ApiTestBase
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.False(ConfigGate.Read().OutsideCheckAllowed);
         Assert.True(ConfigGate.Read().UpdateCheckAllowed);
+    }
+
+    [Theory]
+    [InlineData("{}", HttpStatusCode.BadRequest)]
+    [InlineData("{\"Address\":\"192.168.1.66\"}", HttpStatusCode.Conflict)]
+    public async Task Trust_my_proxy_writes_only_the_address_the_page_showed(string body, HttpStatusCode status)
+    {
+        Rig.Config.KeepMyProxy = true;
+        Rig.Progress.SaveCheck(new CheckFacts { ProxySigns = { ProxySigns.UntrustedProxy }, UntrustedProxy = "192.168.1.2" });
+
+        using (var response = await SendAsync(HttpMethod.Post, "Trailhead/proxy/trust", body: body))
+        {
+            Assert.Equal(status, response.StatusCode);
+        }
+
+        Assert.Empty(Rig.Network.Journal.Entries());
+
+        using var ok = await PostAsync("Trailhead/proxy/trust", new { Address = "192.168.1.2" });
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal(new[] { "192.168.1.2" }, Rig.Network.Config.ReadFile().KnownProxies);
     }
 
     [Fact]

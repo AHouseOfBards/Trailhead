@@ -78,6 +78,12 @@ internal enum ForwardOutcome
 
     /// <summary>The port now goes elsewhere, so nothing was deleted; taken off the list, since nothing of ours is left.</summary>
     LeftAlone,
+
+    /// <summary>
+    /// The device that answered isn't the router the forward was made on (a mesh node, an old router in AP mode, a
+    /// container). Nothing was asked of it and the record stays.
+    /// </summary>
+    OtherRouter,
 }
 
 /// <summary>One recorded forward after a renewal or release.</summary>
@@ -136,6 +142,9 @@ internal sealed class RouterMapper
         _logger = logger;
     }
 
+    /// <summary>Jellyfin's own ports here, read live (<see cref="Settings.JellyfinOwnPorts"/>), for "Close these".</summary>
+    internal Func<Settings.JellyfinPortList> JellyfinPorts { get; init; } = () => Settings.JellyfinOwnPorts.Defaults;
+
     internal IReadOnlyList<ForwardRecord> Recorded => _store.Load();
 
     /// <summary>
@@ -166,14 +175,15 @@ internal sealed class RouterMapper
             var client = _client(target.Device.Service);
             var lan = target.LanAddress.ToString();
             var allowFallback = external == 443 && internalPort != 443;
-            var first = await MapOnceAsync(client, lan, external, internalPort, protocol, allowFallback, owner, ct).ConfigureAwait(false);
+            var router = target.Device.Identity;
+            var first = await MapOnceAsync(client, lan, router, external, internalPort, protocol, allowFallback, owner, ct).ConfigureAwait(false);
             if (first.Reason == FallbackReason.None || first.Outcome != MapOutcome.Conflict && first.Outcome != MapOutcome.Failed)
             {
                 return first with { Router = status };
             }
 
             _logger.LogInformation("The router couldn't send outside port {External} here ({Reason}), so Trailhead is mapping outside port {Internal} instead.", external, first.Reason, internalPort);
-            var second = await MapOnceAsync(client, lan, internalPort, internalPort, protocol, false, owner, ct).ConfigureAwait(false);
+            var second = await MapOnceAsync(client, lan, router, internalPort, internalPort, protocol, false, owner, ct).ConfigureAwait(false);
             return second.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease
                 ? second with { Outcome = MapOutcome.Remapped, Reason = first.Reason, Router = status }
                 : second with { Reason = first.Reason, Router = status };
@@ -186,8 +196,9 @@ internal sealed class RouterMapper
 
     /// <summary>
     /// The lease task's run: rediscovers the router and this machine's address, then checks each recorded forward.
-    /// Re-adds only what is lapsing or lost, never one that now points at another device. With nothing recorded it
-    /// does nothing at all, not even a search.
+    /// Re-adds only what is lapsing or lost, never one that now points at another device, and only on the router it was
+    /// made on. A forward still to close is only released. With nothing recorded it does nothing at all, not even a
+    /// search.
     /// </summary>
     internal async Task<IReadOnlyList<ForwardReport>> RenewAsync(CancellationToken ct)
     {
@@ -210,9 +221,24 @@ internal sealed class RouterMapper
             var reports = new List<ForwardReport>();
             foreach (var record in records)
             {
-                reports.Add(target is null
-                    ? new ForwardReport(record, ForwardOutcome.RouterMissing, PastGrace(record))
-                    : await RenewOneAsync(target, record, ct).ConfigureAwait(false));
+                if (target is null)
+                {
+                    reports.Add(new ForwardReport(record, ForwardOutcome.RouterMissing, record.State == ForwardStates.Closing || PastGrace(record)));
+                }
+                else if (IsOtherRouter(record, target))
+                {
+                    reports.Add(OtherRouter(record));
+                }
+                else if (record.State == ForwardStates.Closing)
+                {
+                    // Remove (or a revoke) asked for it to go and the router didn't finish. Renewing it would keep a
+                    // port open that nothing listens behind any more, and that the next program on it would inherit.
+                    reports.Add(await ReleaseOneAsync(target, record, ct).ConfigureAwait(false));
+                }
+                else
+                {
+                    reports.Add(await RenewOneAsync(target, record, ct).ConfigureAwait(false));
+                }
             }
 
             return reports;
@@ -226,17 +252,36 @@ internal sealed class RouterMapper
     /// <summary>
     /// Deletes recorded forwards from the router: one (<paramref name="id"/>) or all (null), as Remove does. A forward
     /// that now points at another device is left on the router. One that can't be checked stays on the list, so a
-    /// later Remove can try again; nothing is deleted on a guess.
+    /// later Remove can try again; nothing is deleted on a guess. Each is marked still to close before the router is
+    /// asked, so from then on the lease task only ever releases it.
     /// </summary>
-    internal async Task<IReadOnlyList<ForwardReport>> ReleaseAsync(string? id, CancellationToken ct)
+    internal Task<IReadOnlyList<ForwardReport>> ReleaseAsync(string? id, CancellationToken ct)
+        => ReleaseWhereAsync(r => id is null || r.Id == id, ct);
+
+    /// <summary>Tries again to release the forwards still to close (the status page's button). Never touches the rest.</summary>
+    internal Task<IReadOnlyList<ForwardReport>> ReleaseLeftAsync(CancellationToken ct)
+        => ReleaseWhereAsync(r => r.State == ForwardStates.Closing, ct);
+
+    private async Task<IReadOnlyList<ForwardReport>> ReleaseWhereAsync(Func<ForwardRecord, bool> which, CancellationToken ct)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var records = _store.Load().Where(r => id is null || r.Id == id).ToList();
+            var records = _store.Load().Where(which).ToList();
             if (records.Count == 0)
             {
                 return Array.Empty<ForwardReport>();
+            }
+
+            // Marked first, whether or not the router answers: a Remove whose router step fails must not leave a
+            // record the lease task goes on renewing (security review 1 #4, M6 #5).
+            for (var i = 0; i < records.Count; i++)
+            {
+                if (records[i].State != ForwardStates.Closing)
+                {
+                    records[i] = records[i] with { State = ForwardStates.Closing };
+                    _store.Put(records[i]);
+                }
             }
 
             var (target, _) = await LocateAsync(ct).ConfigureAwait(false);
@@ -249,7 +294,7 @@ internal sealed class RouterMapper
                     continue;
                 }
 
-                reports.Add(await ReleaseOneAsync(_client(target.Device.Service), record, ct).ConfigureAwait(false));
+                reports.Add(await ReleaseOneAsync(target, record, ct).ConfigureAwait(false));
             }
 
             return reports;
@@ -274,7 +319,7 @@ internal sealed class RouterMapper
                 return null;
             }
 
-            return await OldForwards.FindAsync(_client(target.Device.Service), lan, _store.Load(), ct).ConfigureAwait(false);
+            return await OldForwards.FindAsync(_client(target.Device.Service), lan, _store.Load(), JellyfinPorts().Listening, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -303,7 +348,13 @@ internal sealed class RouterMapper
             var results = new List<OldForwardResult>();
             foreach (var item in listed)
             {
-                results.Add(await CloseOneOldAsync(client, lan, ours, item, ct).ConfigureAwait(false));
+                // Listed from one router, closed only on that one: against another device the delete and the read-back
+                // both went to it, and the page said "closed" while the real router still forwarded 8096. A listing from
+                // before Trailhead kept the router has no identity; the re-read below still demands a Jellyfin port to
+                // this machine on the device that answers, as it did then.
+                results.Add(item.Router is { } listedOn && !string.Equals(listedOn, target.Device.Identity, StringComparison.Ordinal)
+                    ? new OldForwardResult(item, OldForwardOutcomes.OtherRouter)
+                    : await CloseOneOldAsync(client, lan, ours, item, ct).ConfigureAwait(false));
             }
 
             return results;
@@ -327,14 +378,14 @@ internal sealed class RouterMapper
 
             // Asked again now, not trusted from the check: the table may have changed since, and only a forward that is
             // still a Jellyfin port to this machine, and not ours, may go.
-            if (!OldForwards.IsOld(seen, lan, ours))
+            if (!OldForwards.IsOld(seen, lan, ours, JellyfinPorts().Listening))
             {
                 return new OldForwardResult(item, OldForwardOutcomes.Kept);
             }
 
             await client.DeleteAsync(item.ExternalPort, protocol, ct).ConfigureAwait(false);
             var after = await client.GetAsync(item.ExternalPort, protocol, ct).ConfigureAwait(false);
-            if (after is not null && OldForwards.IsOld(after, lan, ours))
+            if (after is not null && OldForwards.IsOld(after, lan, ours, JellyfinPorts().Listening))
             {
                 return new OldForwardResult(item, OldForwardOutcomes.Failed);
             }
@@ -360,9 +411,19 @@ internal sealed class RouterMapper
         return (new RouterTarget(found.Device, _lanFor(found.Device.Address)), found.Status);
     }
 
-    private async Task<MapResult> MapOnceAsync(IgdClient client, string lan, int external, int internalPort, string protocol, bool allowFallback, string owner, CancellationToken ct)
+    private async Task<MapResult> MapOnceAsync(IgdClient client, string lan, string router, int external, int internalPort, string protocol, bool allowFallback, string owner, CancellationToken ct)
     {
-        var record = _store.Load().FirstOrDefault(r => r.ExternalPort == external && r.Protocol == protocol);
+        var onPort = _store.Load().Where(r => r.ExternalPort == external && r.Protocol == protocol).ToList();
+        foreach (var elsewhere in onPort.Where(r => r.Router is not null && !string.Equals(r.Router, router, StringComparison.Ordinal) && r.State != ForwardStates.Closing))
+        {
+            // The same port recorded on another router (it was replaced, or a second device answers now). As far as
+            // anyone knows that forward is still there, so it isn't forgotten: it goes on the still-to-close list, to be
+            // released on its own router only, and this router gets a record of its own.
+            _store.Put(elsewhere with { State = ForwardStates.Closing });
+        }
+
+        // A record from before Trailhead kept the router counts as this one's: setup asked for this port here anyway.
+        var record = onPort.FirstOrDefault(r => r.Router is null || string.Equals(r.Router, router, StringComparison.Ordinal));
         if (record is not null && !string.Equals(record.Owner, owner, StringComparison.Ordinal))
         {
             // Another owner's forward on this port (Trailhead's listener, or another plugin's range). The broker refuses
@@ -391,7 +452,7 @@ internal sealed class RouterMapper
                 }
 
                 // Ours and in place: a repeated step (T39 Continue) keeps it rather than adding a second time.
-                var kept = record with { State = ForwardStates.Active, InternalClient = lan, InternalPort = internalPort, LeaseSeconds = existing.LeaseSeconds, AddedAt = record.AddedAt ?? Now, ConfirmedAt = Now };
+                var kept = record with { State = ForwardStates.Active, InternalClient = lan, InternalPort = internalPort, LeaseSeconds = existing.LeaseSeconds, AddedAt = record.AddedAt ?? Now, ConfirmedAt = Now, Router = router };
                 _store.Put(kept);
                 return new MapResult(existing.Permanent ? MapOutcome.Mapped : MapOutcome.MappedWithLease, kept, existing);
             }
@@ -414,7 +475,7 @@ internal sealed class RouterMapper
             }
         }
 
-        var pending = new ForwardRecord(record?.Id ?? NewId(), record?.Owner ?? owner, protocol, external, internalPort, lan, ForwardStates.Pending, 0, record?.RecordedAt ?? Now, record?.AddedAt, record?.ConfirmedAt);
+        var pending = new ForwardRecord(record?.Id ?? NewId(), record?.Owner ?? owner, protocol, external, internalPort, lan, ForwardStates.Pending, 0, record?.RecordedAt ?? Now, record?.AddedAt, record?.ConfirmedAt, router);
         _store.Put(pending);
 
         var add = await AddWithLeasesAsync(client, pending, ct).ConfigureAwait(false);
@@ -449,9 +510,28 @@ internal sealed class RouterMapper
             return new MapResult(MapOutcome.NotConfirmed, unconfirmed);
         }
 
-        if (readBack is null || !readBack.PointsAt(lan) || readBack.InternalPort != internalPort)
+        if (readBack is null)
         {
-            // The router said OK and stored nothing (or something else). Nothing of ours is there to keep.
+            // The router said OK but its read shows nothing. A router whose single-entry read is broken (714, or fields
+            // under names we don't know) may still have made it, and dropping the record then left a forward nothing
+            // knew about (security review 1 #6). So it is deleted first; if the delete doesn't go through, the record
+            // stays as still to close, released later and never renewed.
+            if (await TryDeleteAsync(client, external, protocol, ct).ConfigureAwait(false))
+            {
+                _store.Remove(pending.Id);
+            }
+            else
+            {
+                _store.Put(pending with { State = ForwardStates.Closing, LeaseSeconds = add.Lease.Value, AddedAt = Now });
+            }
+
+            _logger.LogWarning("The router accepted the forward for port {External} but doesn't show it, so Trailhead took it back.", external);
+            return new MapResult(MapOutcome.NotConfirmed);
+        }
+
+        if (!readBack.PointsAt(lan) || readBack.InternalPort != internalPort)
+        {
+            // The router said OK and stored something else: not ours, so not ours to delete either.
             _store.Remove(pending.Id);
             _logger.LogWarning("The router accepted the forward for port {External} but doesn't show it pointing here, so it isn't counted as open.", external);
             return new MapResult(MapOutcome.NotConfirmed, Granted: readBack);
@@ -512,6 +592,19 @@ internal sealed class RouterMapper
         catch (Exception e) when (IsRouterTrouble(e, ct))
         {
             return new ForwardReport(record, ForwardOutcome.Failed, PastGrace(record), (e as UpnpException)?.Code);
+        }
+
+        if (record.Router is null)
+        {
+            // Written before Trailhead kept the router. The device that still holds a forward of ours is taken as its
+            // router from now on; one that holds nothing may be any device on the LAN, so nothing is added there.
+            if (existing is null || !IsOurs(existing, record) && !(existing.PointsAt(lan) && existing.InternalPort == record.InternalPort))
+            {
+                return existing is null ? OtherRouter(record) : new ForwardReport(record, ForwardOutcome.PointsElsewhere, true, Seen: existing);
+            }
+
+            record = record with { Router = target.Device.Identity };
+            _store.Put(record);
         }
 
         if (existing is null)
@@ -599,8 +692,16 @@ internal sealed class RouterMapper
         return new ForwardReport(renewed, success, false, Seen: readBack);
     }
 
-    private async Task<ForwardReport> ReleaseOneAsync(IgdClient client, ForwardRecord record, CancellationToken ct)
+    private async Task<ForwardReport> ReleaseOneAsync(RouterTarget target, ForwardRecord record, CancellationToken ct)
     {
+        if (IsOtherRouter(record, target))
+        {
+            // Another device answered. Its table says nothing about the router that holds this forward, so the record
+            // stays rather than being dropped as "already gone" (security review 1 #3, scenario A).
+            return OtherRouter(record);
+        }
+
+        var client = _client(target.Device.Service);
         PortMapping? existing;
         try
         {
@@ -611,8 +712,22 @@ internal sealed class RouterMapper
             return new ForwardReport(record, ForwardOutcome.Failed, true, (e as UpnpException)?.Code);
         }
 
+        if (record.Router is null && (existing is null || !IsOurs(existing, record)))
+        {
+            // From before Trailhead kept the router: only a device holding our forward proves it is the one. Kept on the
+            // list rather than forgotten on another device's word.
+            return OtherRouter(record);
+        }
+
         if (existing is null)
         {
+            // An add the router accepted and never showed: its read isn't to be trusted, so it is deleted by port rather
+            // than taken as already gone.
+            if (record.AddedAt is not null && record.ConfirmedAt is null && !await TryDeleteAsync(client, record.ExternalPort, record.Protocol, ct).ConfigureAwait(false))
+            {
+                return new ForwardReport(record, ForwardOutcome.Failed, true);
+            }
+
             _store.Remove(record.Id);
             return new ForwardReport(record, ForwardOutcome.Released, false);
         }
@@ -636,6 +751,33 @@ internal sealed class RouterMapper
         _store.Remove(record.Id);
         _logger.LogInformation("Removed the router forward for outside port {External}.", record.ExternalPort);
         return new ForwardReport(record, ForwardOutcome.Released, false);
+    }
+
+    private static bool IsOtherRouter(ForwardRecord record, RouterTarget target)
+        => record.Router is { } madeOn && !string.Equals(madeOn, target.Device.Identity, StringComparison.Ordinal);
+
+    private ForwardReport OtherRouter(ForwardRecord record)
+    {
+        _logger.LogWarning("A different device answered as the router, not the one Trailhead's forward of outside port {External} is on. Trailhead left both alone.", record.ExternalPort);
+        return new ForwardReport(record, ForwardOutcome.OtherRouter, true);
+    }
+
+    /// <summary>True when the mapping is gone afterwards as far as the router says (deleted, or 714 no such entry).</summary>
+    private async Task<bool> TryDeleteAsync(IgdClient client, int external, string protocol, CancellationToken ct)
+    {
+        try
+        {
+            await client.DeleteAsync(external, protocol, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (UpnpException e) when (e.Code == UpnpCodes.NoSuchEntry)
+        {
+            return true;
+        }
+        catch (Exception e) when (IsRouterTrouble(e, ct))
+        {
+            return false;
+        }
     }
 
     /// <summary>

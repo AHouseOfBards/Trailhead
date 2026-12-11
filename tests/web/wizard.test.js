@@ -168,10 +168,18 @@ test('an existing proxy: Keep my proxy is the default, Trust only for an untrust
     assert.ok(/button-submit/.test(trusted.el('th-proxy-keep').className), 'Keep my proxy is the default button');
     assert.ok(trusted.el('th-heading-proxy').focused > 0);
 
-    const page = await open(t, routes({ 'GET setup': s.ok(waiting(['untrusted_proxy'])) }));
+    // The button names the one address it trusts and sends it back, so the admin confirms that address.
+    const offered = named({ Check: { ProxySigns: ['untrusted_proxy'], UntrustedProxy: '192.168.1.2', Ports: [] }, Runner: runner({ State: 'waiting', Question: 'proxy' }) });
+    const page = await open(t, routes({ 'GET setup': s.ok(offered) }));
     assert.ok(shown(page, 'th-proxy-trust') && shown(page, 'th-proxy-trust-hint'));
+    assert.ok(page.el('th-proxy-trust').textContent.includes('192.168.1.2'), 'the button names the address');
+    assert.ok(page.el('th-proxy-trust-hint').textContent.includes('192.168.1.2'));
     await page.click('th-proxy-trust');
-    assert.deepStrictEqual(calls(page, 'POST', 'setup/answer').map((r) => r.body), [{ Proxy: 'trust' }]);
+    assert.deepStrictEqual(calls(page, 'POST', 'setup/answer').map((r) => r.body), [{ Proxy: 'trust', ProxyAddress: '192.168.1.2' }]);
+
+    // An untrusted sign with no address offers no Trust button at all.
+    const bare = await open(t, routes({ 'GET setup': s.ok(waiting(['untrusted_proxy'])) }));
+    assert.ok(!shown(bare, 'th-proxy-trust'));
     assert.strictEqual(calls(page, 'POST', 'setup/run').length, 1);
 
     await trusted.click('th-proxy-keep');
@@ -439,6 +447,20 @@ test('T47/T51: on a Public network the attention item carries the one button; do
     assert.ok(!shown(page, 'th-attention'));
 });
 
+test('Trust my proxy on the status page names the address and sends that one back', async (t) => {
+    const item = { Id: 'untrusted_proxy', Fingerprint: 'h', Fix: 'trust_proxy', Values: { address: '192.168.1.2' } };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('proxy_kept')),
+        'GET status': seq([s.ok(statusView({ Attention: [item] })), s.ok(statusView())]),
+        'POST proxy/trust': s.ok({ Outcome: 'Applied' })
+    }));
+    assert.ok(attentionTexts(page)[0].includes('192.168.1.2'));
+    const fix = attentionButton(page, 0, 0);
+    assert.ok(fix.children[0].textContent.includes('192.168.1.2'), 'the button names the address');
+    await clickNode(fix);
+    assert.deepStrictEqual(calls(page, 'POST', 'proxy/trust').map((r) => r.body), [{ Address: '192.168.1.2' }]);
+});
+
 test('T47: not elevated, the page shows the one command to run, with Copy; it never says switch to Private', async (t) => {
     const command = 'netsh advfirewall firewall add rule name="Trailhead edge-public" dir=in action=allow protocol=TCP localport=8443 program="C:\\jf\\jellyfin.exe" profile=public enable=yes';
     const page = await open(t, routes({
@@ -549,15 +571,20 @@ test('T53: the outside check opt-out says what it does and saves on change', asy
 });
 
 test('ports: a waiting request has Approve; a refusal is said in words', async (t) => {
-    const grant = { Key: 'gametent/udp/50000-50002', PluginId: 'gametent', Purpose: 'Game streaming', Protocol: 'UDP', FirstPort: 50000, LastPort: 50002, State: 'pending', Open: false, Outcome: 'waiting', Command: null };
+    const grant = { Key: 'gametent/udp/50000-50002', PluginId: 'gametent', Purpose: 'Game streaming', Protocol: 'UDP', FirstPort: 50000, LastPort: 50002, State: 'pending', Open: false, Outcome: 'waiting', Command: null, NeedsRouterForward: true };
+    const local = { Key: 'gametent/udp/50010-50010', PluginId: 'gametent', Purpose: 'LAN discovery', Protocol: 'UDP', FirstPort: 50010, LastPort: 50010, State: 'pending', Open: false, Outcome: 'waiting', Command: null, NeedsRouterForward: false, NeedsHostFirewall: true };
+    const closing = { Key: 'gametent/tcp/50020-50020', PluginId: 'gametent', Purpose: 'x', Protocol: 'TCP', FirstPort: 50020, LastPort: 50020, State: 'approved', Open: true, Outcome: 'closed', Command: null, NeedsRouterForward: true, Closing: true };
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
-        'GET ports': s.ok({ AutoApprove: false, Grants: [grant] }),
+        'GET ports': s.ok({ AutoApprove: false, Grants: [grant, local, closing] }),
         'POST ports/approve': s.ok({ Refused: 'port_in_use', Ports: { AutoApprove: false, Grants: [grant] } })
     }));
     assert.ok(shown(page, 'th-ports') && !shown(page, 'th-ports-none'));
+    // Whether a range reaches the internet is part of what the admin approves.
+    assert.strictEqual(page.el('th-ports-list').children[1].children[0].textContent.indexOf('gametent: UDP 50010, ' + en['ports.reach.local'] + ' (LAN discovery)'), 0);
+    assert.ok(page.el('th-ports-list').children[2].children[0].textContent.indexOf(en['ports.state.closing']) > 0);
     const li = page.el('th-ports-list').children[0];
-    assert.ok(li.children[0].textContent.indexOf('gametent: UDP 50000-50002 (Game streaming)') === 0);
+    assert.strictEqual(li.children[0].textContent.indexOf('gametent: UDP 50000-50002, ' + en['ports.reach.internet'] + ' (Game streaming)'), 0);
     await clickNode(li.children[1]);
     assert.deepStrictEqual(calls(page, 'POST', 'ports/approve').map((r) => r.body), [{ Key: grant.Key }]);
     assert.strictEqual(text(page, 'th-notice'), en['ports.refused'].replace('{reason}', en['ports.status.port_in_use']));

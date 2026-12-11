@@ -88,11 +88,29 @@ public class WizardController : ControllerBase
                 return Fail(409, ApiCodes.AnswerTooLate);
             }
 
+            // Trust names the address the button showed (review: one stray X-Forwarded-For used to choose it).
+            string? trusted = null;
+            if (body.Proxy == ProxyChoices.Trust)
+            {
+                if (body.ProxyAddress is not { Length: > 0 } text || !System.Net.IPAddress.TryParse(text, out var confirmed))
+                {
+                    return Fail(400, ApiCodes.BadRequest);
+                }
+
+                if (position.Check?.UntrustedProxy is not { } offered || !System.Net.IPAddress.TryParse(offered, out var proxy) || !proxy.Equals(confirmed))
+                {
+                    return Fail(409, ApiCodes.ProxyChanged);
+                }
+
+                trusted = proxy.ToString();
+            }
+
             runner.Progress.Answer(a =>
             {
                 if (body.Proxy is not null)
                 {
                     a.Proxy = body.Proxy;
+                    a.ProxyAddress = trusted;
                 }
 
                 if (subnet is not null)
@@ -281,7 +299,7 @@ public class WizardController : ControllerBase
         }
     }
 
-    private sealed record AnswerRequest(string? Proxy, string? DockerSubnet, bool? FinishRouterLater, bool? AdminWarningSeen);
+    private sealed record AnswerRequest(string? Proxy, string? DockerSubnet, bool? FinishRouterLater, bool? AdminWarningSeen, string? ProxyAddress = null);
 
     private sealed record RemoveRequest(string[]? Keep, bool? DeleteCertificate);
 }

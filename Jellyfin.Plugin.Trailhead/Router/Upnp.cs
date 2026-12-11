@@ -91,7 +91,16 @@ internal sealed record IgdService(Uri ControlUrl, string ServiceType);
 
 /// <summary>A router that answered SSDP and described a WAN connection service.</summary>
 /// <param name="Address">The address the SSDP answer came from: the router's address on this network.</param>
-internal sealed record IgdDevice(IgdService Service, IPAddress Address, string Manufacturer, string Model, Uri? AdminPage);
+/// <param name="Udn">The root device's UDN from its description, or empty when it gives none.</param>
+internal sealed record IgdDevice(IgdService Service, IPAddress Address, string Manufacturer, string Model, Uri? AdminPage, string Udn = "")
+{
+    /// <summary>
+    /// Which device this is, recorded with every forward so renew, release and close act only on the router that holds
+    /// it. The UDN survives a router restart; the control URL often doesn't (miniupnpd can move its port), so the
+    /// address and control URL are only the fallback for a device that gives no UDN.
+    /// </summary>
+    internal string Identity => Udn.Length > 0 ? Udn : Address + " " + Service.ControlUrl.AbsoluteUri;
+}
 
 /// <summary>What protocols a forward can be for. Text on the wire is "TCP" / "UDP".</summary>
 internal static class Protocols

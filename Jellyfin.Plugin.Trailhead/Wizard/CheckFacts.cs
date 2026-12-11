@@ -79,6 +79,12 @@ internal sealed class CheckFacts
     /// <summary>True: an administrator has no password (T7). Null: couldn't be told.</summary>
     public bool? AdminWithoutPassword { get; set; }
 
+    /// <summary>
+    /// Which administrators have no password, as a short one-way hash of their sorted ids (null when none or unknown).
+    /// The attention item is fingerprinted by it, so dismissing one known account doesn't hide the next.
+    /// </summary>
+    public string? PasswordlessAdmins { get; set; }
+
     /// <summary>The router's forwards of Jellyfin's own ports to this host that aren't Trailhead's (T51). "Close these" removes them.</summary>
     public List<OldForward> OldForwards { get; set; } = new();
 
@@ -101,10 +107,10 @@ internal sealed class CheckInputs
     internal required Func<IReadOnlyList<string>> AdminPublishedUrls { get; init; }
 
     /// <summary>Addresses that sent forwarded headers recently, each with whether Jellyfin's live options trust it.</summary>
-    internal required Func<IReadOnlyList<(IPAddress Source, bool Trusted)>> Forwarders { get; init; }
+    internal required Func<IReadOnlyList<(IPAddress Source, bool Trusted, long Count)>> Forwarders { get; init; }
 
-    /// <summary>True when an enabled administrator has no password; null when the users can't be read.</summary>
-    internal required Func<bool?> AdminWithoutPassword { get; init; }
+    /// <summary>The ids of enabled administrators without a password; null when the users can't be read.</summary>
+    internal required Func<IReadOnlyCollection<string>?> PasswordlessAdmins { get; init; }
 
     /// <summary>
     /// The outside ports of Trailhead's own recorded forwards. A 443 mapping to this host that is in it is ours (a
@@ -148,12 +154,18 @@ internal static class SetupCheck
             logger.LogInformation("Trailhead's check: the admin has set an outside published URL, so remote access may already be set up another way.");
         }
 
-        var forwarders = Try(inputs.Forwarders, logger, "forwarded headers") ?? Array.Empty<(IPAddress, bool)>();
-        if (forwarders.FirstOrDefault(f => !f.Trusted) is { Source: { } untrusted })
+        var forwarders = Try(inputs.Forwarders, logger, "forwarded headers") ?? Array.Empty<(IPAddress, bool, long)>();
+        if (ProxyCandidate(forwarders) is { } untrusted)
         {
             facts.ProxySigns.Add(ProxySigns.UntrustedProxy);
             facts.UntrustedProxy = untrusted.ToString();
-            logger.LogInformation("Trailhead's check: forwarded headers arrive from an address Jellyfin doesn't trust, so remote viewers may count as home.");
+            logger.LogInformation("Trailhead's check: forwarded headers arrive steadily from a home address Jellyfin doesn't trust, so remote viewers may count as home.");
+        }
+        else if (forwarders.Any(f => !f.Trusted))
+        {
+            // Not offered: one request, or a public or loopback source, is anyone's to send. One header from the
+            // internet used to become a Known proxy at the admin's press.
+            logger.LogInformation("Trailhead's check: forwarded headers came from an address Jellyfin doesn't trust, but not steadily from a home address, so it isn't offered as a proxy.");
         }
         else if (forwarders.Count > 0)
         {
@@ -175,7 +187,7 @@ internal static class SetupCheck
         {
             var ours = Try(inputs.OurForwardPorts, logger, "Trailhead's forwards") ?? Array.Empty<int>();
             facts.OldForwards = old.Where(m => !ours.Contains(m.ExternalPort))
-                .Select(m => new OldForward(m.ExternalPort, m.Protocol, m.InternalPort))
+                .Select(m => new OldForward(m.ExternalPort, m.Protocol, m.InternalPort, probe.RouterId))
                 .Distinct()
                 .ToList();
             if (facts.OldForwards.Count > 0)
@@ -186,7 +198,9 @@ internal static class SetupCheck
 
         try
         {
-            facts.AdminWithoutPassword = inputs.AdminWithoutPassword();
+            var ids = inputs.PasswordlessAdmins();
+            facts.AdminWithoutPassword = ids is null ? null : ids.Count > 0;
+            facts.PasswordlessAdmins = ids is { Count: > 0 } ? AdminSetHash(ids) : null;
         }
         catch (Exception e)
         {
@@ -202,6 +216,38 @@ internal static class SetupCheck
         logger.LogInformation("Trailhead's check: {Decision}.", Decision(facts));
         return facts;
     }
+
+    /// <summary>Requests a forwarder must have sent in the watch's window before it is offered as the admin's proxy.</summary>
+    internal const long MinProxyRequests = 5;
+
+    /// <summary>
+    /// The untrusted forwarder to offer for Trust my proxy, or null: only a private home address (10/8, 172.16/12,
+    /// 192.168/16, fc00::/7) seen at least <see cref="MinProxyRequests"/> times, and of those the one seen most.
+    /// </summary>
+    /// <remarks>
+    /// The latest sender used to win, so one request from any device (or from the internet through an old 8096
+    /// forward) chose what Jellyfin would trust. A public address is never offered: a proxy on the internet is typed
+    /// into Known proxies by hand. Loopback isn't either, since trusting 127.0.0.1 trusts every local process; nor are
+    /// CGNAT's 100.64/10 and link-local, which aren't where a home proxy lives.
+    /// </remarks>
+    internal static IPAddress? ProxyCandidate(IEnumerable<(IPAddress Source, bool Trusted, long Count)> forwarders)
+        => forwarders.Where(f => !f.Trusted && f.Count >= MinProxyRequests && IsHomeAddress(f.Source))
+            .OrderByDescending(f => f.Count)
+            .Select(f => f.Source)
+            .FirstOrDefault();
+
+    internal static bool IsHomeAddress(IPAddress address)
+    {
+        var a = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        var b = a.GetAddressBytes();
+        return a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+            ? b[0] == 10 || (b[0] == 172 && (b[1] & 0xF0) == 16) || (b[0] == 192 && b[1] == 168)
+            : (b[0] & 0xFE) == 0xFC;
+    }
+
+    /// <summary>Order-free and one way: the setup record and the dismissed list hold no account id.</summary>
+    internal static string AdminSetHash(IEnumerable<string> ids)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', ids.Order(StringComparer.Ordinal)))))[..12].ToLowerInvariant();
 
     /// <summary>The check's verdict on the network, as a code (and the log's reason line).</summary>
     internal static string Decision(CheckFacts facts) => facts.Nat switch

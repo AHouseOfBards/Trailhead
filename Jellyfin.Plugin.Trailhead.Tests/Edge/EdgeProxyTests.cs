@@ -305,3 +305,35 @@ public sealed class EdgeProxyTests : IAsyncLifetime
         Assert.False(EdgeLoggerFactory.IsQuiet("YarpLike"));
     }
 }
+
+/// <summary>Edge's upstream source address when Jellyfin listens on every address (security review 1, #10).</summary>
+[Collection(RegistryCollection.Name)]
+public sealed class EdgeLoopbackSourceTests
+{
+    [Fact]
+    public async Task With_Jellyfin_on_every_address_Edge_connects_from_its_own_loopback_address()
+    {
+        // What setup picks for a Jellyfin with no bind address set. The stand-in listens on that address rather than
+        // 0.0.0.0 (see FakeJellyfin.StartAsync); what's checked is the source of Edge's real upstream socket.
+        var chosen = Jellyfin.Plugin.Trailhead.Settings.ForwardingAddress.Choose(new[] { new MediaBrowser.Model.Net.IPData(IPAddress.IPv6Any, null) }, true, true)!;
+        Assert.NotEqual(IPAddress.Loopback, chosen);
+
+        try
+        {
+            await using var rig = await EdgeRig.StartAsync(new[] { chosen.ToString() }, chosen.ToString());
+            rig.Forwarding = chosen;
+            await rig.StartEdgeAsync();
+            Assert.True(rig.Service!.Gate.IsOpen, "gate: " + rig.Service.Gate.Reason + " " + rig.Log.All);
+
+            using var client = rig.Client("127.0.0.5");
+            using var response = await client.Http.GetAsync("echo");
+
+            Assert.Equal("ok 127.0.0.5", await response.Content.ReadAsStringAsync());
+            Assert.Equal(chosen.ToString(), rig.Jellyfin.Last("/echo").Remote);
+        }
+        finally
+        {
+            CampgroundLifetime.ResetForTests();
+        }
+    }
+}

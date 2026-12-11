@@ -156,6 +156,7 @@ internal sealed class EdgeProxy : IAsyncDisposable
                 {
                     SignInRoute.ById => "#id:" + userId,
                     SignInRoute.QuickConnect => "#quickconnect",
+                    SignInRoute.Pin => "#pin",
                     _ => await ReadUserNameAsync(ctx.Request).ConfigureAwait(false),
                 };
                 ticket = _throttle.Enter(remote, name);
@@ -174,7 +175,10 @@ internal sealed class EdgeProxy : IAsyncDisposable
             }
 
             var error = await _forwarder.SendAsync(ctx, _prefix, _invoker, _config, _transformer).ConfigureAwait(false);
-            ticket?.Finish(error == ForwarderError.None ? SignInRoutes.Outcome(ctx.Response.StatusCode) : SignInOutcome.Neither);
+
+            // Once Jellyfin's answer has started back, Jellyfin has decided, whatever went wrong copying it after. A
+            // client that hung up mid-body used to make a refused try count as neither (security review 1, #8).
+            ticket?.Finish(error == ForwarderError.None || ctx.Response.HasStarted ? SignInRoutes.Outcome(ctx.Response.StatusCode) : SignInOutcome.Neither);
             ticket = null;
             if (error != ForwarderError.None && error is not (ForwarderError.RequestCanceled or ForwarderError.RequestBodyCanceled or ForwarderError.ResponseBodyCanceled or ForwarderError.UpgradeRequestCanceled or ForwarderError.UpgradeResponseCanceled))
             {
@@ -230,6 +234,11 @@ internal sealed class EdgeProxy : IAsyncDisposable
         return p.Equals(route, StringComparison.OrdinalIgnoreCase);
     }
 
+    // A body naming the user more than once. Not "the last one, as MVC's binder takes": that ties the key to how
+    // Jellyfin's JSON options treat duplicates, and taking the first let decoys give every try a fresh key while
+    // Jellyfin checked the real name (security review 1, #7). No client sends two, so they all share one key.
+    internal const string AmbiguousName = "#ambiguous";
+
     // The user name in an AuthenticateByName body ({"Username": ..., "Pw": ...}, read case-insensitively as Jellyfin
     // does). The body is buffered so YARP still sends all of it; one without a length, or too big, isn't read.
     private static async Task<string> ReadUserNameAsync(HttpRequest request)
@@ -243,18 +252,26 @@ internal sealed class EdgeProxy : IAsyncDisposable
         try
         {
             using var doc = await JsonDocument.ParseAsync(request.Body, default, request.HttpContext.RequestAborted).ConfigureAwait(false);
+            string? name = null;
             if (doc.RootElement.ValueKind == JsonValueKind.Object)
             {
                 foreach (var p in doc.RootElement.EnumerateObject())
                 {
-                    if (p.Name.Equals("Username", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                    if (!p.Name.Equals("Username", StringComparison.OrdinalIgnoreCase))
                     {
-                        return p.Value.GetString() ?? string.Empty;
+                        continue;
                     }
+
+                    if (name is not null)
+                    {
+                        return AmbiguousName;
+                    }
+
+                    name = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? string.Empty : string.Empty;
                 }
             }
 
-            return string.Empty;
+            return name ?? string.Empty;
         }
         catch (JsonException)
         {

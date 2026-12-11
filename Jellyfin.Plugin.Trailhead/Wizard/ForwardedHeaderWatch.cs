@@ -39,8 +39,26 @@ internal sealed class ForwardedHeaderWatch
 
     internal bool Armed => _armed;
 
-    /// <summary>Starts watching. Safe to call on every page load.</summary>
-    internal void Arm() => _armed = true;
+    /// <summary>
+    /// Starts watching. Safe to call on every page load: only the first call after being off starts from an empty
+    /// list, so traffic from before the page was opened never counts.
+    /// </summary>
+    internal void Arm()
+    {
+        if (_armed)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            _sources.Clear();
+            _armed = true;
+        }
+    }
+
+    /// <summary>Stops watching.</summary>
+    internal void Disarm() => _armed = false;
 
     /// <summary>Looks at one request. Never throws.</summary>
     internal void Observe(IPAddress? source, string? forwardedFor, string? edgeMarker, EdgeIdentity? edge)

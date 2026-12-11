@@ -128,6 +128,33 @@ public sealed class WizardRoutesTests : ApiTestBase
         Assert.Null(Rig.Progress.Read().Answers.DockerSubnet);
     }
 
+    [Theory]
+    [InlineData("{\"Proxy\":\"trust\"}", HttpStatusCode.BadRequest, "bad_request")]
+    [InlineData("{\"Proxy\":\"trust\",\"ProxyAddress\":\"not an address\"}", HttpStatusCode.BadRequest, "bad_request")]
+    [InlineData("{\"Proxy\":\"trust\",\"ProxyAddress\":\"192.168.1.66\"}", HttpStatusCode.Conflict, "proxy_changed")]
+    public async Task Trust_needs_the_address_the_check_offered(string body, HttpStatusCode status, string code)
+    {
+        Rig.Progress.SaveCheck(new CheckFacts { ProxySigns = { ProxySigns.UntrustedProxy }, UntrustedProxy = "192.168.1.2" });
+
+        using var response = await SendAsync(HttpMethod.Post, "Trailhead/setup/answer", body: body);
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal(code, Code(response));
+        Assert.Null(Rig.Progress.Read().Answers.Proxy);
+    }
+
+    [Fact]
+    public async Task Trust_with_the_offered_address_is_kept_with_it()
+    {
+        Rig.Progress.SaveCheck(new CheckFacts { ProxySigns = { ProxySigns.UntrustedProxy }, UntrustedProxy = "192.168.1.2" });
+
+        using var response = await SendAsync(HttpMethod.Post, "Trailhead/setup/answer", body: "{\"Proxy\":\"trust\",\"ProxyAddress\":\"192.168.1.2\"}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(ProxyChoices.Trust, Rig.Progress.Read().Answers.Proxy);
+        Assert.Equal("192.168.1.2", Rig.Progress.Read().Answers.ProxyAddress);
+    }
+
     [Fact]
     public async Task An_answer_is_kept_and_once_the_settings_are_written_a_proxy_answer_is_too_late()
     {

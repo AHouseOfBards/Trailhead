@@ -20,8 +20,8 @@ public sealed class ForwardingAddressTests
 
     public static TheoryData<string, IPData[], bool, bool, string?> Cases => new()
     {
-        { "wildcard, both families on", new[] { new IPData(IPAddress.IPv6Any, null) }, true, true, "127.0.0.1" },
-        { "wildcard, IPv4 only", new[] { new IPData(IPAddress.Any, null) }, true, false, "127.0.0.1" },
+        { "wildcard, both families on", new[] { new IPData(IPAddress.IPv6Any, null) }, true, true, "127.84.72.1" },
+        { "wildcard, IPv4 only", new[] { new IPData(IPAddress.Any, null) }, true, false, "127.84.72.1" },
         { "IPv4 off: IPv6 interfaces, loopback among them", new[] { Bind("2001:db8::5"), Bind("::1", "Loopback Pseudo-Interface 1") }, false, true, "::1" },
         { "IPv4 off: IPv6 interfaces, no loopback", new[] { Bind("fe80::1"), Bind("2001:db8::5") }, false, true, "2001:db8::5" },
         { "explicit LAN only", new[] { Bind("192.168.1.20") }, true, false, "192.168.1.20" },
@@ -51,8 +51,28 @@ public sealed class ForwardingAddressTests
     {
         var chosen = ForwardingAddress.Choose(new[] { new IPData(IPAddress.IPv6Any, null) }, true, true);
 
-        Assert.Equal("127.0.0.1", chosen!.ToString());
+        Assert.Equal("127.84.72.1", chosen!.ToString());
         Assert.DoesNotContain("localhost", chosen.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void With_a_wildcard_bind_it_is_a_loopback_address_of_its_own_not_127_0_0_1_and_not_the_self_tests()
+    {
+        // 127.0.0.1 as a Known proxy would let any local process (an ssh -L or socat tunnel) set its own client address.
+        var chosen = ForwardingAddress.Choose(new[] { new IPData(IPAddress.Any, null) }, true, false)!;
+
+        Assert.NotEqual(IPAddress.Loopback, chosen);
+        Assert.True(IPAddress.IsLoopback(chosen));
+        Assert.NotEqual(chosen, Jellyfin.Plugin.Trailhead.Edge.SelfTest.SourceFor(chosen));
+    }
+
+    [Fact]
+    public void Where_that_address_cant_be_bound_it_stays_127_0_0_1()
+    {
+        // macOS: only 127.0.0.1 is on lo0 by default.
+        var chosen = ForwardingAddress.Choose(new[] { new IPData(IPAddress.Any, null) }, true, false, _ => false);
+
+        Assert.Equal(IPAddress.Loopback, chosen);
     }
 
     [Fact]
