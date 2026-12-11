@@ -26,6 +26,13 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/health/run` | admin | Runs the health check now and answers its report. |
 | `POST` | `/trailhead/phone-test` | admin | Makes a new phone-test link. The one before stops working. |
 | `GET` | `/trailhead/phone-test` | admin | Where the phone test is. |
+| `POST` | `/trailhead/setup/run` | admin | Starts setup after the name, or continues it. Answers at once with the runner state. |
+| `POST` | `/trailhead/setup/answer` | admin | Answers one of setup's questions: the proxy choice, the Docker home subnet, "finish the router later", the admin warning seen. |
+| `GET` | `/trailhead/remove` | admin | What Remove would do: the settings it puts back, the router forwards and firewall rules it deletes, the name. |
+| `POST` | `/trailhead/remove` | admin | Runs Remove, keeping the settings the admin chose, then restarts Jellyfin. |
+| `GET` | `/trailhead/status` | admin | The status page's data: address, certificate expiry, last health run, router values, end state, drift, warnings. |
+| `POST` | `/trailhead/drift/{key}/restore` | admin | Writes one drifted Jellyfin setting back to what Trailhead set. |
+| `POST` | `/trailhead/journal/acknowledge` | admin | The admin has seen that the undo journal was unreadable; changes may be recorded again. |
 
 ## Anonymous routes
 
@@ -59,7 +66,7 @@ and once when it clears.
 
 | Route | What changes | When | Registered type | Opt out | Do-no-harm test |
 |---|---|---|---|---|---|
-| `POST /Plugins/e88e0913-0a07-4904-bcdc-80f925458cac/Configuration` | The posted `Hostname`, `DynuKey`, `PendingName` and `NameCreatedByTrailhead` are ignored; the saved ones stay. Everything else is saved as Jellyfin does. | Always, for Trailhead's own configuration | `Jellyfin.Plugin.Trailhead.Plugin` (`UpdateConfiguration`) | None: a plain-text key posted here would be saved unsealed. | `ConfigGateTests.The_generic_save_keeps_the_owned_settings` |
+| `POST /Plugins/e88e0913-0a07-4904-bcdc-80f925458cac/Configuration` | The posted `Hostname`, `DynuKey`, `PendingName`, `NameCreatedByTrailhead` and `KeepMyProxy` are ignored; the saved ones stay. Everything else is saved as Jellyfin does. | Always, for Trailhead's own configuration | `Jellyfin.Plugin.Trailhead.Plugin` (`UpdateConfiguration`) | None: a plain-text key posted here would be saved unsealed. | `ConfigGateTests.The_generic_save_keeps_the_owned_settings` |
 
 ## Authentication
 
@@ -68,7 +75,27 @@ administrator gives 403. The Dynu key goes in a request body only, never the que
 
 ## Request and response shapes
 
-`GET /trailhead/setup` answers `{ DynuKey, Hostname, Parents, Renewal }`.
+`GET /trailhead/setup` answers `{ DynuKey, Hostname, Parents, Renewal, Runner, Check, Answers, Done, Interrupted, SuggestedSubnet }`.
+
+- `Runner` is `{ State, Step, Question, Next, LastSafe, Outcome, Certificate, Live }`, or null on a host without the
+  runner. `State` is `idle`, `running`, `waiting` (see `Question`: `proxy`, `admin_warning` or `docker_subnet`),
+  `restarting` or `finished`. `Outcome` is `{ State, Reason, At }`: `State` is `working`, `works_at_home`,
+  `proxy_kept` or `stopped`, and `Reason` a code. `Certificate` is `{ StartedAt, ElapsedSeconds, Nameservers }` during
+  the certificate step. `Live` lists what plays now, shown before the restart.
+- `Check` is the network check (kinds and codes, no addresses except an untrusted proxy's). `Interrupted` is true when
+  setup started and stopped without an end, so the page offers Continue or Remove.
+- `SuggestedSubnet` is the /24 of the caller's private IPv4 address for the Docker question, or null.
+
+`POST /trailhead/setup/run` answers the runner state. `POST /trailhead/setup/answer` takes any of
+`{ Proxy, DockerSubnet, FinishRouterLater, AdminWarningSeen }` (`Proxy` is `keep`, `trust` or `full`; an empty
+`DockerSubnet` means none) and answers the runner state.
+
+`GET /trailhead/remove` answers `{ Settings, Forwards, FirewallRules, Name, DeletesName, HasCertificate, RestartNeeded }`.
+`POST /trailhead/remove` takes `{ Keep, DeleteCertificate }` (`Keep` is a list of setting ids from `Settings`;
+`DeleteCertificate` defaults to true) and answers `{ Parts }`, one `{ Part, Outcome, Items }` per part, in order.
+
+`GET /trailhead/status` answers `{ Address, EndState, EndReason, CertificateExpires, CertificateSource, LastHealth,
+LastHealthAgeSeconds, HealthStale, Overall, Router, DockerPorts, FirewallCommand, Drift, Warnings, JournalDamaged }`.
 
 - `DynuKey` is `None`, `Saved` or `Reenter` (a key is saved but can't be opened on this server).
 - `Hostname` is empty until a name is saved.
@@ -122,6 +149,9 @@ come with `Retry-After`.
 | `request_too_large` | 400 | The body is over 4 KB. |
 | `save_failed` | 500 | A setting was written and didn't read back the same. |
 | `not_set_up` | 409 | There is no name yet, so there is nothing to test. |
+| `setup_running` | 409 | Setup is running; the route waits for it to stop. |
+| `answer_too_late` | 409 | Jellyfin's settings are already written, so this answer can't change them. Remove is the way back. |
+| `not_found` | 404 | Trailhead hasn't journalled that setting. |
 | `internal` | 500 | A bug. Jellyfin's log has the type of the error. |
 
 ## Rate limits

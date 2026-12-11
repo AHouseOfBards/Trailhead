@@ -41,7 +41,43 @@ public class TrailheadController : ControllerBase
     /// <summary>What the setup page needs to draw itself.</summary>
     [HttpGet("setup")]
     public Task<IActionResult> GetSetup()
-        => Guard(_ => Task.FromResult<IActionResult>(Ok(_setup.GetState())));
+        => Guard(_ =>
+        {
+            var state = _setup.GetState();
+            Wizard.ForwardedHeaderWatch.Shared.Arm();
+
+            // The runner's part (M5). Looked up, not injected: the key and name steps don't need it, and a host that
+            // has no runner still answers them.
+            Wizard.RunnerSnapshot? runner = null;
+            Settings.SetupPosition? position = null;
+            if (HttpContext.RequestServices.GetService(typeof(Wizard.WizardServices)) is Wizard.WizardServices wizard)
+            {
+                try
+                {
+                    runner = wizard.Runner.Snapshot();
+                    position = wizard.Runner.Progress.Read();
+                }
+                catch (Exception e)
+                {
+                    _logger.LogInformation("Trailhead's setup state couldn't read the runner ({Error}).", e.GetType().Name);
+                }
+            }
+
+            var forwarded = Request.Headers.ContainsKey("X-Forwarded-For") || Request.Headers.ContainsKey("Forwarded");
+            return Task.FromResult<IActionResult>(Ok(new
+            {
+                state.DynuKey,
+                state.Hostname,
+                state.Parents,
+                state.Renewal,
+                Runner = runner,
+                Check = position?.Check,
+                Answers = position?.Answers,
+                Done = position?.Done.Select(s => s.ToString()).ToList(),
+                Interrupted = position is { Started: true, Outcome: null } && runner?.State == Wizard.RunnerStates.Idle,
+                SuggestedSubnet = WizardController.SuggestSubnet(HttpContext.Connection.RemoteIpAddress, forwarded),
+            }));
+        });
 
     /// <summary>Checks a Dynu API key and, if Dynu accepts it, saves it sealed.</summary>
     [HttpPost("dynu-key")]

@@ -29,6 +29,16 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 
     public override Guid Id => Guid.Parse(IdText);
 
+    /// <summary>
+    /// T24: uninstalling runs the full undo (T11) and waits for it, since Jellyfin removes the plugin as soon as this
+    /// returns (Emby.Server.Implementations/Updates/InstallationManager.cs:401-404, v12.4). Never throws.
+    /// </summary>
+    public override void OnUninstalling()
+    {
+        Wizard.UninstallHook.Uninstalling(TimeSpan.FromSeconds(90));
+        base.OnUninstalling();
+    }
+
     public override string Description => "Remote access for Jellyfin: a web address, a certificate, the router and Jellyfin's own settings, in one guided setup.";
 
     /// <summary>

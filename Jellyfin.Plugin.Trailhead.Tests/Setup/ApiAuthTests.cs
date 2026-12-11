@@ -26,7 +26,7 @@ public sealed class OpenFixtureController : ControllerBase
 [Collection(RegistryCollection.Name)]
 public sealed class ApiAuthTests : ApiTestBase
 {
-    private static string Concrete(string path) => path.Replace("{lang}", "en", StringComparison.Ordinal);
+    private static string Concrete(string path) => path.Replace("{lang}", "en", StringComparison.Ordinal).Replace("{key}", "network.KnownProxies", StringComparison.Ordinal);
 
     [Fact]
     public async Task Every_route_refuses_anonymous_callers_and_users_and_admits_admins()
