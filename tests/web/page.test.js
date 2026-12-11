@@ -43,6 +43,13 @@ test('en.json is not empty, and its values are all text', () => {
     Object.keys(en).forEach((k) => assert.ok(typeof en[k] === 'string' && en[k].length > 0, k));
 });
 
+test('the page names no VPN product: not in en.json, the markup or the script', () => {
+    // Owner's rule: Trailhead doesn't send people to Tailscale or any other VPN, not even behind CGNAT.
+    const texts = [s.readText(s.EN_FILE), s.readText(s.HTML_FILE), s.readText(s.JS_FILE)];
+    texts.forEach((text) => assert.ok(text.length > 1000));
+    texts.forEach((text) => assert.doesNotMatch(text, /tailscale|zerotier|wireguard|\bvpn\b/i));
+});
+
 test('the markup has data-i18n keys, and each is in en.json with the same English', () => {
     const en = s.loadEnglish();
     const found = i18nInMarkup();
