@@ -61,6 +61,46 @@ public sealed class HealthRoutesTests : ApiTestBase
         using var state = await GetAsync("Trailhead/phone-test");
         using var stateDoc = await JsonAsync(state);
         Assert.Equal((int)PhoneTestStatus.Waiting, stateDoc.RootElement.GetProperty("Status").GetInt32());
+        // A page opened later picks the live link up again, so it needs the link, not just the QR code.
+        Assert.True(stateDoc.RootElement.TryGetProperty("Url", out var again), "GET phone-test has no Url");
+        Assert.Equal(url, again.GetString());
+    }
+
+    [Fact]
+    public async Task The_phone_test_QR_is_an_SVG_of_the_live_link_and_a_404_without_one()
+    {
+        ConfigGate.Update(c => c.Hostname = "trailhead-test.example.com");
+        using (var none = await GetAsync("Trailhead/phone-test/qr"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, none.StatusCode);
+            Assert.Equal("no_test_link", Code(none));
+            Assert.Equal("There's no test link right now. Make a new one.", await none.Content.ReadAsStringAsync());
+        }
+
+        using var link = await JsonAsync(await SendAsync(HttpMethod.Post, "Trailhead/phone-test"));
+        using var qr = await GetAsync("Trailhead/phone-test/qr");
+
+        Assert.Equal(HttpStatusCode.OK, qr.StatusCode);
+        Assert.Equal("image/svg+xml", qr.Content.Headers.ContentType!.MediaType);
+        Assert.Contains("no-store", qr.Headers.CacheControl!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("nosniff", qr.Headers.GetValues("X-Content-Type-Options").Single());
+        var svg = await qr.Content.ReadAsStringAsync();
+        Assert.Equal(Jellyfin.Plugin.Trailhead.Wizard.QrSvg.Render(link.RootElement.GetProperty("Url").GetString()!), svg);
+    }
+
+    [Fact]
+    public async Task The_address_QR_needs_a_name_and_draws_the_address()
+    {
+        using (var none = await GetAsync("Trailhead/address/qr"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, none.StatusCode);
+        }
+
+        ConfigGate.Update(c => c.Hostname = "trailhead-test.example.com");
+        using var qr = await GetAsync("Trailhead/address/qr");
+
+        Assert.Equal("image/svg+xml", qr.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(Jellyfin.Plugin.Trailhead.Wizard.QrSvg.Render("https://trailhead-test.example.com"), await qr.Content.ReadAsStringAsync());
     }
 
     [Fact]

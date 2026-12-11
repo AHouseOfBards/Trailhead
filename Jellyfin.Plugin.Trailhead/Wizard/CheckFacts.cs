@@ -19,6 +19,9 @@ internal static class ProxySigns
 
     /// <summary>Forwarded headers arrived from an address Jellyfin doesn't trust (T40).</summary>
     internal const string UntrustedProxy = "untrusted_proxy";
+
+    /// <summary>The router already sends outside 443 to this host, by a forward that isn't in Trailhead's list (T31).</summary>
+    internal const string Router443 = "router_443";
 }
 
 /// <summary>One port the check looked at: free, or who holds it when that can be told.</summary>
@@ -99,6 +102,12 @@ internal sealed class CheckInputs
 
     /// <summary>True when an enabled administrator has no password; null when the users can't be read.</summary>
     internal required Func<bool?> AdminWithoutPassword { get; init; }
+
+    /// <summary>
+    /// The outside ports of Trailhead's own recorded forwards. A 443 mapping to this host that is in it is ours (a
+    /// continued or repeated setup), not the admin's proxy.
+    /// </summary>
+    internal Func<IReadOnlyList<int>> OurForwardPorts { get; init; } = () => Array.Empty<int>();
 }
 
 /// <summary>Turns the probe and the inputs into <see cref="CheckFacts"/>, with one plain log line per decision (A6).</summary>
@@ -147,6 +156,16 @@ internal static class SetupCheck
         {
             facts.ProxySigns.Add(ProxySigns.ForwardedHeaders);
             logger.LogInformation("Trailhead's check: forwarded headers arrive from a proxy Jellyfin trusts.");
+        }
+
+        if (probe.Mapping443 is { Enabled: true } m && probe.LanAddress is { } lan
+            && IPAddress.TryParse(m.InternalClient, out var client) && client.Equals(lan)
+            && !(Try(inputs.OurForwardPorts, logger, "Trailhead's forwards") ?? Array.Empty<int>()).Contains(443))
+        {
+            // When Trailhead's own list can't be read the mapping counts as someone else's: the admin is then asked,
+            // and the default answer (Keep my proxy) changes nothing.
+            facts.ProxySigns.Add(ProxySigns.Router443);
+            logger.LogInformation("Trailhead's check: the router already forwards port 443 to this server, so a reverse proxy may already take outside traffic.");
         }
 
         try

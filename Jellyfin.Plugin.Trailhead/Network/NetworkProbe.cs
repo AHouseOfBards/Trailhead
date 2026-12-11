@@ -7,6 +7,8 @@ namespace Jellyfin.Plugin.Trailhead.Network;
 /// <summary>Setup step 1's facts (§3 step 1). Every part can be unknown; none of them stops the others.</summary>
 /// <param name="LanAddress">This machine's address on the router's subnet (A4), or null when there is none.</param>
 /// <param name="RouterWan">The router's own WAN address (GetExternalIPAddress), or null.</param>
+/// <param name="Mapping443">The router's mapping of outside TCP 443 (GetSpecificPortMappingEntry, a read), or null when
+/// there is none or no router answered. A sign of a proxy when it already points at this host (T31).</param>
 internal sealed record ProbeReport(
     RouterStatus Router,
     string RouterMaker,
@@ -19,7 +21,8 @@ internal sealed record ProbeReport(
     ContainerNetwork Container,
     NetworkProfile WindowsProfile,
     Privilege Privilege,
-    IReadOnlyList<PortState> Ports);
+    IReadOnlyList<PortState> Ports,
+    PortMapping? Mapping443 = null);
 
 /// <summary>Runs the probe. Read-only: it asks the router questions and never changes anything on it.</summary>
 internal sealed class NetworkProbe
@@ -54,10 +57,14 @@ internal sealed class NetworkProbe
         var router = await routerTask.ConfigureAwait(false);
         IPAddress? lan = null;
         IPAddress? wan = null;
+        PortMapping? mapping443 = null;
         if (router.Device is { } device)
         {
             lan = LanAddressPicker.Pick(device.Address, nics);
             wan = await Safe<IPAddress?>(() => _client(device.Service).GetExternalAddressAsync(ct), null, "router WAN address").ConfigureAwait(false);
+
+            // Read only. 443 already sent to this host means something here already takes outside HTTPS (T31).
+            mapping443 = await Safe<PortMapping?>(() => _client(device.Service).GetAsync(443, "TCP", ct), null, "router 443 mapping").ConfigureAwait(false);
         }
 
         var profile = NetworkProfile.Unknown;
@@ -80,7 +87,7 @@ internal sealed class NetworkProbe
             container,
             profile);
 
-        return new ProbeReport(router.Status, router.Manufacturer, router.Model, router.Device?.AdminPage, lan, wan, observed, nat, container, profile, privilege, portStates);
+        return new ProbeReport(router.Status, router.Manufacturer, router.Model, router.Device?.AdminPage, lan, wan, observed, nat, container, profile, privilege, portStates, mapping443);
     }
 
     private async Task<T> Safe<T>(Func<Task<T>> work, T fallback, string what)

@@ -51,7 +51,9 @@ internal sealed record StatusView(
     string? FirewallCommand,
     IReadOnlyList<DriftView> Drift,
     IReadOnlyList<string> Warnings,
-    bool JournalDamaged)
+    bool JournalDamaged,
+    string? RouterOutcome = null,
+    string? FirewallOutcome = null)
 {
     internal static StatusView From(StatusInputs inputs, SetupRunner runner, ILogger logger)
     {
@@ -123,7 +125,9 @@ internal sealed record StatusView(
             notes.GetValueOrDefault(NoteKeys.FirewallCommand),
             drift,
             WarningsFor(check, notes, port, keep),
-            Try(inputs.JournalDamaged));
+            Try(inputs.JournalDamaged),
+            notes.GetValueOrDefault(NoteKeys.Router),
+            notes.GetValueOrDefault(NoteKeys.Firewall));
     }
 
     /// <summary>The warnings the page shows, as codes, from the check and the router step.</summary>
@@ -137,7 +141,8 @@ internal sealed record StatusView(
                 list.Add("admin_without_password");
             }
 
-            if (check.WindowsProfile == nameof(NetworkProfile.Public))
+            // Gone once the admin's "Allow Trailhead on this network" added the rule (T47); a command shown isn't proof.
+            if (check.WindowsProfile == nameof(NetworkProfile.Public) && notes.GetValueOrDefault(NoteKeys.PublicFirewall) != nameof(Jellyfin.Plugin.Trailhead.Network.FirewallOutcome.Added))
             {
                 list.Add("windows_public_network");
             }

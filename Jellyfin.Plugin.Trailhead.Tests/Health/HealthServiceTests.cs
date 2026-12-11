@@ -116,6 +116,38 @@ public sealed class HealthServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task The_shut_gate_alert_gives_its_reason_in_words_never_the_code()
+    {
+        _rig.HasCertificate = true;
+        _rig.Gate = new GateState(false, GateReasons.NotTrusted, _rig.Time.GetUtcNow());
+        await _rig.RunAsync();
+        _rig.Advance(TimeSpan.FromMinutes(15));
+        await _rig.RunAsync();
+
+        var overview = _rig.Sink.All.Last().Overview;
+        Assert.Contains("turning outside connections away: Jellyfin doesn't trust it yet, so restart Jellyfin.", overview, StringComparison.Ordinal);
+        Assert.DoesNotContain(GateReasons.NotTrusted, overview, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(GateReasons.Checking)]
+    [InlineData(GateReasons.NotTrusted)]
+    [InlineData(GateReasons.ForwardingChanged)]
+    [InlineData(GateReasons.NoJellyfin)]
+    [InlineData(GateReasons.AddressNotPassed)]
+    [InlineData(GateReasons.SelfTestFailed)]
+    [InlineData("something_new")]
+    [InlineData(null)]
+    public void Every_gate_reason_has_words(string? code)
+    {
+        var words = HealthService.GateReasonWords(code);
+
+        Assert.False(string.IsNullOrWhiteSpace(words));
+        Assert.DoesNotContain("_", words, StringComparison.Ordinal);
+        Assert.DoesNotContain("gate.reason", words, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Outside_not_reachable_is_a_fault_only_after_a_day()
     {
         _rig.Outside.Answer = new OutsideResult(OutsideState.NotReachable, "timeout");
@@ -351,7 +383,7 @@ public sealed class ServedCertificateTests : IAsyncLifetime
         Assert.Equal(CertificateCodes.WrongName, check.Code);
         Assert.True(check.Alerting);
         Assert.Equal(Overall.Problem, report.Overall);
-        Assert.Contains("different name", Assert.Single(rig.Sink.All).Overview, StringComparison.Ordinal);
+        Assert.Contains("certificate for another name", Assert.Single(rig.Sink.All).Overview, StringComparison.Ordinal);
     }
 
     [Fact]

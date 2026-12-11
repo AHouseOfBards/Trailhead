@@ -72,6 +72,44 @@ public sealed class PhoneTestTests : IAsyncLifetime
         Assert.False(JellyfinSaw(".trailhead"));
     }
 
+    [Theory]
+    [InlineData("phone.example.org:10443", 10443)]
+    [InlineData("phone.example.org", 443)]
+    public async Task A_pass_records_the_outside_port_the_phone_asked_for(string host, int port)
+    {
+        await _rig.StartEdgeAsync();
+        var token = _phone.Create();
+        using var client = _rig.Client("127.0.0.5");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/.trailhead/phone/" + token.Token);
+        request.Headers.Host = host;
+
+        using var response = await client.Http.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal((PhoneTestStatus.Passed, port), (_phone.State.Status, _phone.State.Port));
+    }
+
+    [Fact]
+    public async Task The_link_is_kept_for_the_QR_code_only_while_it_is_live()
+    {
+        await _rig.StartEdgeAsync();
+        Assert.Null(_phone.CurrentUrl);
+
+        var token = _phone.CreateAt("https://phone.example.org:10443");
+        Assert.Equal("https://phone.example.org:10443/.trailhead/phone/" + token.Token, token.Url);
+        Assert.Equal(token.Url, _phone.CurrentUrl);
+
+        await OpenAsync("/.trailhead/phone/" + token.Token, HomePhone.ToString());
+        Assert.Equal(token.Url, _phone.CurrentUrl);
+
+        await OpenAsync("/.trailhead/phone/" + token.Token);
+        Assert.Null(_phone.CurrentUrl);
+
+        _phone.CreateAt("https://phone.example.org");
+        _time.Advance(TimeSpan.FromMinutes(15));
+        Assert.Null(_phone.CurrentUrl);
+    }
+
     [Fact]
     public async Task A_link_expires_after_fifteen_minutes()
     {
