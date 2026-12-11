@@ -75,6 +75,10 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // starting; RenewForwardsTask is found by the same scan as RenewCertificateTask.
         serviceCollection.AddSingleton<RouterServices>();
 
+        // ports.v1 for other plugins (M6). Offers the capability at start; reads and asks nothing until a plugin asks.
+        serviceCollection.AddSingleton<Ports.PortsServices>();
+        serviceCollection.AddSingleton<IHostedService>(PortsOrNothing);
+
         // The setup runner and Remove (M5): built on first use. Its hosted service only hooks ApplicationStarted (to
         // continue a setup that asked for the restart) and leaves the uninstall undo; it reads and makes nothing else.
         serviceCollection.AddSingleton<Wizard.WizardServices>();
@@ -83,6 +87,19 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // Notices forwarded headers in front of Jellyfin's own middleware (T40). It does nothing until Trailhead's page
         // or setup arms it.
         serviceCollection.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(sp => new Wizard.ForwardedHeaderFilter(sp.GetService<EdgeIdentity>()));
+    }
+
+    private static IHostedService PortsOrNothing(IServiceProvider sp)
+    {
+        try
+        {
+            return sp.GetRequiredService<Ports.PortsServices>();
+        }
+        catch (Exception e)
+        {
+            sp.GetService<ILoggerFactory>()?.CreateLogger<Ports.PortsServices>().LogWarning("Trailhead can't open ports for other plugins here ({Error}); Jellyfin carries on without it", e.GetType().Name);
+            return new NoEdge();
+        }
     }
 
     // As for Edge: a hosted service that can't be built mustn't stop Jellyfin's start.

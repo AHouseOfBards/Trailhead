@@ -121,17 +121,18 @@ test('every code the runner, the check, the status page and Remove send has word
     enumMembers('Settings/SetupProgress.cs', 'SetupStep').filter((st) => st !== 'Key' && st !== 'Name').forEach((st) => need.push('setup.step.' + st));
     enumMembers('Router/RouterMapper.cs', 'MapOutcome').forEach((o) => need.push(mod.routerKey(o)));
 
-    // The warning codes are literals in StatusView.WarningsFor.
-    const view = s.readText(path.join(ROOT, 'Wizard', 'StatusView.cs'));
-    const warnings = [];
-    const body = /WarningsFor\([\s\S]*$/.exec(view)[0];
-    const adds = body.match(/list\.Add\([^;]*\);/g) || [];
-    adds.forEach((add) => {
-        // "tried" is the 10443 note's value, compared there, not a warning.
-        (add.match(/"([a-z0-9_]+)"/g) || []).map((q) => q.slice(1, -1)).filter((c) => c !== 'tried').forEach((c) => warnings.push(c));
-    });
-    assert.ok(warnings.length >= 8, 'warnings not read');
-    warnings.forEach((c) => need.push('warning.' + c));
+    // The attention items are literals in Attention.Build: new AttentionItem("id", ...).
+    const attention = s.readText(path.join(ROOT, 'Wizard', 'Attention.cs'));
+    const ids = [];
+    const re = /new AttentionItem\("([a-z0-9_]+)"/g;
+    let m;
+    while ((m = re.exec(attention)) !== null) { ids.push(m[1]); }
+    // isp_blocks_443 and unusual_port are picked by a ternary, not a literal in the call.
+    ids.push('isp_blocks_443', 'unusual_port');
+    assert.ok(ids.length >= 14, 'attention items not read');
+    ids.forEach((c) => need.push('attention.' + c));
+    constants('Wizard/Attention.cs', 'AttentionFixes').forEach((c) => need.push('attention.fix.' + c));
+    constants('Ports/PortBroker.cs', 'PortCodes').forEach((c) => need.push('ports.status.' + c));
 
     assert.ok(need.length > 60);
     need.forEach((k) => assert.ok(Object.prototype.hasOwnProperty.call(en, k), 'en.json has no ' + k));

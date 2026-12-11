@@ -1,0 +1,299 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Campground.Shared.Contracts;
+using Campground.Shared.Registry;
+using Jellyfin.Plugin.Trailhead.Ports;
+using Jellyfin.Plugin.Trailhead.Settings;
+using Jellyfin.Plugin.Trailhead.Wizard;
+using MediaBrowser.Common.Api;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Trailhead.Api;
+
+/// <summary>
+/// The status page's M6 routes: plugins' ports (ports.v1), the "Needs attention" box and its fix buttons, the router
+/// guide, the opt-outs, the restart button and the diagnostics download. Admin only on the class, like the others.
+/// </summary>
+[ApiController]
+[Route("Trailhead")]
+[Authorize(Policy = Policies.RequiresElevation)]
+public class ExtrasController : ControllerBase
+{
+    private const int MaxBodyBytes = 4096;
+
+    private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
+
+    private readonly WizardServices _wizard;
+    private readonly PortsServices _ports;
+    private readonly ILogger<ExtrasController> _logger;
+
+    public ExtrasController(WizardServices wizard, PortsServices ports, ILogger<ExtrasController> logger)
+    {
+        _wizard = wizard;
+        _ports = ports;
+        _logger = logger;
+    }
+
+    /// <summary>The status page's data, with Bonfire's PIN-login answer (T41) when Bonfire is installed.</summary>
+    [HttpGet("status")]
+    public Task<IActionResult> GetStatus()
+        => Guard(async ct =>
+        {
+            ForwardedHeaderWatch.Shared.Arm();
+            var pin = await WizardServices.BonfirePinLoginAsync(
+                () => PluginRegistry.IsInstalled(PluginIds.Bonfire),
+                c => HouseholdClient.GetSignInPolicyAsync(null, c),
+                ct).ConfigureAwait(false);
+            return Ok(_wizard.Status(pin));
+        });
+
+    /// <summary>Plugins' port requests and the toggle (T10).</summary>
+    [HttpGet("ports")]
+    public Task<IActionResult> GetPorts()
+        => Guard(_ => Task.FromResult<IActionResult>(Ok(PortsView())));
+
+    [HttpPost("ports/approve")]
+    [RequestSizeLimit(MaxBodyBytes)]
+    public Task<IActionResult> Approve()
+        => Guard(async ct =>
+        {
+            var (body, bad) = await ReadBodyAsync<KeyRequest>(ct).ConfigureAwait(false);
+            if (body?.Key is not { Length: > 0 } key)
+            {
+                return bad ?? Fail(400, ApiCodes.BadRequest);
+            }
+
+            // Not the request's token: a range half opened because the page closed is the worse end.
+            var (grant, refused) = await _ports.Broker.ApproveAsync(key, CancellationToken.None).ConfigureAwait(false);
+            return grant is null ? Fail(404, ApiCodes.NotFound) : Ok(new { Refused = refused, Ports = PortsView() });
+        });
+
+    [HttpPost("ports/revoke")]
+    [RequestSizeLimit(MaxBodyBytes)]
+    public Task<IActionResult> Revoke()
+        => Guard(async ct =>
+        {
+            var (body, bad) = await ReadBodyAsync<KeyRequest>(ct).ConfigureAwait(false);
+            if (body?.Key is not { Length: > 0 } key)
+            {
+                return bad ?? Fail(400, ApiCodes.BadRequest);
+            }
+
+            var grant = await _ports.Broker.RevokeAsync(key, CancellationToken.None).ConfigureAwait(false);
+            return grant is null ? Fail(404, ApiCodes.NotFound) : Ok(PortsView());
+        });
+
+    /// <summary>"Open ports for Campground plugins without asking".</summary>
+    [HttpPost("ports/auto")]
+    [RequestSizeLimit(MaxBodyBytes)]
+    public Task<IActionResult> Auto()
+        => Guard(async ct =>
+        {
+            var (body, bad) = await ReadBodyAsync<ToggleRequest>(ct).ConfigureAwait(false);
+            if (body?.Enabled is not { } on)
+            {
+                return bad ?? Fail(400, ApiCodes.BadRequest);
+            }
+
+            _ports.Broker.SetAutoApprove(on);
+            return Ok(PortsView());
+        });
+
+    /// <summary>"Close these" (T51): the old forwards of Jellyfin's own ports the check listed.</summary>
+    [HttpPost("router/close-old")]
+    public Task<IActionResult> CloseOld()
+        => Guard(async _ =>
+        {
+            if (_wizard.Runner.IsRunning)
+            {
+                return Fail(409, ApiCodes.SetupRunning);
+            }
+
+            var results = await _wizard.CloseOldForwardsAsync(CancellationToken.None).ConfigureAwait(false);
+            return Ok(new { Results = results });
+        });
+
+    /// <summary>Trust my proxy, from the status page (T40, T51).</summary>
+    [HttpPost("proxy/trust")]
+    public Task<IActionResult> TrustProxy()
+        => Guard(async ct =>
+        {
+            if (_wizard.Runner.IsRunning)
+            {
+                return Fail(409, ApiCodes.SetupRunning);
+            }
+
+            var result = await _wizard.Runner.TrustProxyAsync(ct).ConfigureAwait(false);
+            if (result is null)
+            {
+                return Fail(404, ApiCodes.NotFound);
+            }
+
+            return result.Outcome == SettingOutcome.Failed ? Fail(500, ApiCodes.SaveFailed) : Ok(new { Outcome = result.Outcome.ToString() });
+        });
+
+    /// <summary>Restarts Jellyfin for a saved setting that waits for it. Only on the admin's press.</summary>
+    [HttpPost("restart")]
+    public Task<IActionResult> Restart()
+        => Guard(_ =>
+        {
+            if (_wizard.Runner.IsRunning)
+            {
+                return Task.FromResult(Fail(409, ApiCodes.SetupRunning));
+            }
+
+            return Task.FromResult<IActionResult>(Ok(new { Restarting = _wizard.Restart() }));
+        });
+
+    /// <summary>Dismisses one "Needs attention" item at its current fingerprint (T51).</summary>
+    [HttpPost("attention/dismiss")]
+    [RequestSizeLimit(MaxBodyBytes)]
+    public Task<IActionResult> Dismiss()
+        => Guard(async ct =>
+        {
+            var (body, bad) = await ReadBodyAsync<DismissRequest>(ct).ConfigureAwait(false);
+            if (body?.Id is not { Length: > 0 and <= 40 } id || body.Fingerprint is not { Length: > 0 and <= 40 } fingerprint
+                || !id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_') || !fingerprint.All(c => char.IsAsciiLetterOrDigit(c) || c == '.'))
+            {
+                return bad ?? Fail(400, ApiCodes.BadRequest);
+            }
+
+            ConfigGate.Update(c => c.Dismissed = Attention.Dismiss(c.Dismissed, id, fingerprint));
+            return Ok(new { Dismissed = true });
+        });
+
+    /// <summary>The "your name is public" note has been seen (T52); it isn't shown again.</summary>
+    [HttpPost("status/public-note-seen")]
+    public Task<IActionResult> PublicNoteSeen()
+        => Guard(_ =>
+        {
+            ConfigGate.Update(c => c.PublicNoteSeen = true);
+            return Task.FromResult<IActionResult>(Ok(new { Seen = true }));
+        });
+
+    /// <summary>The two opt-outs: the outside checker (T53) and the Jellyfin update check (T35).</summary>
+    [HttpPost("settings/checks")]
+    [RequestSizeLimit(MaxBodyBytes)]
+    public Task<IActionResult> Checks()
+        => Guard(async ct =>
+        {
+            var (body, bad) = await ReadBodyAsync<ChecksRequest>(ct).ConfigureAwait(false);
+            if (body is null || (body.OutsideCheckAllowed is null && body.UpdateCheckAllowed is null))
+            {
+                return bad ?? Fail(400, ApiCodes.BadRequest);
+            }
+
+            var config = ConfigGate.Update(c =>
+            {
+                if (body.OutsideCheckAllowed is { } outside)
+                {
+                    c.OutsideCheckAllowed = outside;
+                }
+
+                if (body.UpdateCheckAllowed is { } update)
+                {
+                    c.UpdateCheckAllowed = update;
+                }
+            });
+            return Ok(new { config.OutsideCheckAllowed, config.UpdateCheckAllowed });
+        });
+
+    /// <summary>The router guide (03 §3a), matched or picked.</summary>
+    [HttpGet("router/guide")]
+    public Task<IActionResult> Guide([FromQuery] string? key)
+        => Guard(async ct =>
+        {
+            if (key is { Length: > 40 })
+            {
+                return Fail(400, ApiCodes.BadRequest);
+            }
+
+            return Ok(await _wizard.RouterGuideAsync(key, ct).ConfigureAwait(false));
+        });
+
+    /// <summary>"Download diagnostics" (A9). <c>addresses=true</c> leaves the name and public addresses in.</summary>
+    [HttpGet("diagnostics")]
+    public Task<IActionResult> Diagnostics([FromQuery] bool addresses = false)
+        => Guard(_ =>
+        {
+            var zip = _wizard.Diagnostics(addresses);
+            Response.Headers.CacheControl = "no-store";
+            Response.Headers.XContentTypeOptions = "nosniff";
+            return Task.FromResult<IActionResult>(File(zip, "application/zip", "trailhead-diagnostics.zip"));
+        });
+
+    private object PortsView()
+    {
+        var broker = _ports.Broker;
+        return new
+        {
+            AutoApprove = broker.AutoApprove,
+            Grants = broker.Grants().Select(g => new
+            {
+                g.Key,
+                g.PluginId,
+                g.Purpose,
+                g.Protocol,
+                g.FirstPort,
+                g.LastPort,
+                g.State,
+                g.Open,
+                g.Outcome,
+                g.Command,
+                g.NeedsRouterForward,
+                g.NeedsHostFirewall,
+            }).ToList(),
+        };
+    }
+
+    private IActionResult Fail(int status, string code)
+        => ErrorReply.Create(Response, UiText.Table, Request.Headers.AcceptLanguage, status, code);
+
+    private async Task<(T? Body, IActionResult? Error)> ReadBodyAsync<T>(CancellationToken ct)
+        where T : class
+    {
+        try
+        {
+            var body = await JsonSerializer.DeserializeAsync<T>(Request.Body, ReadOptions, ct).ConfigureAwait(false);
+            return body is null ? (null, Fail(400, ApiCodes.BadRequest)) : (body, null);
+        }
+        catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return (null, Fail(400, ApiCodes.RequestTooLarge));
+        }
+        catch (Exception e) when (e is JsonException or BadHttpRequestException or InvalidOperationException or NotSupportedException)
+        {
+            return (null, Fail(400, ApiCodes.BadRequest));
+        }
+    }
+
+    private async Task<IActionResult> Guard(Func<CancellationToken, Task<IActionResult>> work, [CallerMemberName] string action = "")
+    {
+        var ct = HttpContext.RequestAborted;
+        try
+        {
+            return await work(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new EmptyResult();
+        }
+        catch (Exception e)
+        {
+            // The type only: an exception's text can carry anything.
+            _logger.LogWarning("Trailhead's {Action} route failed unexpectedly ({ErrorType}).", action, e.GetType().Name);
+            return Fail(500, ApiCodes.Internal);
+        }
+    }
+
+    private sealed record KeyRequest(string? Key);
+
+    private sealed record ToggleRequest(bool? Enabled);
+
+    private sealed record DismissRequest(string? Id, string? Fingerprint);
+
+    private sealed record ChecksRequest(bool? OutsideCheckAllowed, bool? UpdateCheckAllowed);
+}

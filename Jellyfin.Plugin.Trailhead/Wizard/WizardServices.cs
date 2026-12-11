@@ -10,6 +10,7 @@ using Jellyfin.Plugin.Trailhead.Dns;
 using Jellyfin.Plugin.Trailhead.Edge;
 using Jellyfin.Plugin.Trailhead.Health;
 using Jellyfin.Plugin.Trailhead.Network;
+using Jellyfin.Plugin.Trailhead.Router;
 using Jellyfin.Plugin.Trailhead.Settings;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
@@ -172,14 +173,270 @@ public sealed class WizardServices : IHostedService, IDisposable
 
     internal Journal Journal => _journal ?? _services!.GetRequiredService<Journal>();
 
-    /// <summary>The status page's data (03 §3 step 10). Each part that can't be read is left out, never guessed.</summary>
-    internal StatusView Status()
+    private (DateTimeOffset At, Router.Guide.RouterBannerResult? Banner)? _banner;
+
+    /// <summary>For tests: the router's admin page answer, in place of asking the gateway.</summary>
+    internal Func<CancellationToken, Task<Router.Guide.RouterBannerResult?>>? BannerOverride { get; init; }
+
+    /// <summary>
+    /// The router guide (03 §3a) for the manual step and the status page: the matched entry, or the one the admin picked
+    /// from "Which router do you have?", with this server's values filled in. Under Docker's bridge network the
+    /// gateway is Docker's, so nothing is matched and the picker comes first.
+    /// </summary>
+    internal async Task<object> RouterGuideAsync(string? pick, CancellationToken ct)
     {
-        var inputs = _statusFactory?.Invoke() ?? BuildStatusInputs();
+        var catalog = Router.Guide.RouterCatalog.Embedded();
+        var status = Status();
+        var check = Runner.Progress.Read().Check;
+        var docker = check?.IsDocker == true;
+        var banner = docker ? null : await BannerAsync(ct).ConfigureAwait(false);
+        Router.Guide.RouterEntry entry;
+        var matched = false;
+        if (!string.IsNullOrWhiteSpace(pick) && catalog.Lookup(pick.Trim()) is { } picked)
+        {
+            entry = picked;
+        }
+        else if (docker)
+        {
+            entry = catalog.Generic;
+        }
+        else
+        {
+            entry = catalog.Match(new Router.Guide.RouterIdentity(check?.RouterMaker, check?.RouterModel, banner?.Banner, null));
+            matched = !entry.IsGeneric;
+        }
+
+        var server = status.Router?.ServerAddress;
+        var leased = server is not null && IPAddress.TryParse(server, out var lan)
+            ? Router.Guide.DhcpLease.IsLeased(lan) ?? true
+            : true;
+        var values = new Router.Guide.GuideValues(
+            banner?.AdminUrl ?? string.Empty,
+            server ?? string.Empty,
+            status.Router?.ExternalPort ?? 443,
+            status.Router?.InternalPort ?? EdgeOptions.DefaultPorts[0],
+            "TCP",
+            leased);
+        return new
+        {
+            Guide = Router.Guide.RouterGuides.Build(entry, values),
+            Matched = matched,
+            Choices = catalog.All().Select(e => new { e.Key, e.Name }).ToList(),
+        };
+    }
+
+    // The admin page is asked at most every ten minutes: the guide is opened and reopened while someone is at the router.
+    private async Task<Router.Guide.RouterBannerResult?> BannerAsync(CancellationToken ct)
+    {
+        if (_banner is { } cached && DateTimeOffset.UtcNow - cached.At < TimeSpan.FromMinutes(10))
+        {
+            return cached.Banner;
+        }
+
+        Router.Guide.RouterBannerResult? found = null;
+        try
+        {
+            if (BannerOverride is { } fake)
+            {
+                found = await fake(ct).ConfigureAwait(false);
+            }
+            else
+            {
+                var nics = SystemNetworkView.Instance.Interfaces();
+                if (nics.Where(n => n.Up).SelectMany(n => n.Gateways).FirstOrDefault(g => g.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) is { } gateway)
+                {
+                    using var http = Router.Guide.RouterBanner.CreateClient();
+                    found = await Router.Guide.RouterBanner.ReadAsync(http, gateway, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogInformation("Trailhead couldn't read the router's admin page ({Error}).", e.GetType().Name);
+        }
+
+        _banner = (DateTimeOffset.UtcNow, found);
+        return found;
+    }
+
+    /// <summary>"Download diagnostics" (A9): the zip. Secrets always removed; the name and public addresses unless shown.</summary>
+    internal byte[] Diagnostics(bool showAddresses)
+        => Jellyfin.Plugin.Trailhead.Diagnostics.DiagnosticsBundle.Build(DiagnosticsInputsOverride ?? BuildDiagnosticsInputs(), showAddresses);
+
+    /// <summary>For tests.</summary>
+    internal Jellyfin.Plugin.Trailhead.Diagnostics.DiagnosticsInputs? DiagnosticsInputsOverride { get; init; }
+
+    private Jellyfin.Plugin.Trailhead.Diagnostics.DiagnosticsInputs BuildDiagnosticsInputs()
+    {
+        var sp = _services!;
+        var options = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+        string Json(object? value) => System.Text.Json.JsonSerializer.Serialize(value, options);
+        var health = sp.GetRequiredService<HealthServices>();
+        var router = sp.GetRequiredService<RouterServices>();
+        var identity = sp.GetService<EdgeIdentity>();
+        var paths = sp.GetRequiredService<IApplicationPaths>();
+        return new Jellyfin.Plugin.Trailhead.Diagnostics.DiagnosticsInputs
+        {
+            LogFiles = () => new DirectoryInfo(paths.LogDirectoryPath).GetFiles("log_*.log").OrderByDescending(f => f.LastWriteTimeUtc).Take(5).Select(f => f.FullName).ToList(),
+            Documents = new (string, Func<string?>)[]
+            {
+                ("status", () => Json(Status())),
+                ("health", () => Json(health.Health.Last)),
+                ("settings", () =>
+                {
+                    var c = ConfigGate.Read();
+                    c.DynuKey = c.DynuKey.Length == 0 ? string.Empty : Jellyfin.Plugin.Trailhead.Diagnostics.DiagnosticsBundle.Secret;
+                    return Json(c);
+                }),
+                ("journal", () => Json(Journal.Entries())),
+                ("setup", () => Json(new { Position = Runner.Progress.Read(), Notes = Runner.Progress.ReadNotes() })),
+                ("forwards", () => Json(router.RecordedForwards())),
+                ("firewall", () => Json(router.Firewall.Recorded)),
+                ("ports", () => Json(sp.GetService<Ports.PortsServices>()?.Broker.Grants())),
+                ("update", () => Json(health.Updates.Status())),
+            },
+            Secrets = () =>
+            {
+                var c = ConfigGate.Read();
+                var list = new List<string> { c.DynuKey };
+                if (new DynuKey(SecretBox.ForPurpose("trailhead")).TryOpen(c.DynuKey, out var plain) && plain is not null)
+                {
+                    list.Add(plain);
+                }
+
+                if (identity is not null)
+                {
+                    list.Add(identity.Marker);
+                    list.Add(identity.ProbeToken);
+                }
+
+                return list;
+            },
+            Names = () =>
+            {
+                var c = ConfigGate.Read();
+                var list = new List<string> { c.Hostname, c.NameCreatedByTrailhead, c.PendingName };
+                if (sp.GetService<PublicAddressWatch>()?.Own is { } own)
+                {
+                    list.Add(own.ToString());
+                }
+
+                return list;
+            },
+            About = () => "Trailhead " + typeof(WizardServices).Assembly.GetName().Version + "\nJellyfin " + sp.GetService<MediaBrowser.Controller.IServerApplicationHost>()?.ApplicationVersionString + "\nMade " + DateTimeOffset.UtcNow.ToString("u", System.Globalization.CultureInfo.InvariantCulture) + "\n",
+        };
+    }
+
+    /// <summary>For tests: the router's close of old forwards.</summary>
+    internal Func<IReadOnlyList<OldForward>, CancellationToken, Task<IReadOnlyList<OldForwardResult>>>? CloseOldOverride { get; init; }
+
+    /// <summary>
+    /// "Close these" (T51): removes the old forwards of Jellyfin's own ports that the check listed, and no others. The
+    /// list comes from setup's own record, never from the request, so the page can't name a mapping to delete. What
+    /// was closed, or is gone, or now goes elsewhere, leaves the list; a failure stays so it can be tried again.
+    /// </summary>
+    internal async Task<IReadOnlyList<OldForwardResult>> CloseOldForwardsAsync(CancellationToken ct)
+    {
+        var check = Runner.Progress.Read().Check;
+        if (check is null || check.OldForwards.Count == 0)
+        {
+            return Array.Empty<OldForwardResult>();
+        }
+
+        var listed = check.OldForwards.ToList();
+        var results = CloseOldOverride is { } fake
+            ? await fake(listed, ct).ConfigureAwait(false)
+            : await _services!.GetRequiredService<RouterServices>().Mapper.CloseOldForwardsAsync(listed, ct).ConfigureAwait(false);
+        var settled = results.Where(r => r.Outcome is OldForwardOutcomes.Closed or OldForwardOutcomes.Gone or OldForwardOutcomes.Kept).Select(r => r.Forward).ToHashSet();
+        var latest = Runner.Progress.Read().Check ?? check;
+        latest.OldForwards = latest.OldForwards.Where(f => !settled.Contains(f)).ToList();
+        Runner.Progress.SaveCheck(latest);
+        return results;
+    }
+
+    /// <summary>Restarts Jellyfin, for a saved setting that needs it. The page asks with a button; nothing restarts on its own.</summary>
+    internal bool Restart() => (_restart ?? _services!.GetRequiredService<IJellyfinRestart>()).Restart();
+
+    /// <summary>For tests.</summary>
+    internal IJellyfinRestart? RestartOverride { init => _restart = value; }
+
+    private IJellyfinRestart? _restart;
+
+    /// <summary>The status page's data (03 §3 step 10). Each part that can't be read is left out, never guessed.</summary>
+    internal StatusView Status(bool bonfirePinLogin = false)
+    {
+        var inputs = _statusFactory?.Invoke() ?? BuildStatusInputs(bonfirePinLogin);
         return StatusView.From(inputs, Runner, _logger);
     }
 
-    private StatusInputs BuildStatusInputs()
+    /// <summary>
+    /// T41: true only when Bonfire is installed and answers that PIN login from anywhere is on. No Bonfire, an older one,
+    /// a disabled or slow one: false, and nothing is shown (null means "don't know", not "off"). Never throws.
+    /// </summary>
+    internal static async Task<bool> BonfirePinLoginAsync(Func<bool> bonfireInstalled, Func<CancellationToken, Task<Campground.Shared.Contracts.SignInPolicy?>> ask, CancellationToken ct)
+    {
+        try
+        {
+            if (!bonfireInstalled())
+            {
+                return false;
+            }
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            var policy = await ask(timeout.Token).ConfigureAwait(false);
+            return policy?.PinLoginFromAnywhere == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Other plugins' routes that answer without signing in (03 §3 step 10), from the shared <c>AnonymousRouteAudit</c>.
+    /// It blocks nothing. Left out: Trailhead's own Edge echo, which answers 404 to anything but Edge's marked self-test,
+    /// and the shared <c>/Campground/runtime.js</c>, a script anyone can read on GitHub. Listing those put a box on every
+    /// install that no admin could act on.
+    /// </summary>
+    internal static IReadOnlyList<string> AnonymousRoutes(IEnumerable<System.Reflection.Assembly> pluginAssemblies)
+    {
+        var list = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var assembly in pluginAssemblies.Distinct().Where(a => a != typeof(WizardServices).Assembly))
+        {
+            try
+            {
+                foreach (var route in Campground.Shared.Security.AnonymousRouteAudit.Find(assembly))
+                {
+                    list.Add("/" + route.Route.TrimStart('/'));
+                }
+            }
+            catch (Exception e) when (e is System.Reflection.ReflectionTypeLoadException or TypeLoadException or FileNotFoundException or NotSupportedException)
+            {
+                // A plugin whose types can't all be read is left out rather than guessed at.
+            }
+        }
+
+        return list.ToList();
+    }
+
+    // Plugins load once per Jellyfin start, so the audit runs once per copy of Trailhead.
+    private IReadOnlyList<string>? _anonymous;
+
+    private IReadOnlyList<string> AnonymousRoutesNow(IServiceProvider sp)
+    {
+        if (_anonymous is { } done)
+        {
+            return done;
+        }
+
+        var assemblies = (sp.GetService<MediaBrowser.Common.Plugins.IPluginManager>()?.Plugins ?? Array.Empty<MediaBrowser.Common.Plugins.LocalPlugin>())
+            .Select(p => p.Instance?.GetType().Assembly)
+            .OfType<System.Reflection.Assembly>();
+        return _anonymous = AnonymousRoutes(assemblies);
+    }
+
+    private StatusInputs BuildStatusInputs(bool bonfirePinLogin)
     {
         var sp = _services!;
         var certificates = sp.GetRequiredService<CertificateServices>();
@@ -206,6 +463,14 @@ public sealed class WizardServices : IHostedService, IDisposable
             Drift = network.CheckDrift,
             JournalDamaged = () => Journal.DamagedFile is not null,
             Time = TimeProvider.System,
+            Attention = () => new AttentionFacts
+            {
+                Update = health.Updates.Status(),
+                AnonymousRoutes = AnonymousRoutesNow(sp),
+                BonfirePinLogin = bonfirePinLogin,
+                Hairpin = health.Health.Last?.Hairpin,
+                Sync = health.Sync.Last?.Outcome,
+            },
         };
     }
 
@@ -371,7 +636,15 @@ public sealed class WizardServices : IHostedService, IDisposable
                 Forwards = router.RecordedForwards,
                 ReleaseForwards = ct => router.Mapper.ReleaseAsync(null, ct),
                 FirewallRules = () => router.Firewall.Recorded,
-                CloseFirewall = router.Firewall.CloseAllAsync,
+                CloseFirewall = async ct =>
+                {
+                    var closed = await router.Firewall.CloseAllAsync(ct).ConfigureAwait(false);
+
+                    // Every plugin range's forwards and rules went with the lists above; the approvals and the toggle go too,
+                    // so nothing reopens a port after Remove.
+                    sp.GetService<Ports.PortsServices>()?.Broker.ForgetAll();
+                    return closed;
+                },
                 RestoreSettings = (ids, ct) => network.RestoreAsync(ids, force: false, ct),
                 StopEdge = async _ =>
                 {

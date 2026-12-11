@@ -34,9 +34,21 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/setup/answer` | admin | Answers one of setup's questions: the proxy choice, the Docker home subnet, "finish the router later", the admin warning seen. |
 | `GET` | `/trailhead/remove` | admin | What Remove would do: the settings it puts back, the router forwards and firewall rules it deletes, the name. |
 | `POST` | `/trailhead/remove` | admin | Runs Remove, keeping the settings the admin chose, then restarts Jellyfin. |
-| `GET` | `/trailhead/status` | admin | The status page's data: address, certificate expiry, last health run, router values, end state, drift, warnings. |
+| `GET` | `/trailhead/status` | admin | The status page's data: address, certificate expiry, last health run, router values, end state, drift, the "Needs attention" items, the Jellyfin update check and the two opt-outs. |
 | `POST` | `/trailhead/drift/{key}/restore` | admin | Writes one drifted Jellyfin setting back to what Trailhead set. |
 | `POST` | `/trailhead/journal/acknowledge` | admin | The admin has seen that the undo journal was unreadable; changes may be recorded again. |
+| `GET` | `/trailhead/ports` | admin | Other plugins' port requests (`campground.ports.v1`) and the "open without asking" toggle. |
+| `POST` | `/trailhead/ports/approve` | admin | Approves one pending request (`{"key": "..."}`) and opens it. Answers why when it can't (`Refused`). |
+| `POST` | `/trailhead/ports/revoke` | admin | Closes one plugin's range and drops its approval. |
+| `POST` | `/trailhead/ports/auto` | admin | Turns "Open ports for Campground plugins without asking" on or off (`{"enabled": true}`). |
+| `POST` | `/trailhead/router/close-old` | admin | "Close these": removes the old router forwards of Jellyfin's own ports (8096, 8920, 1900, 7359) that the check found pointing at this server, and no others. |
+| `POST` | `/trailhead/proxy/trust` | admin | Trust my proxy, after setup chose Keep my proxy: adds the proxy to Known proxies (journalled). |
+| `POST` | `/trailhead/restart` | admin | Restarts Jellyfin, for a saved setting that waits for it. |
+| `POST` | `/trailhead/attention/dismiss` | admin | Hides one "Needs attention" item until it changes (`{"id": "...", "fingerprint": "..."}`). |
+| `POST` | `/trailhead/status/public-note-seen` | admin | The "your name is public" note has been read; it isn't shown again. |
+| `POST` | `/trailhead/settings/checks` | admin | The opt-outs: `outsideCheckAllowed` (check-host.net) and `updateCheckAllowed` (GitHub's Jellyfin releases). |
+| `GET` | `/trailhead/router/guide` | admin | The router guide with this server's values filled in: the matched router, or `?key=` from the picker, and the picker's choices. |
+| `GET` | `/trailhead/diagnostics` | admin | A zip of Trailhead's log lines, health, settings and journal. Keys, tokens and the listener's marker are always removed; the name and public addresses too unless `?addresses=true`. |
 
 ## Anonymous routes
 
@@ -70,7 +82,7 @@ and once when it clears.
 
 | Route | What changes | When | Registered type | Opt out | Do-no-harm test |
 |---|---|---|---|---|---|
-| `POST /Plugins/e88e0913-0a07-4904-bcdc-80f925458cac/Configuration` | The posted `Hostname`, `DynuKey`, `PendingName`, `NameCreatedByTrailhead` and `KeepMyProxy` are ignored; the saved ones stay. Everything else is saved as Jellyfin does. | Always, for Trailhead's own configuration | `Jellyfin.Plugin.Trailhead.Plugin` (`UpdateConfiguration`) | None: a plain-text key posted here would be saved unsealed. | `ConfigGateTests.The_generic_save_keeps_the_owned_settings` |
+| `POST /Plugins/e88e0913-0a07-4904-bcdc-80f925458cac/Configuration` | The posted `Hostname`, `DynuKey`, `PendingName`, `NameCreatedByTrailhead`, `KeepMyProxy`, `OpenPortsWithoutAsking`, `Dismissed` and `PublicNoteSeen` are ignored; the saved ones stay. Everything else is saved as Jellyfin does. | Always, for Trailhead's own configuration | `Jellyfin.Plugin.Trailhead.Plugin` (`UpdateConfiguration`) | None: a plain-text key posted here would be saved unsealed. | `ConfigGateTests.The_generic_save_keeps_the_owned_settings` |
 
 ## Authentication
 
@@ -99,8 +111,10 @@ administrator gives 403. The Dynu key goes in a request body only, never the que
 `DeleteCertificate` defaults to true) and answers `{ Parts }`, one `{ Part, Outcome, Items }` per part, in order.
 
 `GET /trailhead/status` answers `{ Address, EndState, EndReason, CertificateExpires, CertificateSource, LastHealth,
-LastHealthAgeSeconds, HealthStale, Overall, Router, DockerPorts, FirewallCommand, Drift, Warnings, JournalDamaged,
-RouterOutcome, FirewallOutcome }`. `RouterOutcome` is how the router step went (`Mapped`, `MappedWithLease`, `Remapped`,
+LastHealthAgeSeconds, HealthStale, Overall, Router, DockerPorts, FirewallCommand, Drift, Attention, JournalDamaged,
+RouterOutcome, FirewallOutcome, ShowPublicNote, Update, OutsideCheckAllowed, UpdateCheckAllowed }`. `Attention` is the
+"Needs attention" box: `{ Id, Fingerprint, Fix, Values }` per item, already without the ones dismissed at their current
+fingerprint; `Fix` is `trust_proxy`, `allow_public`, `close_old_forwards` or null. `RouterOutcome` is how the router step went (`Mapped`, `MappedWithLease`, `Remapped`,
 `AlreadyForwarded`, `docker`, or `manual_` and the reason, such as `manual_NoRouter`), and `FirewallOutcome` the firewall
 rule's (`Added`, `Manual`, `Docker`, ...).
 
@@ -203,3 +217,16 @@ Fields keep their type and meaning within a major version. Callers ignore fields
   and its self-test passes; `Edge.Marker` is set only then.
 - `provision` never starts setup by itself (it opens a port): it answers `Started: false` and a `FollowUpUrl` to
   Trailhead's page.
+
+`campground.ports.v1`, minor 0, in-process through Campground.Shared `PortsClient`:
+
+- `request` waits as `pending` until an admin approves it on Trailhead's page, unless "Open ports for Campground
+  plugins without asking" is on or the same plugin, protocol and range were approved before. An approved range is
+  one router forward per port (outside port = inside port) and, when asked, a firewall rule for Jellyfin's program.
+  It answers within about 8 seconds; a range that takes longer answers `pending` and the plugin asks `status` later.
+- Refused before the router is asked: more than 100 ports, any of Jellyfin's own ports (8096, 8920 TCP; 1900, 7359
+  UDP), Trailhead's own (443, 10443 and its listener's port), a range that overlaps another approved one or another
+  owner's forward, and a port something outside Jellyfin holds.
+- `release` closes the forwards and keeps the approval. `status` answers the state and, for `manual`, the steps.
+- When Jellyfin's plugin list says the plugin is disabled, its forwards close (the approval stays). When it's
+  uninstalled, the approval goes too. There is no timer: a server switched off for a weekend keeps its forwards.

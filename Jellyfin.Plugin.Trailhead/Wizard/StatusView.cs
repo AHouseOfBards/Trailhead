@@ -27,6 +27,9 @@ internal sealed class StatusInputs
 
     internal required Func<bool> JournalDamaged { get; init; }
 
+    /// <summary>What the "Needs attention" box needs besides setup's record (T51). Null: only setup's own items.</summary>
+    internal Func<AttentionFacts>? Attention { get; init; }
+
     internal TimeProvider Time { get; init; } = TimeProvider.System;
 }
 
@@ -50,10 +53,14 @@ internal sealed record StatusView(
     string? DockerPorts,
     string? FirewallCommand,
     IReadOnlyList<DriftView> Drift,
-    IReadOnlyList<string> Warnings,
+    IReadOnlyList<AttentionItem> Attention,
     bool JournalDamaged,
     string? RouterOutcome = null,
-    string? FirewallOutcome = null)
+    string? FirewallOutcome = null,
+    bool ShowPublicNote = false,
+    Health.UpdateStatus? Update = null,
+    bool OutsideCheckAllowed = true,
+    bool UpdateCheckAllowed = true)
 {
     internal static StatusView From(StatusInputs inputs, SetupRunner runner, ILogger logger)
     {
@@ -109,6 +116,7 @@ internal sealed record StatusView(
             docker = FirewallCommands.DockerPorts(ep, check.BindLowPorts);
         }
 
+        var attention = (inputs.Attention is { } attentionFacts ? Try(attentionFacts) : null) ?? new AttentionFacts();
         var drift = (Try(inputs.Drift) ?? Array.Empty<DriftItem>()).Select(d => new DriftView(d.Key, d.State.ToString())).ToList();
         return new StatusView(
             address,
@@ -124,65 +132,13 @@ internal sealed record StatusView(
             docker,
             notes.GetValueOrDefault(NoteKeys.FirewallCommand),
             drift,
-            WarningsFor(check, notes, port, keep),
+            Wizard.Attention.Visible(Wizard.Attention.Build(check, notes, port, keep, attention), config.Dismissed),
             Try(inputs.JournalDamaged),
             notes.GetValueOrDefault(NoteKeys.Router),
-            notes.GetValueOrDefault(NoteKeys.Firewall));
-    }
-
-    /// <summary>The warnings the page shows, as codes, from the check and the router step.</summary>
-    internal static IReadOnlyList<string> WarningsFor(CheckFacts? check, IReadOnlyDictionary<string, string> notes, int port, bool keep)
-    {
-        var list = new List<string>();
-        if (check is not null)
-        {
-            if (check.AdminWithoutPassword == true)
-            {
-                list.Add("admin_without_password");
-            }
-
-            // Gone once the admin's "Allow Trailhead on this network" added the rule (T47); a command shown isn't proof.
-            if (check.WindowsProfile == nameof(NetworkProfile.Public) && notes.GetValueOrDefault(NoteKeys.PublicFirewall) != nameof(Jellyfin.Plugin.Trailhead.Network.FirewallOutcome.Added))
-            {
-                list.Add("windows_public_network");
-            }
-
-            if (check.Nat == nameof(NatKind.DoubleNat))
-            {
-                list.Add("double_nat");
-            }
-
-            if (check.Ports.FirstOrDefault(p => p.Port == 8443) is { Free: false })
-            {
-                list.Add("port_8443_taken");
-            }
-
-            if (check.ProxySigns.Contains(ProxySigns.UntrustedProxy))
-            {
-                list.Add("untrusted_proxy");
-            }
-
-            if (!keep && check.ProxySigns.Contains(ProxySigns.PublishedUrl))
-            {
-                list.Add("admin_published_url");
-            }
-        }
-
-        if (!keep && port != 443)
-        {
-            list.Add(notes.ContainsKey(NoteKeys.IspPort) && notes[NoteKeys.IspPort] != "tried" ? "isp_blocks_443" : "unusual_port");
-        }
-
-        if (notes.GetValueOrDefault(NoteKeys.Router) == nameof(Jellyfin.Plugin.Trailhead.Router.MapOutcome.MappedWithLease))
-        {
-            list.Add("router_lease");
-        }
-
-        if (notes.GetValueOrDefault(NoteKeys.Router) is { } r && r.StartsWith("manual_", StringComparison.Ordinal))
-        {
-            list.Add("router_manual");
-        }
-
-        return list;
+            notes.GetValueOrDefault(NoteKeys.Firewall),
+            address is not null && !config.PublicNoteSeen,
+            attention.Update,
+            config.OutsideCheckAllowed,
+            config.UpdateCheckAllowed);
     }
 }

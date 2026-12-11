@@ -77,13 +77,15 @@ internal sealed class Escalator
     private readonly IAlertSink _sink;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
+    private readonly string _prefix;
 
-    internal Escalator(string statePath, IAlertSink sink, TimeProvider time, ILogger logger)
+    internal Escalator(string statePath, IAlertSink sink, TimeProvider time, ILogger logger, string textPrefix = "alert")
     {
         _file = new AtomicJsonFile(statePath);
         _sink = sink;
         _time = time;
         _logger = logger;
+        _prefix = textPrefix;
     }
 
     /// <summary>Raises an alert if this run's faults call for one. Never throws except for <paramref name="ct"/>.</summary>
@@ -119,11 +121,11 @@ internal sealed class Escalator
 
         var name = UiText.English(kind switch
         {
-            AlertKind.Cleared => "alert.cleared",
-            AlertKind.Still => "alert.still",
-            _ => "alert.started",
+            AlertKind.Cleared => _prefix + ".cleared",
+            AlertKind.Still => _prefix + ".still",
+            _ => _prefix + ".started",
         });
-        var overview = kind == AlertKind.Cleared ? UiText.English("alert.clearedDetail") : string.Join(" ", faults.Select(f => f.Text).Distinct());
+        var overview = kind == AlertKind.Cleared ? UiText.English(_prefix + ".clearedDetail") : string.Join(" ", faults.Select(f => f.Text).Distinct());
         try
         {
             await _sink.RaiseAsync(kind, name, overview, ct).ConfigureAwait(false);
