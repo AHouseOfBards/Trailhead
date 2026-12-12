@@ -38,7 +38,7 @@ internal sealed record SearchPlan(IPAddress? Bind, IReadOnlyList<IPEndPoint> Tar
 /// SSDP discovery and the device description, ported from RASA's <c>probe/router.go</c>. Its live-learned facts kept:
 /// <list type="bullet">
 /// <item>A v2-only router stays silent to a v1 search, which looks exactly like "UPnP is off" (a real report), so the
-/// search asks for IGD v1 and v2, the WAN services, and <c>upnp:rootdevice</c> (A5).</item>
+/// search asks for IGD v1 and v2, the WAN services, and <c>upnp:rootdevice</c>.</item>
 /// <item>The search goes out from the router-facing address and is also sent unicast to each gateway, because with a
 /// VPN up the multicast leaves by the tunnel and the router never hears it (a real report).</item>
 /// <item>Every datagram is sent twice: SSDP is UDP and busy Wi-Fi loses one often enough.</item>
@@ -108,7 +108,7 @@ internal sealed class RouterFinder : IRouterFinder
         var described = false;
         RouterSearchResult? mediaOnly = null;
         // The OS's gateway first: a mesh node, an old router in AP mode or a container on the LAN can answer too, and
-        // whichever answered first used to become "the router" (security review 1 #3).
+        // whichever answered first used to become "the router".
         foreach (var answer in answers.OrderByDescending(a => a.FromGateway).ThenByDescending(a => a.SaysGateway))
         {
             var doc = await DescribeAsync(answer, ct).ConfigureAwait(false);
@@ -231,7 +231,7 @@ internal sealed class RouterFinder : IRouterFinder
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         try
         {
-            socket.Bind(new IPEndPoint(plan.Bind ?? IPAddress.Any, 0));
+            socket.Bind(new IPEndPoint(Network.BindAddresses.Seen(plan.Bind ?? Network.BindAddresses.Wildcard(AddressFamily.InterNetwork)), 0));
             if (plan.Bind is not null)
             {
                 // Bound is not enough for multicast on Windows: the interface it leaves by comes from the routing

@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Jellyfin.Plugin.Trailhead.Edge;
 
-/// <summary>The login throttle's numbers (T7, 03 §2 LoginThrottle row).</summary>
+/// <summary>The login throttle's numbers.</summary>
 internal sealed class ThrottleOptions
 {
     /// <summary>Failed sign-ins one address may make for one user name before each next try waits.</summary>
@@ -12,7 +12,7 @@ internal sealed class ThrottleOptions
 
     /// <summary>
     /// The looser ceiling for one address over every user name. A household behind one router, all signing in again
-    /// after the T29 restart, mostly succeeds, so it stays far below this.
+    /// after the restart, mostly succeeds, so it stays far below this.
     /// </summary>
     internal int FreePerAddress { get; init; } = 20;
 
@@ -129,15 +129,15 @@ internal enum SignInOutcome
 }
 
 /// <summary>
-/// Slows down guessing on Jellyfin's sign-in routes (T7). It counts failed sign-ins only, keyed on the client's address
+/// Slows down guessing on Jellyfin's sign-in routes. It counts failed sign-ins only, keyed on the client's address
 /// (an IPv6 address by its /64) plus the user name, with a looser ceiling for the address over every name. Past the
 /// free tries each next try waits, twice as long each time up to a ceiling. It never refuses a sign-in for being
-/// wrong too often, so a guesser on a shared carrier, hotel or school address can't lock someone else out (FieldGuide,
-/// #17). A success clears that pair (a household behind one router, CleanStream #17).
+/// wrong too often, so a guesser on a shared carrier, hotel or school address can't lock someone else out.
+/// A success clears that pair (a household behind one router).
 /// </summary>
 /// <remarks>
-/// Shared <c>RateLimiter</c> was the first choice (03 §2). It refuses once a window is full, which is the lock-out
-/// T7 rules out, and it has no idea of a delay that grows, so this is local. Its key cap is copied: at the cap the
+/// Shared <c>RateLimiter</c> was the first choice. It refuses once a window is full, which is the lock-out
+/// a throttle must never do (many homes share one address), and it has no idea of a delay that grows, so this is local. Its key cap is copied: at the cap the
 /// least recently used key that isn't being slowed goes; a key being slowed is never pushed out, or a flood of new
 /// names would free it. When every key is being slowed, a new one isn't tracked (the address key still is).
 /// </remarks>
@@ -206,8 +206,8 @@ internal sealed class LoginThrottle
     /// <remarks>
     /// Tries in flight push the next start back, but no try waits longer than <see cref="ThrottleOptions.MaxDelay"/>:
     /// a longer wait is a refusal by another name for any client that gives up first. There used to be caps per
-    /// address (16) and per pair (4) that answered 429, and they were the lock-out T7 rules out: a guesser on a CGNAT
-    /// address keeping 16 tries in flight refused every other sign-in from it (security review 1, #2). So the only
+    /// address (16) and per pair (4) that answered 429, and they were the lock-out a throttle must never cause: a guesser on a CGNAT
+    /// address keeping 16 tries in flight refused every other sign-in from it. So the only
     /// cap is over every address, and it is there for memory: each try held here is a parked request with its
     /// connection and up to 64 KB of body. A per-address share of it would bring the lock-out back. The cost is that
     /// one address with many connections can fill it; then everyone gets 429 until those tries end, which happens

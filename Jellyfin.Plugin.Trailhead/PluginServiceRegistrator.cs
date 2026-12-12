@@ -51,7 +51,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             return new SetupProgress(() => DataFile(paths, "setup.json"), ConfigGate.Read);
         });
 
-        // Edge, the TLS listener (M2). Its hosted service starts nothing until ApplicationStarted, and then only when
+        // Edge, the TLS listener. Its hosted service starts nothing until ApplicationStarted, and then only when
         // setup has a name and a certificate: installed and not set up, nothing is bound or made (do no harm (a)).
         // Jellyfin's services it needs are looked up then, so a missing one stops Edge, never Jellyfin.
         serviceCollection.AddSingleton<EdgeIdentity>();
@@ -67,7 +67,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<EdgeService>();
         serviceCollection.AddSingleton<IHostedService>(EdgeOrNothing);
 
-        // The address sync, the outside check and the health run (M4). Built on first use; AddressSyncTask and
+        // The address sync, the outside check and the health run. Built on first use; AddressSyncTask and
         // HealthTask are found by the assembly scan.
         serviceCollection.AddSingleton<HealthServices>();
 
@@ -75,16 +75,16 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // starting; RenewForwardsTask is found by the same scan as RenewCertificateTask.
         serviceCollection.AddSingleton<RouterServices>();
 
-        // ports.v1 for other plugins (M6). Offers the capability at start; reads and asks nothing until a plugin asks.
+        // ports.v1 for other plugins. Offers the capability at start; reads and asks nothing until a plugin asks.
         serviceCollection.AddSingleton<Ports.PortsServices>();
         serviceCollection.AddSingleton<IHostedService>(PortsOrNothing);
 
-        // The setup runner and Remove (M5): built on first use. Its hosted service only hooks ApplicationStarted (to
+        // The setup runner and Remove: built on first use. Its hosted service only hooks ApplicationStarted (to
         // continue a setup that asked for the restart) and leaves the uninstall undo; it reads and makes nothing else.
         serviceCollection.AddSingleton<Wizard.WizardServices>();
         serviceCollection.AddSingleton<IHostedService>(WizardOrNothing);
 
-        // Notices forwarded headers in front of Jellyfin's own middleware (T40). It does nothing until Trailhead's page
+        // Notices forwarded headers in front of Jellyfin's own middleware. It does nothing until Trailhead's page
         // or setup arms it.
         serviceCollection.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(sp => new Wizard.ForwardedHeaderFilter(sp.GetService<EdgeIdentity>()));
     }

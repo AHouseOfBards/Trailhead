@@ -104,6 +104,9 @@ internal sealed class RunnerRig : IAsyncDisposable
 
     internal int EdgeStarts { get; private set; }
 
+    /// <summary>Edge couldn't start (every port taken): not running, and no gate to ask.</summary>
+    internal bool EdgeFails { get; set; }
+
     internal int FirewallOpens { get; private set; }
 
     /// <summary>Jellyfin has restarted since Known proxies was written: the live options are rebuilt from the file.</summary>
@@ -211,7 +214,9 @@ internal sealed class RunnerRig : IAsyncDisposable
                     return Task.CompletedTask;
                 },
                 EdgePort = () => 8443,
-                CheckGate = _ => Task.FromResult<GateState?>(GateOpen()
+                EdgeRunning = () => !EdgeFails,
+                EdgeNotRunning = () => EdgeFails ? "no_free_port" : string.Empty,
+                CheckGate = _ => Task.FromResult<GateState?>(EdgeFails ? null : GateOpen()
                     ? new GateState(true, "open", DateTimeOffset.UtcNow)
                     : new GateState(false, GateReasons.Checking, DateTimeOffset.UtcNow)),
                 Forwarding = () => IPAddress.Loopback,
@@ -237,7 +242,7 @@ internal sealed class RunnerRig : IAsyncDisposable
             Log);
     }
 
-    // The gate (§2b): open only once Known proxies holds the forwarding address and a restart has put it in effect.
+    // The gate: open only once Known proxies holds the forwarding address and a restart has put it in effect.
     internal bool GateShut { get; set; }
 
     private bool GateOpen() => !GateShut && Restarted && Network.Config.ReadFile().KnownProxies.Contains("127.0.0.1");

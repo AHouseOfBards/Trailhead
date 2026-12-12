@@ -76,7 +76,7 @@ jobs:
           node .github/release/release.mjs check "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
           echo "time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
-      # Against the lowest 12.x package, as CI's first matrix entry and binchk do (T3), and with the one switch that
+      # Against the lowest 12.x package, as CI's first matrix entry and binchk do, and with the one switch that
       # makes a build ask Let's Encrypt production. Nothing else sets it.
       - name: Build for Let's Encrypt production
         run: dotnet build Jellyfin.Plugin.Trailhead -c Release -warnaserror -nologo -p:JellyfinVersion=12.0.0 -p:TrailheadLetsEncrypt=production -o "$RUNNER_TEMP/build"

@@ -9,7 +9,7 @@ namespace Jellyfin.Plugin.Trailhead.Router.Guide;
 /// "open this and sign in".
 /// </param>
 /// <param name="ServerAddress">This server's address on the router's subnet.</param>
-/// <param name="ExternalPort">The port the internet connects to (443, or the T33 port).</param>
+/// <param name="ExternalPort">The port the internet connects to (443, or the retry port).</param>
 /// <param name="InternalPort">Edge's port on this server.</param>
 /// <param name="AddressLeased">This server's address is leased, so the steps include reserving it.</param>
 internal sealed record GuideValues(string AdminUrl, string ServerAddress, int ExternalPort, int InternalPort, string Protocol, bool AddressLeased);
@@ -73,7 +73,7 @@ internal static class RouterGuides
             return new RouterGuide(entry.Key, entry.Name, entry.IsGeneric, true, null, entry.Note, entry.Source, Array.Empty<GuideField>(), new[] { new GuideStep(StepKeys.NoInbound, NoValues) });
         }
 
-        // RASA forwarded the same port outside and in, so it had one Port. Trailhead maps 443 to Edge's port (T16),
+        // RASA forwarded the same port outside and in, so it had one Port. Trailhead maps 443 to Edge's port,
         // and a guide showing one number for both would make a forward that goes nowhere.
         var fields = new List<GuideField>
         {

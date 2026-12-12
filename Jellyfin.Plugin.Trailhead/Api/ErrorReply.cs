@@ -21,6 +21,7 @@ internal static class ApiCodes
     internal const string SaveFailed = "save_failed";
     internal const string NotSetUp = "not_set_up";
     internal const string SetupRunning = "setup_running";
+    internal const string RemoveRunning = "remove_running";
     internal const string AnswerTooLate = "answer_too_late";
     internal const string ProxyChanged = "proxy_changed";
     internal const string NotFound = "not_found";
@@ -30,7 +31,7 @@ internal static class ApiCodes
 }
 
 /// <summary>
-/// The error answer of api.md A3: the status, a plain-text translated body, <c>X-Campground-Error</c>, and
+/// The error answer documented in api.md: the status, a plain-text translated body, <c>X-Campground-Error</c>, and
 /// <c>Retry-After</c> for 429 and 503. Campground.Shared has no such helper yet, so this is local; it swaps for the
 /// shared one when that is vendored.
 /// </summary>

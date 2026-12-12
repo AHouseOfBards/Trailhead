@@ -24,7 +24,7 @@ using Microsoft.Extensions.Options;
 
 namespace Jellyfin.Plugin.Trailhead.Wizard;
 
-/// <summary>Deletes a Dynu name by its text: finds its id on the account, then deletes it (T11).</summary>
+/// <summary>Deletes a Dynu name by its text: finds its id on the account, then deletes it.</summary>
 internal static class NameDeletion
 {
     internal static async Task<string> DeleteAsync(DynuClient dynu, string name, CancellationToken ct)
@@ -42,7 +42,7 @@ internal static class NameDeletion
 }
 
 /// <summary>
-/// The uninstall hook's way in (T24). <c>Plugin.OnUninstalling</c> is called on the uninstall request's thread
+/// The uninstall hook's way in. <c>Plugin.OnUninstalling</c> is called on the uninstall request's thread
 /// (Emby.Server.Implementations/Updates/InstallationManager.cs:401, v12.4) and the plugin instance has no service
 /// provider, so the running services leave their undo here when they start.
 /// </summary>
@@ -103,8 +103,8 @@ internal static class UninstallHook
 
 /// <summary>
 /// The setup runner and Remove for this Jellyfin's lifetime, built from Jellyfin's services on first use (nothing at
-/// construction: do no harm (a)). Also the hosted service that continues setup after its own restart (T29, T39) and
-/// leaves the uninstall undo (T24).
+/// construction: do no harm (a)). Also the hosted service that continues setup after its own restart and
+/// leaves the uninstall undo.
 /// </summary>
 public sealed class WizardServices : IHostedService, IDisposable
 {
@@ -140,7 +140,7 @@ public sealed class WizardServices : IHostedService, IDisposable
     private readonly Func<CancellationToken, Task<FirewallResult?>>? _allowOnPublic;
 
     /// <summary>
-    /// T47's button: Trailhead's rule for the Public profile too, for the listener's port. Null when the listener has
+    /// The "Allow Trailhead on this network" button: Trailhead's rule for the Public profile too, for the listener's port. Null when the listener has
     /// no port yet. The outcome is noted for the status page, so the Public warning goes once the rule is in.
     /// </summary>
     internal async Task<FirewallResult?> AllowOnPublicAsync(CancellationToken ct)
@@ -171,6 +171,103 @@ public sealed class WizardServices : IHostedService, IDisposable
         return result;
     }
 
+    /// <summary>"Try again" for setup's own firewall rule: the admin prompt again, or the steps again. Null before the listener has a port.</summary>
+    internal async Task<FirewallResult?> RetryFirewallAsync(CancellationToken ct)
+    {
+        var sp = _services!;
+        if (sp.GetRequiredService<PortTable>().EdgePort() is not { } port)
+        {
+            return null;
+        }
+
+        var low = Runner.Progress.Read()?.Check?.BindLowPorts == true;
+        var firewall = sp.GetRequiredService<RouterServices>().Firewall;
+
+        // A rule on Edge's old port is found by its name and would count as in place; it is moved instead.
+        var result = await firewall.MoveAsync("edge", port, true, FirewallCommands.PrivateProfiles, ct).ConfigureAwait(false)
+            ?? await firewall.OpenAsync("edge", port, low, ct).ConfigureAwait(false);
+        Runner.Progress.ChangeNotes(n => SetupRunner.NoteFirewall(n, result));
+        return result;
+    }
+
+    /// <summary>
+    /// Retry for "Remote access stopped: Trailhead had to move to port N": the router forward and the firewall rule
+    /// follow Edge's port now, with the admin prompt if the firewall needs it.
+    /// </summary>
+    internal Task<EdgeFollowResult> FollowEdgeAsync(CancellationToken ct)
+        => _services!.GetRequiredService<RouterServices>().FollowAsync(true, ct);
+
+    /// <summary>Edge's port while something of Trailhead's still names another; null when all follow it.</summary>
+    internal int? EdgeMovedTo() => _services!.GetRequiredService<RouterServices>().EdgeMovedTo();
+
+    /// <summary>The "Windows is blocking Jellyfin" fix.</summary>
+    internal async Task<FirewallResult> RemoveBlocksAsync(CancellationToken ct)
+    {
+        var result = await _services!.GetRequiredService<RouterServices>().Firewall.RemoveBlocksAsync(ct).ConfigureAwait(false);
+        lock (_blocksGate)
+        {
+            _blocks = null;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Held while Remove runs, and for the moment setup is started. Without it a double-clicked Remove ran twice, and a
+    /// Start during Remove could map a forward or write a setting that only the journal knew about afterwards.
+    /// </summary>
+    internal SemaphoreSlim RemoveGate { get; } = new(1, 1);
+
+    private readonly object _blocksGate = new();
+    private (IReadOnlyList<string> Names, DateTimeOffset At)? _blocks;
+    private Task? _blocksRefresh;
+
+    /// <summary>
+    /// The block rules' names for the attention box. netsh's full list takes a moment, so it is read at most every
+    /// five minutes, in the background; only the first read waits for it, and only briefly.
+    /// </summary>
+    private IReadOnlyList<string> BlockNames(HostFirewall firewall)
+    {
+        Task? wait = null;
+        lock (_blocksGate)
+        {
+            if (_blocks is { } known && DateTimeOffset.UtcNow - known.At < TimeSpan.FromMinutes(5))
+            {
+                return known.Names;
+            }
+
+            if (_blocksRefresh is null || _blocksRefresh.IsCompleted)
+            {
+                _blocksRefresh = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var found = await firewall.BlockRulesAsync(CancellationToken.None).ConfigureAwait(false);
+                        lock (_blocksGate)
+                        {
+                            _blocks = (found.Select(b => b.Name).ToList(), DateTimeOffset.UtcNow);
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        _logger.LogInformation("Trailhead couldn't read Windows Firewall's rules ({Error}).", e.GetType().Name);
+                    }
+                });
+            }
+
+            if (_blocks is null)
+            {
+                wait = _blocksRefresh;
+            }
+        }
+
+        wait?.Wait(TimeSpan.FromSeconds(5));
+        lock (_blocksGate)
+        {
+            return _blocks?.Names ?? Array.Empty<string>();
+        }
+    }
+
     internal Journal Journal => _journal ?? _services!.GetRequiredService<Journal>();
 
     private (DateTimeOffset At, Router.Guide.RouterBannerResult? Banner)? _banner;
@@ -179,7 +276,7 @@ public sealed class WizardServices : IHostedService, IDisposable
     internal Func<CancellationToken, Task<Router.Guide.RouterBannerResult?>>? BannerOverride { get; init; }
 
     /// <summary>
-    /// The router guide (03 §3a) for the manual step and the status page: the matched entry, or the one the admin picked
+    /// The router guide for the manual step and the status page: the matched entry, or the one the admin picked
     /// from "Which router do you have?", with this server's values filled in. Under Docker's bridge network the
     /// gateway is Docker's, so nothing is matched and the picker comes first.
     /// </summary>
@@ -259,7 +356,7 @@ public sealed class WizardServices : IHostedService, IDisposable
         return found;
     }
 
-    /// <summary>"Download diagnostics" (A9): the zip. Secrets always removed; the name and public addresses unless shown.</summary>
+    /// <summary>"Download diagnostics": the zip. Secrets always removed; the name and public addresses unless shown.</summary>
     internal byte[] Diagnostics(bool showAddresses)
         => Jellyfin.Plugin.Trailhead.Diagnostics.DiagnosticsBundle.Build(DiagnosticsInputsOverride ?? BuildDiagnosticsInputs(), showAddresses);
 
@@ -348,7 +445,7 @@ public sealed class WizardServices : IHostedService, IDisposable
         => CloseLeftOverride is { } fake ? fake(ct) : _services!.GetRequiredService<RouterServices>().Mapper.ReleaseLeftAsync(ct);
 
     /// <summary>
-    /// "Close these" (T51): removes the old forwards of Jellyfin's own ports that the check listed, and no others. The
+    /// "Close these": removes the old forwards of Jellyfin's own ports that the check listed, and no others. The
     /// list comes from setup's own record, never from the request, so the page can't name a mapping to delete. What
     /// was closed, or is gone, or now goes elsewhere, leaves the list; a failure stays so it can be tried again.
     /// </summary>
@@ -379,7 +476,7 @@ public sealed class WizardServices : IHostedService, IDisposable
 
     private IJellyfinRestart? _restart;
 
-    /// <summary>The status page's data (03 §3 step 10). Each part that can't be read is left out, never guessed.</summary>
+    /// <summary>The status page's data. Each part that can't be read is left out, never guessed.</summary>
     internal StatusView Status(bool bonfirePinLogin = false)
     {
         var inputs = _statusFactory?.Invoke() ?? BuildStatusInputs(bonfirePinLogin);
@@ -387,7 +484,7 @@ public sealed class WizardServices : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// T41: true only when Bonfire is installed and answers that PIN login from anywhere is on. No Bonfire, an older one,
+    /// True only when Bonfire is installed and answers that PIN login from anywhere is on. No Bonfire, an older one,
     /// a disabled or slow one: false, and nothing is shown (null means "don't know", not "off"). Never throws.
     /// </summary>
     internal static async Task<bool> BonfirePinLoginAsync(Func<bool> bonfireInstalled, Func<CancellationToken, Task<Campground.Shared.Contracts.SignInPolicy?>> ask, CancellationToken ct)
@@ -411,7 +508,7 @@ public sealed class WizardServices : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// Other plugins' routes that answer without signing in (03 §3 step 10), from the shared <c>AnonymousRouteAudit</c>.
+    /// Other plugins' routes that answer without signing in, from the shared <c>AnonymousRouteAudit</c>.
     /// It blocks nothing. Left out: Trailhead's own Edge echo, which answers 404 to anything but Edge's marked self-test,
     /// and the shared <c>/Campground/runtime.js</c>, a script anyone can read on GitHub. Listing those put a box on every
     /// install that no admin could act on.
@@ -482,8 +579,11 @@ public sealed class WizardServices : IHostedService, IDisposable
             JournalDamaged = () => Journal.DamagedFile is not null,
             Time = TimeProvider.System,
             Ca = certificates.Ca,
+            FirewallPrompting = () => router.Firewall.Prompting,
             Attention = () => new AttentionFacts
             {
+                WindowsBlocks = BlockNames(router.Firewall),
+                EdgeMovedTo = router.EdgeMovedTo(),
                 Update = health.Updates.Status(),
                 AnonymousRoutes = AnonymousRoutesNow(sp),
                 BonfirePinLogin = bonfirePinLogin,
@@ -570,7 +670,7 @@ public sealed class WizardServices : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// Continues setup when the last run asked for this restart (T29). Only then: a server where setup never ran, or
+    /// Continues setup when the last run asked for this restart. Only then: a server where setup never ran, or
     /// one whose admin stopped it, reads nothing past the plugin's own settings (do no harm (a)).
     /// </summary>
     internal void ResumeAfterRestart()
@@ -586,7 +686,17 @@ public sealed class WizardServices : IHostedService, IDisposable
             if (progress.TakeContinueAfterRestart())
             {
                 _logger.LogInformation("Trailhead is continuing setup after Jellyfin's restart.");
-                Runner.Start();
+                if (RemoveGate.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    try
+                    {
+                        Runner.Start();
+                    }
+                    finally
+                    {
+                        RemoveGate.Release();
+                    }
+                }
             }
         }
         catch (Exception e)
@@ -627,6 +737,8 @@ public sealed class WizardServices : IHostedService, IDisposable
                 HasUsableCertificate = host => Usable(certificates, host),
                 RenewCertificate = certificates.RenewAsync,
                 StartEdge = ct => sp.GetService<EdgeService>()?.EnsureStartedAsync(ct) ?? Task.CompletedTask,
+                EdgeRunning = () => sp.GetService<EdgeService>() is { IsRunning: true },
+                EdgeNotRunning = () => sp.GetService<EdgeService>()?.NotRunningReason,
                 EdgePort = ports.EdgePort,
                 CheckGate = async ct => sp.GetService<EdgeService>() is { IsRunning: true } e ? await e.CheckGateAsync(ct).ConfigureAwait(false) : null,
                 Forwarding = () => jellyfinNet is null || jellyfinConfig is null ? null : ForwardingAddress.Current(jellyfinNet, jellyfinConfig),
@@ -702,7 +814,7 @@ public sealed class WizardServices : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// T7, by Jellyfin's own test for "has a password" (Emby.Server.Implementations/ApplicationHost.cs:451, v12.4).
+    /// By Jellyfin's own test for "has a password" (Emby.Server.Implementations/ApplicationHost.cs:451, v12.4).
     /// Disabled accounts can't sign in, and an account on another sign-in provider (LDAP, SSO) has no local password by
     /// design, so neither is warned about.
     /// </summary>
@@ -751,7 +863,7 @@ public sealed class WizardServices : IHostedService, IDisposable
     }
 
     // Jellyfin playback (ISessionManager) and the Campground activities (shared Sessions.ListActivities), before the
-    // restart. Activities with no user (FieldGuide's rebuild, a download) are safe to restart (FieldGuide, #17).
+    // restart. Activities with no user (FieldGuide's rebuild, a download) are safe to restart (FieldGuide hit this).
     private static List<LiveItem> LiveNow(IServiceProvider sp)
     {
         var list = new List<LiveItem>();

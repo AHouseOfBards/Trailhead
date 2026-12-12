@@ -22,7 +22,7 @@ internal sealed record LetsEncrypt(string Name, Uri Directory, string Profile, s
     /// <c>classic</c> is Let's Encrypt's default 90-day profile (letsencrypt.org/docs/profiles, read 2026-12-11).
     /// The RSA chain is leaf, Let's Encrypt YR1 or YR2, then Root YR cross-signed by ISRG Root X1, so the last
     /// certificate served is issued by "ISRG Root X1" (letsencrypt.org/certificates, read 2026-12-11). That is the
-    /// root old TVs trust (T34), and the one the store checks for.
+    /// root old TVs trust, and the one the store checks for.
     /// </summary>
     internal static LetsEncrypt Production { get; } = new("production", AcmeEndpoints.Production, "classic", "ISRG Root X1", "production");
 

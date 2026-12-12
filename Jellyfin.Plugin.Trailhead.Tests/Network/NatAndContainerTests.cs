@@ -22,7 +22,7 @@ public sealed class NatAndContainerTests
     [InlineData("169.254.1.1", "203.0.113.7", "Unknown")]
     [InlineData("100.128.0.1", "100.128.0.1", "Direct")]
     [InlineData("172.32.0.1", "172.32.0.1", "Direct")]
-    public void T32_double_NAT_is_not_CGNAT(string? wan, string? observed, string expected)
+    public void Double_NAT_is_not_CGNAT(string? wan, string? observed, string expected)
         => Assert.Equal(expected, NatClassifier.Classify(wan is null ? null : IPAddress.Parse(wan), observed is null ? null : IPAddress.Parse(observed)).ToString());
 
     private sealed class Files : IFileProbe

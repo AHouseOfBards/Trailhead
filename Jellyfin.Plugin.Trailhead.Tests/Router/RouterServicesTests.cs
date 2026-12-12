@@ -210,7 +210,7 @@ public sealed class RouterServicesTests : IDisposable
     }
 
     [Fact]
-    public async Task T31_the_check_reads_the_routers_443_and_a_forward_to_this_server_that_isnt_ours_is_a_proxy_sign()
+    public async Task The_check_reads_the_routers_443_and_a_forward_to_this_server_that_isnt_ours_is_a_proxy_sign()
     {
         await using var igd = await FakeIgd.StartAsync();
         igd.Seed(443, 443, "192.168.1.50", "nginx");
@@ -223,7 +223,7 @@ public sealed class RouterServicesTests : IDisposable
     }
 
     [Fact]
-    public async Task T31_443_sent_to_another_device_or_by_Trailheads_own_forward_or_not_at_all_is_no_proxy_sign()
+    public async Task Port_443_sent_to_another_device_or_by_Trailheads_own_forward_or_not_at_all_is_no_proxy_sign()
     {
         await using var other = await FakeIgd.StartAsync();
         other.Seed(443, 443, "192.168.1.60", "Someone else");

@@ -13,7 +13,7 @@ namespace Jellyfin.Plugin.Trailhead.Network;
 internal sealed record PortState(int Port, bool Free, int? ProcessId, string? Holder);
 
 /// <summary>
-/// Is a TCP port free here, and if not, what holds it (RASA's <c>probe/holder</c>, "It looks like UniFi", #20 M5).
+/// Is a TCP port free here, and if not, what holds it (RASA's <c>probe/holder</c>, "It looks like UniFi").
 /// RASA shelled out to netstat and tasklist; here it is the OS's own table (iphlpapi on Windows, /proc on Linux), so
 /// no program is started. Naming the holder is best effort: process details often need privileges, and "something
 /// holds it" is still worth saying.
@@ -58,7 +58,7 @@ internal static class PortHolder
         {
         }
 
-        foreach (var address in new[] { IPAddress.Any, IPAddress.Loopback, IPAddress.IPv6Any })
+        foreach (var address in new[] { BindAddresses.Wildcard(AddressFamily.InterNetwork), IPAddress.Loopback, BindAddresses.Wildcard(AddressFamily.InterNetworkV6) }.Distinct())
         {
             if (address.AddressFamily == AddressFamily.InterNetworkV6 && !Socket.OSSupportsIPv6)
             {
@@ -78,7 +78,7 @@ internal static class PortHolder
                     socket.DualMode = false;
                 }
 
-                socket.Bind(new IPEndPoint(address, port));
+                socket.Bind(new IPEndPoint(BindAddresses.Seen(address), port));
                 socket.Listen(1);
             }
             catch (SocketException)

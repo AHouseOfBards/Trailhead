@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.Trailhead;
 
 /// <summary>
-/// Keeps Trailhead's router forwards alive, every ten minutes (RASA's <c>portkeep</c>, §3b). A router that won't
+/// Keeps Trailhead's router forwards alive, every ten minutes (RASA's <c>portkeep</c>). A router that won't
 /// grant a permanent mapping gives a lease, at most a week on miniupnpd, and without this remote access would stop a
 /// week after a perfect setup with nothing to show why. Public and found by Jellyfin's assembly scan, like
 /// <see cref="RenewCertificateTask"/>, so it is not registered in DI.

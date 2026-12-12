@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Setup;
 
-/// <summary>The M6 status-page routes through the real ASP.NET pipeline (auth for every route is in ApiAuthTests).</summary>
+/// <summary>The status-page routes through the real ASP.NET pipeline (auth for every route is in ApiAuthTests).</summary>
 [Collection(RegistryCollection.Name)]
 public sealed class ExtrasRoutesTests : ApiTestBase
 {

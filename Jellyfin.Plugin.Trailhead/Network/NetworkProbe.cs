@@ -4,11 +4,11 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Trailhead.Network;
 
-/// <summary>Setup step 1's facts (§3 step 1). Every part can be unknown; none of them stops the others.</summary>
-/// <param name="LanAddress">This machine's address on the router's subnet (A4), or null when there is none.</param>
+/// <summary>Setup step 1's facts. Every part can be unknown; none of them stops the others.</summary>
+/// <param name="LanAddress">This machine's address on the router's subnet, or null when there is none.</param>
 /// <param name="RouterWan">The router's own WAN address (GetExternalIPAddress), or null.</param>
 /// <param name="Mapping443">The router's mapping of outside TCP 443 (GetSpecificPortMappingEntry, a read), or null when
-/// there is none or no router answered. A sign of a proxy when it already points at this host (T31).</param>
+/// there is none or no router answered. A sign of a proxy when it already points at this host.</param>
 /// <param name="RouterId">Which router answered (<see cref="IgdDevice.Identity"/>), so the old forwards it listed are closed only there.</param>
 internal sealed record ProbeReport(
     RouterStatus Router,
@@ -47,7 +47,7 @@ internal sealed class NetworkProbe
         _logger = logger;
     }
 
-    /// <summary>Jellyfin's own ports here, read live, for the old-forwards check (T51).</summary>
+    /// <summary>Jellyfin's own ports here, read live, for the old-forwards check.</summary>
     internal Func<Settings.JellyfinPortList> JellyfinPorts { get; init; } = () => Settings.JellyfinOwnPorts.Defaults;
 
     internal async Task<ProbeReport> RunAsync(IReadOnlyList<int> ports, CancellationToken ct)
@@ -70,10 +70,10 @@ internal sealed class NetworkProbe
             lan = LanAddressPicker.Pick(device.Address, nics);
             wan = await Safe<IPAddress?>(() => _client(device.Service).GetExternalAddressAsync(ct), null, "router WAN address").ConfigureAwait(false);
 
-            // Read only. 443 already sent to this host means something here already takes outside HTTPS (T31).
+            // Read only. 443 already sent to this host means something here already takes outside HTTPS.
             mapping443 = await Safe<PortMapping?>(() => _client(device.Service).GetAsync(443, "TCP", ct), null, "router 443 mapping").ConfigureAwait(false);
 
-            // Read only too: forwards of Jellyfin's own ports to this host, which the page offers to close (T51).
+            // Read only too: forwards of Jellyfin's own ports to this host, which the page offers to close.
             if (lan is not null)
             {
                 oldForwards = await Safe<IReadOnlyList<PortMapping>?>(async () => await OldForwards.FindAsync(_client(device.Service), lan, Array.Empty<ForwardRecord>(), JellyfinPorts().Listening, ct).ConfigureAwait(false), null, "old forwards").ConfigureAwait(false);
@@ -89,7 +89,7 @@ internal sealed class NetworkProbe
         var observed = await publicTask.ConfigureAwait(false);
         var nat = NatClassifier.Classify(wan, observed.V4);
 
-        // One plain line per decision (A6). Kinds only: addresses stay out of the log.
+        // One plain line per decision. Kinds only: addresses stay out of the log.
         _logger.LogInformation(
             "Trailhead checked the network: router {Router}, address on the router's network {Lan}, outside IPv4 {V4}, IPv6 {V6}, {Nat}, container {Container}, Windows profile {Profile}.",
             router.Status,

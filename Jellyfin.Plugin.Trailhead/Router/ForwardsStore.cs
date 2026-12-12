@@ -13,14 +13,14 @@ internal static class ForwardStates
     /// <summary>
     /// Still to close: a release was asked for (Remove, a revoked range, an add that couldn't be confirmed) and the
     /// router didn't finish it. Only ever released, never renewed or added again; a later map of the same port on the
-    /// same router takes the record back (security review 1 #4).
+    /// same router takes the record back.
     /// </summary>
     internal const string Closing = "closing";
 }
 
 /// <summary>
 /// One router forward Trailhead made, or is about to make. Only forwards in this list are ever renewed or deleted
-/// (review S10); a mapping on the router that isn't here is never touched.
+/// (Remove must release every forward); a mapping on the router that isn't here is never touched.
 /// </summary>
 /// <param name="InternalClient">The address the forward was pointed at, written before the router is asked.</param>
 /// <param name="LeaseSeconds">The lease the router granted at the last add (read back), 0 for permanent.</param>
@@ -28,6 +28,9 @@ internal static class ForwardStates
 /// <param name="ConfirmedAt">When a read-back last showed it in place and pointing here.</param>
 /// <param name="Router">The router it was made on (<see cref="IgdDevice.Identity"/>). Null in records written before
 /// Trailhead kept it.</param>
+/// <param name="MovedFrom">The internal port the router may still send it to, while it is being moved to
+/// <paramref name="InternalPort"/> (Edge had to take another port). Written before the router is asked, so a mapping
+/// left on the old port is still known as ours, renewed into the new one, and released by Remove.</param>
 internal sealed record ForwardRecord(
     string Id,
     string Owner,
@@ -40,7 +43,8 @@ internal sealed record ForwardRecord(
     DateTimeOffset RecordedAt,
     DateTimeOffset? AddedAt,
     DateTimeOffset? ConfirmedAt,
-    string? Router = null);
+    string? Router = null,
+    int? MovedFrom = null);
 
 internal sealed class ForwardsFile
 {

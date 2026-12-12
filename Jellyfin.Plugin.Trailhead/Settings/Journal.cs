@@ -68,7 +68,7 @@ internal sealed class JournalUnavailableException : Exception
 }
 
 /// <summary>
-/// The undo journal (T11): <c>…/campground/trailhead/journal.json</c>. Every change Trailhead makes outside itself is
+/// The undo journal: <c>…/campground/trailhead/journal.json</c>. Every change Trailhead makes outside itself is
 /// recorded here, written and flushed to disk, <b>before</b> the change is made, so a crash between the two leaves an
 /// entry whose "before" still restores what the admin had.
 /// </summary>

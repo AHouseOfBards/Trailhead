@@ -53,19 +53,19 @@ test('a saved key and no name: the name step with the finished key as one line a
     assert.strictEqual(page.el('th-parent').value, 'freeddns.org');
 });
 
-test('a saved name: one finished line each, the status line, and Change name with the note about the old name', async (t) => {
+test('a saved name: one finished line each, the status line, and Change web address with the note about the old name', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(s.setupState({ DynuKey: 'Saved', Hostname: 'alex.freeddns.org', Renewal: { State: 'Ran', Outcome: 'UpToDate', At: '2026-11-16T10:00:00Z' } }))
     }));
     assert.ok(!shown(page, 'th-step-dynu') && !shown(page, 'th-step-name'));
     assert.ok(shown(page, 'th-done-key') && shown(page, 'th-done-name'));
-    assert.strictEqual(text(page, 'th-done-name-text'), 'Name: alex.freeddns.org');
+    assert.strictEqual(text(page, 'th-done-name-text'), 'Web address: alex.freeddns.org');
     assert.strictEqual(text(page, 'th-status'), 'Certificate is up to date. Checked at 2026-11-16T10:00:00Z.');
 
     await page.click('th-change-name');
     assert.ok(shown(page, 'th-step-name'));
     assert.ok(shown(page, 'th-rename-note'));
-    assert.strictEqual(text(page, 'th-heading-name'), 'Name');
+    assert.strictEqual(text(page, 'th-heading-name'), 'Your address');
     assert.ok(shown(page, 'th-name-cancel'));
 
     await page.click('th-name-cancel');
@@ -386,8 +386,8 @@ test('Claimed: the page shows the name and the status line', async (t) => {
     const page = await claimWith(t, s.ok({ Kind: 'Claimed', Name: 'alex.freeddns.org', Problem: null, Message: 'x', Alternatives: [], Setup: SETUP_NAMED }));
     assert.deepStrictEqual(posts(page, 'name/claim')[0].body, { Label: 'alex', Parent: 'freeddns.org' });
     assert.ok(!shown(page, 'th-step-name'));
-    assert.strictEqual(text(page, 'th-done-name-text'), 'Name: alex.freeddns.org');
-    assert.strictEqual(text(page, 'th-status'), 'Your name is alex.freeddns.org.');
+    assert.strictEqual(text(page, 'th-done-name-text'), 'Web address: alex.freeddns.org');
+    assert.strictEqual(text(page, 'th-status'), 'Your web address is alex.freeddns.org.');
     assert.strictEqual(text(page, 'th-notice'), en['name.kind.claimed']);
 });
 
@@ -472,7 +472,7 @@ test('DynuRefused: Copy writes the name to the clipboard, and selects it when th
     page.win.navigator.clipboard = { writeText: (v) => { written.push(v); return Promise.resolve(); } };
     await page.click('th-copy');
     assert.deepStrictEqual(written, ['alex.freeddns.org']);
-    assert.strictEqual(text(page, 'th-copy'), en['name.copied']);
+    assert.strictEqual(text(page, 'th-copy'), en['page.copied']);
 
     page.win.navigator.clipboard = { writeText: () => Promise.reject(new Error('denied')) };
     await page.click('th-copy');

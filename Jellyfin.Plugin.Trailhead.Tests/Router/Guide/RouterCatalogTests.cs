@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Router.Guide;
 
-/// <summary>RASA's routerguide tests, ported, plus the plugin's own rules (T46, sub-brands).</summary>
+/// <summary>RASA's routerguide tests, ported, plus the plugin's own rules (no automatic-port-opening advice, sub-brands).</summary>
 public class RouterCatalogTests
 {
     private static RouterCatalog Catalog => RouterCatalog.Embedded();
@@ -51,12 +51,12 @@ public class RouterCatalogTests
     [InlineData("upnpPath")]
     [InlineData("upnpSource")]
     [InlineData("UPnPPath")]
-    public void T46_a_field_for_turning_UPnP_on_is_refused(string field)
+    public void A_field_for_turning_UPnP_on_is_refused(string field)
         => Assert.Throws<InvalidDataException>(() => RouterCatalog.Load(
             "{\"acme\":{\"name\":\"Acme\",\"match\":{\"vendor\":[\"Acme\"]},\"path\":\"x\",\"source\":\"s\",\"" + field + "\":\"Advanced → UPnP\"},\"_default\":{\"name\":\"Your router\",\"path\":\"y\"}}"));
 
     [Fact]
-    public void T46_no_entry_says_anything_about_UPnP()
+    public void No_entry_says_anything_about_UPnP()
     {
         // The raw file too, so a field the loader doesn't know can't carry the advice past it.
         using var stream = typeof(RouterCatalog).Assembly.GetManifestResourceStream("Trailhead.routers.json");
@@ -144,7 +144,7 @@ public class RouterCatalogTests
     [InlineData("TP-LINK Technologies", "Deco M5")]
     public void A_Deco_gets_the_Deco_app_path_not_the_Archer_web_path(string vendor, string model)
     {
-        // 03 §3a: a sub-brand with different screens is matched on its model before its parent's vendor.
+        // A sub-brand with different screens is matched on its model before its parent's vendor.
         var e = Catalog.Match(new RouterIdentity(vendor, model, null, null));
         Assert.Equal("tplink-deco", e.Key);
         Assert.True(e.App);

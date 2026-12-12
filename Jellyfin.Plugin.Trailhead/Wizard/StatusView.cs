@@ -27,8 +27,11 @@ internal sealed class StatusInputs
 
     internal required Func<bool> JournalDamaged { get; init; }
 
-    /// <summary>What the "Needs attention" box needs besides setup's record (T51). Null: only setup's own items.</summary>
+    /// <summary>What the "Needs attention" box needs besides setup's record. Null: only setup's own items.</summary>
     internal Func<AttentionFacts>? Attention { get; init; }
+
+    /// <summary>An admin prompt for a firewall rule is up on the server's screen right now.</summary>
+    internal Func<bool>? FirewallPrompting { get; init; }
 
     internal TimeProvider Time { get; init; } = TimeProvider.System;
 
@@ -64,6 +67,8 @@ internal sealed record StatusView(
     Health.UpdateStatus? Update = null,
     bool OutsideCheckAllowed = true,
     bool UpdateCheckAllowed = true,
+    FirewallSteps? FirewallSteps = null,
+    bool FirewallPrompting = false,
     bool TestCertificates = false)
 {
     internal static StatusView From(StatusInputs inputs, SetupRunner runner, ILogger logger)
@@ -144,6 +149,8 @@ internal sealed record StatusView(
             attention.Update,
             config.OutsideCheckAllowed,
             config.UpdateCheckAllowed,
+            notes.GetValueOrDefault(NoteKeys.FirewallSteps) is { } steps ? Try(() => System.Text.Json.JsonSerializer.Deserialize<FirewallSteps>(steps)) : null,
+            inputs.FirewallPrompting is { } prompting && Try(prompting),
             !inputs.Ca.IsProduction);
     }
 }

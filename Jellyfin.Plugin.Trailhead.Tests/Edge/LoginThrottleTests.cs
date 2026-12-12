@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Edge;
 
-/// <summary>The login throttle (T7): failures slow down, nobody is locked out, other users on one address go free, a success clears.</summary>
+/// <summary>The login throttle: failures slow down, nobody is locked out, other users on one address go free, a success clears.</summary>
 public sealed class LoginThrottleTests
 {
     private static readonly IPAddress Home = IPAddress.Parse("198.51.100.7");

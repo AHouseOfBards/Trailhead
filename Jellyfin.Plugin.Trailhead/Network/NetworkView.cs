@@ -57,7 +57,7 @@ internal sealed class SystemNetworkView : INetworkView
 }
 
 /// <summary>
-/// Which of this machine's addresses a router forward should point at (A4, #26): the one on the router's own subnet.
+/// Which of this machine's addresses a router forward should point at: the one on the router's own subnet.
 /// RASA first asked the routing table for "the address that reaches the internet", which is the VPN's address
 /// whenever a VPN is up (a real report: setup done with a VPN on pointed the forward at the tunnel). Hyper-V's and
 /// WSL's vEthernet adapters and Docker's bridges have the same problem on a smaller scale.

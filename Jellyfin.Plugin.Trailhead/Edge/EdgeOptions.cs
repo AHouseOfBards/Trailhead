@@ -3,17 +3,17 @@ using System.Net;
 namespace Jellyfin.Plugin.Trailhead.Edge;
 
 /// <summary>
-/// How Edge listens and checks. The defaults are the design's (03 §3b, plan-finish choice 6); a test changes them
+/// How Edge listens and checks. The defaults are the design's; a test changes them
 /// through the internal constructor of <see cref="EdgeService"/> only, so an admin can't.
 /// </summary>
 internal sealed class EdgeOptions
 {
-    /// <summary>The ports Edge may use, best first. 8443 is the one the router maps outside 443 to (T16).</summary>
+    /// <summary>The ports Edge may use, best first. 8443 is the one the router maps outside 443 to.</summary>
     internal static readonly IReadOnlyList<int> DefaultPorts = new[] { 8443, 8444, 9443, 10443, 18443 };
 
     internal IReadOnlyList<int> Ports { get; init; } = DefaultPorts;
 
-    /// <summary>Also listened on when the system allows it (T36). Null: no extra port.</summary>
+    /// <summary>Also listened on when the system allows it. Null: no extra port.</summary>
     internal int? ExtraPort { get; init; } = 443;
 
     /// <summary>
@@ -41,7 +41,7 @@ internal sealed class EdgeOptions
 
     /// <summary>
     /// YARP's idle timeout. Its default is 100 s, which would cut a paused stream; there is no overall timeout at all,
-    /// because Jellyfin has none (03 §2, Edge row).
+    /// because Jellyfin has none.
     /// </summary>
     internal TimeSpan ActivityTimeout { get; init; } = TimeSpan.FromHours(24);
 

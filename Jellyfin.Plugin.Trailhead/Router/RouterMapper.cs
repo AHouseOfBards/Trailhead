@@ -8,10 +8,10 @@ internal enum MapOutcome
     /// <summary>Mapped and read back, permanent.</summary>
     Mapped,
 
-    /// <summary>Mapped and read back, with a lease the lease task keeps renewing. The page says so (T38).</summary>
+    /// <summary>Mapped and read back, with a lease the lease task keeps renewing. The page says so.</summary>
     MappedWithLease,
 
-    /// <summary>The router couldn't map 443 to the internal port, so external = internal was mapped instead (T16, A2).</summary>
+    /// <summary>The router couldn't map 443 to the internal port, so external = internal was mapped instead.</summary>
     Remapped,
 
     /// <summary>The port goes to another device, and the fallback was taken too or isn't allowed. Never taken over.</summary>
@@ -101,9 +101,9 @@ internal sealed record RouterTarget(IgdDevice Device, IPAddress? LanAddress);
 /// recorded after, and an interrupted run left a mapping nothing knew about.</item>
 /// <item>The read-back decides the result. RASA reported "mapped" from the request when the read-back failed.</item>
 /// <item>Remapping to 8443 (724, or 443 taken) returns the port actually mapped, and the record holds it: there is one
-/// place the external port lives (RASA B1 changed one copy and not the other).</item>
+/// place the external port lives (RASA changed one copy and not the other).</item>
 /// </list>
-/// Every operation holds the one router lock (T26), shared by the wizard, the task and later ports.v1.
+/// Every operation holds the one router lock, shared by the wizard, the task and later ports.v1.
 /// </summary>
 internal sealed class RouterMapper
 {
@@ -200,7 +200,11 @@ internal sealed class RouterMapper
     /// made on. A forward still to close is only released. With nothing recorded it does nothing at all, not even a
     /// search.
     /// </summary>
-    internal async Task<IReadOnlyList<ForwardReport>> RenewAsync(CancellationToken ct)
+    /// <param name="edgePort">
+    /// The port Edge listens on now, from the port table. Trailhead's own forwards follow it: Edge may have had to
+    /// take another port at start, and a forward left on the old one sends every visitor to whatever holds it now.
+    /// </param>
+    internal async Task<IReadOnlyList<ForwardReport>> RenewAsync(CancellationToken ct, int? edgePort = null)
     {
         if (_store.Load().Count == 0)
         {
@@ -234,6 +238,10 @@ internal sealed class RouterMapper
                     // Remove (or a revoke) asked for it to go and the router didn't finish. Renewing it would keep a
                     // port open that nothing listens behind any more, and that the next program on it would inherit.
                     reports.Add(await ReleaseOneAsync(target, record, ct).ConfigureAwait(false));
+                }
+                else if (edgePort is { } port && record.Owner == TrailheadOwner && (record.InternalPort != port || record.MovedFrom is not null))
+                {
+                    reports.Add(await FollowEdgeAsync(target, record, port, ct).ConfigureAwait(false));
                 }
                 else
                 {
@@ -274,7 +282,7 @@ internal sealed class RouterMapper
             }
 
             // Marked first, whether or not the router answers: a Remove whose router step fails must not leave a
-            // record the lease task goes on renewing (security review 1 #4, M6 #5).
+            // record the lease task goes on renewing.
             for (var i = 0; i < records.Count; i++)
             {
                 if (records[i].State != ForwardStates.Closing)
@@ -306,7 +314,7 @@ internal sealed class RouterMapper
     }
 
     /// <summary>
-    /// The router's forwards of Jellyfin's own ports to this machine (T51), read only. Null when no router answered.
+    /// The router's forwards of Jellyfin's own ports to this machine, read only. Null when no router answered.
     /// </summary>
     internal async Task<IReadOnlyList<PortMapping>?> FindOldForwardsAsync(CancellationToken ct)
     {
@@ -328,7 +336,7 @@ internal sealed class RouterMapper
     }
 
     /// <summary>
-    /// "Close these" (T51): deletes exactly the listed forwards of Jellyfin's own ports, each only if it still points at
+    /// "Close these": deletes exactly the listed forwards of Jellyfin's own ports, each only if it still points at
     /// this machine's address on the router's subnet and isn't one of Trailhead's own. The one place Trailhead deletes a
     /// forward it didn't make, and only on the admin's press. Each is read back after.
     /// </summary>
@@ -451,8 +459,8 @@ internal sealed class RouterMapper
                     return new MapResult(MapOutcome.AlreadyForwarded, Granted: existing);
                 }
 
-                // Ours and in place: a repeated step (T39 Continue) keeps it rather than adding a second time.
-                var kept = record with { State = ForwardStates.Active, InternalClient = lan, InternalPort = internalPort, LeaseSeconds = existing.LeaseSeconds, AddedAt = record.AddedAt ?? Now, ConfirmedAt = Now, Router = router };
+                // Ours and in place: a repeated step (Continue after an interruption) keeps it rather than adding a second time.
+                var kept = record with { State = ForwardStates.Active, InternalClient = lan, InternalPort = internalPort, LeaseSeconds = existing.LeaseSeconds, AddedAt = record.AddedAt ?? Now, ConfirmedAt = Now, Router = router, MovedFrom = null };
                 _store.Put(kept);
                 return new MapResult(existing.Permanent ? MapOutcome.Mapped : MapOutcome.MappedWithLease, kept, existing);
             }
@@ -514,7 +522,7 @@ internal sealed class RouterMapper
         {
             // The router said OK but its read shows nothing. A router whose single-entry read is broken (714, or fields
             // under names we don't know) may still have made it, and dropping the record then left a forward nothing
-            // knew about (security review 1 #6). So it is deleted first; if the delete doesn't go through, the record
+            // knew about. So it is deleted first; if the delete doesn't go through, the record
             // stays as still to close, released later and never renewed.
             if (await TryDeleteAsync(client, external, protocol, ct).ConfigureAwait(false))
             {
@@ -575,6 +583,25 @@ internal sealed class RouterMapper
         return (null, last);
     }
 
+    /// <summary>
+    /// Points one of Trailhead's forwards at Edge's new port: same router, same outside port. The record says both
+    /// ports before the router is asked (<see cref="ForwardRecord.MovedFrom"/>), then the renewal below finds the old
+    /// mapping ours, deletes it, adds the new one and reads it back. Not done is a fault at once, not after the grace:
+    /// nobody outside reaches Jellyfin until it is.
+    /// </summary>
+    private async Task<ForwardReport> FollowEdgeAsync(RouterTarget target, ForwardRecord record, int port, CancellationToken ct)
+    {
+        if (record.InternalPort != port)
+        {
+            _logger.LogInformation("Trailhead's listener is on port {Port} now, so the router forward of outside port {External} is moving to it.", port, record.ExternalPort);
+            record = record with { MovedFrom = record.MovedFrom ?? record.InternalPort, InternalPort = port };
+            _store.Put(record);
+        }
+
+        var report = await RenewOneAsync(target, record, ct).ConfigureAwait(false);
+        return report.Record.MovedFrom is null ? report : report with { Fault = true };
+    }
+
     private async Task<ForwardReport> RenewOneAsync(RouterTarget target, ForwardRecord record, CancellationToken ct)
     {
         if (target.LanAddress is null)
@@ -626,7 +653,7 @@ internal sealed class RouterMapper
                 return await ReaddAsync(client, record with { InternalClient = lan }, ForwardOutcome.Renewed, ct).ConfigureAwait(false);
             }
 
-            var fine = record with { State = ForwardStates.Active, InternalClient = lan, ConfirmedAt = Now };
+            var fine = record with { State = ForwardStates.Active, InternalClient = lan, ConfirmedAt = Now, MovedFrom = null };
             _store.Put(fine);
             return new ForwardReport(fine, ForwardOutcome.Ok, false, Seen: existing);
         }
@@ -678,7 +705,7 @@ internal sealed class RouterMapper
             return new ForwardReport(noted, ForwardOutcome.Failed, PastGrace(record), Seen: readBack);
         }
 
-        var renewed = record with { State = ForwardStates.Active, LeaseSeconds = readBack.LeaseSeconds, AddedAt = Now, ConfirmedAt = Now };
+        var renewed = record with { State = ForwardStates.Active, LeaseSeconds = readBack.LeaseSeconds, AddedAt = Now, ConfirmedAt = Now, MovedFrom = null };
         _store.Put(renewed);
         if (success == ForwardOutcome.Renewed)
         {
@@ -697,7 +724,7 @@ internal sealed class RouterMapper
         if (IsOtherRouter(record, target))
         {
             // Another device answered. Its table says nothing about the router that holds this forward, so the record
-            // stays rather than being dropped as "already gone" (security review 1 #3, scenario A).
+            // stays rather than being dropped as "already gone".
             return OtherRouter(record);
         }
 
@@ -785,7 +812,7 @@ internal sealed class RouterMapper
     /// description (or none: some routers don't keep one). Anything else is left alone.
     /// </summary>
     private static bool IsOurs(PortMapping seen, ForwardRecord record)
-        => seen.PointsAt(record.InternalClient) && seen.InternalPort == record.InternalPort
+        => seen.PointsAt(record.InternalClient) && (seen.InternalPort == record.InternalPort || seen.InternalPort == record.MovedFrom)
            && (seen.Description.Length == 0 || string.Equals(seen.Description, IgdClient.Description, StringComparison.OrdinalIgnoreCase));
 
     // The smaller of what the router says is left and what our own clock says: some routers report the lease they

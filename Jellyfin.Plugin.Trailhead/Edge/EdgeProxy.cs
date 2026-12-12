@@ -177,7 +177,7 @@ internal sealed class EdgeProxy : IAsyncDisposable
             var error = await _forwarder.SendAsync(ctx, _prefix, _invoker, _config, _transformer).ConfigureAwait(false);
 
             // Once Jellyfin's answer has started back, Jellyfin has decided, whatever went wrong copying it after. A
-            // client that hung up mid-body used to make a refused try count as neither (security review 1, #8).
+            // client that hung up mid-body used to make a refused try count as neither.
             ticket?.Finish(error == ForwarderError.None || ctx.Response.HasStarted ? SignInRoutes.Outcome(ctx.Response.StatusCode) : SignInOutcome.Neither);
             ticket = null;
             if (error != ForwarderError.None && error is not (ForwarderError.RequestCanceled or ForwarderError.RequestBodyCanceled or ForwarderError.ResponseBodyCanceled or ForwarderError.UpgradeRequestCanceled or ForwarderError.UpgradeResponseCanceled))
@@ -236,7 +236,7 @@ internal sealed class EdgeProxy : IAsyncDisposable
 
     // A body naming the user more than once. Not "the last one, as MVC's binder takes": that ties the key to how
     // Jellyfin's JSON options treat duplicates, and taking the first let decoys give every try a fresh key while
-    // Jellyfin checked the real name (security review 1, #7). No client sends two, so they all share one key.
+    // Jellyfin checked the real name. No client sends two, so they all share one key.
     internal const string AmbiguousName = "#ambiguous";
 
     // The user name in an AuthenticateByName body ({"Username": ..., "Pw": ...}, read case-insensitively as Jellyfin

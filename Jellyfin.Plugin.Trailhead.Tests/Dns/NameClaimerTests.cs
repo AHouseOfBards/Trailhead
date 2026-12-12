@@ -108,7 +108,7 @@ public sealed class NameClaimerTests : IAsyncLifetime
     [Fact]
     public async Task A_501_Argument_answer_is_DynuRefused_not_Taken()
     {
-        // What the live account gave for random names on two parents (research/dynu-live-check.md).
+        // What the live account gave for random names on two parents (from a live check).
         _dynu.EnqueueCreate(new FakeDynuCanned(200, FakeDynu.Envelope(501, "Argument Exception", "Invalid.")));
 
         var result = await Claim("mymedia", "freeddns.org");

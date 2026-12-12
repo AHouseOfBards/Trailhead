@@ -158,7 +158,7 @@ public sealed class CertificateServices : IDisposable
     }
 
     /// <summary>
-    /// Raised after a renewal stored a new certificate, so Edge can serve it (03 §3b, swap safely). A listener that
+    /// Raised after a renewal stored a new certificate, so Edge can serve it without dropping connections. A listener that
     /// throws is logged and ignored: the certificate is stored either way.
     /// </summary>
     internal event Action? CertificateIssued;

@@ -9,7 +9,7 @@ namespace Jellyfin.Plugin.Trailhead.Edge;
 /// What marks a request as Edge's for this start of Jellyfin: the marker Edge stamps on what it forwards, the token
 /// its own self-test carries, and the address it forwards from. Both secrets are made once per copy of this service,
 /// so an in-process restart makes new ones. They stay in this process: never in a response, a log, the page or a
-/// support bundle (03 §8).
+/// support bundle.
 /// </summary>
 public sealed class EdgeIdentity
 {

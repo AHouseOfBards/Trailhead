@@ -73,7 +73,7 @@ dns=$1; api=$2; acme=$3; mgmt=$4; acme_nonce=$5; mgmt_nonce=$6
 
 certs=$(native "$cache/certs")
 
-# The same shape as Pebble's test/config/pebble-config.json, with an RSA issuer (the plugin's key is RSA, T34) and
+# The same shape as Pebble's test/config/pebble-config.json, with an RSA issuer (the plugin's key is RSA) and
 # its own ports. dns-01 never uses httpPort or tlsPort.
 writeconf() {
     printf '{"pebble":{"listenAddress":"127.0.0.1:%s","managementListenAddress":"127.0.0.1:%s",' "$2" "$3"

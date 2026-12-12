@@ -16,7 +16,7 @@ namespace Jellyfin.Plugin.Trailhead.Edge;
 /// One Kestrel, on one port, serving TLS with the certificate in the slot and handing every request to the shared
 /// pipeline. Built on <c>WebApplication.CreateEmptyBuilder</c> with a lifetime that does nothing: the default builders
 /// hook Ctrl+C, SIGTERM and ProcessExit and read environment variables and appsettings.json, all of which belong to
-/// Jellyfin (spike T-S1 point 4). Kestrel keeps its defaults, as Jellyfin's does (it sets no limits of its own).
+/// Jellyfin. Kestrel keeps its defaults, as Jellyfin's does (it sets no limits of its own).
 /// </summary>
 internal sealed class EdgeListener : IAsyncDisposable
 {
@@ -34,7 +34,7 @@ internal sealed class EdgeListener : IAsyncDisposable
     /// Whether the port can be bound now, by binding it for a moment. On Windows exclusively: a plain bind to the
     /// wildcard succeeds next to another program's bind on one address, and that program would then get the
     /// connections to that address. Asked before Kestrel is, so a port in use is one quiet answer, not the inner host's
-    /// "Hosting failed to start" with a stack trace (spike point 6).
+    /// "Hosting failed to start" with a stack trace.
     /// </summary>
     internal static bool CanBind(IPAddress? address, int port)
     {
@@ -46,7 +46,7 @@ internal sealed class EdgeListener : IAsyncDisposable
                 socket.ExclusiveAddressUse = true;
             }
 
-            socket.Bind(new IPEndPoint(address ?? (socket.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any), port));
+            socket.Bind(new IPEndPoint(Network.BindAddresses.Seen(address ?? Network.BindAddresses.Wildcard(socket.AddressFamily)), port));
             return true;
         }
         catch (SocketException)
@@ -77,7 +77,7 @@ internal sealed class EdgeListener : IAsyncDisposable
 
             void Tls(ListenOptions listen)
             {
-                // HTTP/3 stays off: it needs msquic and a forwarded UDP port (CleanStream, #17).
+                // HTTP/3 stays off: it needs msquic and a forwarded UDP port.
                 listen.Protocols = HttpProtocols.Http1AndHttp2;
                 listen.UseHttps(new TlsHandshakeCallbackOptions
                 {
@@ -97,14 +97,15 @@ internal sealed class EdgeListener : IAsyncDisposable
                 listen.Use(ConnectionNames.Middleware);
             }
 
-            if (address is null)
+            if (address is null && !Network.BindAddresses.LoopbackOnly)
             {
                 // [::] in dual mode, which takes IPv4 too, or 0.0.0.0 when the system has no IPv6.
+                Network.BindAddresses.Seen(IPAddress.IPv6Any);
                 k.ListenAnyIP(port, Tls);
             }
             else
             {
-                k.Listen(address, port, Tls);
+                k.Listen(Network.BindAddresses.Seen(address ?? IPAddress.Loopback), port, Tls);
             }
         });
 

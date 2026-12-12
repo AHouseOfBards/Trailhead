@@ -57,7 +57,7 @@ public sealed class SetupRunnerTests
 
     [Theory]
     [MemberData(nameof(Steps))]
-    public async Task T39_interrupted_after_any_step_and_started_again_ends_exactly_as_an_uninterrupted_run(string stepName)
+    public async Task Interrupted_after_any_step_and_started_again_ends_exactly_as_an_uninterrupted_run(string stepName)
     {
         await using var clean = await ProvenRig();
         await clean.RunThroughAsync();
@@ -105,6 +105,21 @@ public sealed class SetupRunnerTests
         Assert.Equal(0, rig.Restart.Count);
         Assert.Empty(rig.Network.Journal.Entries());
         Assert.Empty(rig.Router.Igd.Calls);
+        Assert.Equal(before, File.ReadAllText(rig.Network.Config.NetworkFile));
+    }
+
+    [Fact]
+    public async Task When_the_listener_cannot_start_setup_stops_with_its_reason_before_any_setting_or_restart()
+    {
+        await using var rig = await ProvenRig();
+        rig.EdgeFails = true;
+        var before = File.ReadAllText(rig.Network.Config.NetworkFile);
+
+        var snap = await rig.RunThroughAsync();
+
+        Assert.Equal(EndStates.Stopped, snap.Outcome?.State);
+        Assert.Equal(StopReasons.NoEdgePort + ":no_free_port", snap.Outcome?.Reason);
+        Assert.Equal(0, rig.Restart.Count);
         Assert.Equal(before, File.ReadAllText(rig.Network.Config.NetworkFile));
     }
 
@@ -429,7 +444,7 @@ public sealed class SetupRunnerTests
 
         Assert.Equal(new[] { "192.168.1.0/24" }, rig.Network.Config.ReadFile().LocalNetworkSubnets);
 
-        // T14: from a bridge the router can't be asked; the admin publishes the port.
+        // From a bridge the router can't be asked; the admin publishes the port.
         Assert.Empty(rig.Router.Igd.Calls);
         Assert.Equal("docker", rig.Progress.ReadNotes()[NoteKeys.Router]);
         Assert.Equal(EndStates.Working, snap.Outcome?.State);

@@ -68,9 +68,9 @@ internal sealed class EdgeEnvironment
 }
 
 /// <summary>
-/// Owns Edge (03 §2, T2): the TLS listener in front of Jellyfin. It starts on <c>ApplicationStarted</c>, never in
+/// Owns Edge: the TLS listener in front of Jellyfin. It starts on <c>ApplicationStarted</c>, never in
 /// <see cref="StartAsync"/> (a plugin's hosted services start before Jellyfin's own Kestrel, and an exception there could
-/// take the start down, spike point 5), and only once setup has a name and a certificate. On
+/// take the start down), and only once setup has a name and a certificate. On
 /// <c>ApplicationStopping</c> it stops and is awaited, so the ports are free before an in-process restart's new copy
 /// binds (Jellyfin.Server/Program.cs loops StartServer, v12.4). Every step fails open: Jellyfin runs on whatever
 /// happens here, and nothing here ever touches Jellyfin's own port.
@@ -248,10 +248,21 @@ public sealed class EdgeService : IHostedService, IDisposable
 
     private async Task StartCoreAsync(CancellationToken ct)
     {
-        if (_running is not null)
+        if (_running is { } current)
         {
-            ReloadCertificate();
-            return;
+            if (MovedForwarding(current) is not { } moved)
+            {
+                ReloadCertificate();
+                return;
+            }
+
+            // Jellyfin now listens at another address (a bind address whose LAN address DHCP changed). The proxy and
+            // the self-test were built for the old one, so the gate said forwarding_changed until Jellyfin restarted.
+            // Edge is rebuilt on its own port instead; Jellyfin's port is never touched.
+            _logger.LogInformation("Jellyfin's address for Trailhead's listener changed to {Address}, so the listener is starting again", moved);
+            _running = null;
+            _identity.Stopped();
+            await current.DisposeAsync().ConfigureAwait(false);
         }
 
         var env = _environment();
@@ -265,7 +276,7 @@ public sealed class EdgeService : IHostedService, IDisposable
 
         if (config.KeepMyProxy)
         {
-            // The admin's own reverse proxy does Edge's job (T31). A second listener would only be one more open port.
+            // The admin's own reverse proxy does Edge's job. A second listener would only be one more open port.
             _notRunning = EdgeNotRunning.ProxyKept;
             return;
         }
@@ -335,7 +346,7 @@ public sealed class EdgeService : IHostedService, IDisposable
                 extra = await EdgeListener.TryStartAsync(_options.ListenAddress, port443, proxy.HandleAsync, _slot, edgeLoggers, ct).ConfigureAwait(false);
                 if (extra is null && !_extraLogged)
                 {
-                    // Normal on Linux without the capability, and wherever something else has 443 (T36).
+                    // Normal on Linux without the capability, and wherever something else has 443.
                     _extraLogged = true;
                     _logger.LogInformation("Trailhead's listener couldn't use port {Port} here, so it listens on {Main} only", port443, main.Port);
                 }
@@ -457,6 +468,12 @@ public sealed class EdgeService : IHostedService, IDisposable
 
         if (forwardingNow is null || !forwardingNow.Equals(running.Forwarding))
         {
+            if (forwardingNow is not null)
+            {
+                // A new address Edge can use: rebuilt outside this loop, since stopping the old copy waits for it.
+                RestartForNewForwarding(running);
+            }
+
             return new GateState(false, GateReasons.ForwardingChanged, now);
         }
 
@@ -512,8 +529,36 @@ public sealed class EdgeService : IHostedService, IDisposable
 
     private void OnCertificateIssued() => _ = Task.Run(() => EnsureStartedAsync(CancellationToken.None));
 
+    /// <summary>The rebuild a changed forwarding address kicked off, for tests to wait on.</summary>
+    internal Task RestartTask => Volatile.Read(ref _restartTask) ?? Task.CompletedTask;
+
+    private Task? _restartTask;
+
+    private void RestartForNewForwarding(Running running)
+    {
+        if (running.AskRestartOnce())
+        {
+            Volatile.Write(ref _restartTask, Task.Run(() => EnsureStartedAsync(CancellationToken.None)));
+        }
+    }
+
+    // The address Jellyfin gives now, when it is a real one and not the one Edge was built for. Null (unknown, or an
+    // error) keeps Edge as it is, closed: stopping it over a blip would only add a restart.
+    private IPAddress? MovedForwarding(Running running)
+    {
+        try
+        {
+            var now = _environment().Forwarding();
+            return now is not null && !now.Equals(running.Forwarding) ? now : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
-    /// Remove's stop (T11): closes Edge for the rest of this start and gives its port back. A start after this (a
+    /// Remove's stop: closes Edge for the rest of this start and gives its port back. A start after this (a
     /// renewal's event) finds the stop token cancelled and stays off; the restart that follows Remove finds no name.
     /// </summary>
     internal async Task StopForRemoveAsync()
@@ -553,7 +598,7 @@ public sealed class EdgeService : IHostedService, IDisposable
 
     private Task<HttpsProvisionResult> ProvisionAsync(HttpsProvisionRequest request, CancellationToken ct)
     {
-        // Setup opens a port on the router, so it is never run unattended (03 §6): the admin is sent to the page.
+        // Setup opens a port on the router, so it is never run unattended: the admin is sent to the page.
         string basePath;
         try
         {
@@ -655,6 +700,11 @@ public sealed class EdgeService : IHostedService, IDisposable
         internal EdgeEnvironment Environment { get; }
 
         internal Task? Loop { get; set; }
+
+        private int _restartAsked;
+
+        /// <summary>True the first time only: a rebuild for a new forwarding address is asked for once per copy.</summary>
+        internal bool AskRestartOnce() => Interlocked.Exchange(ref _restartAsked, 1) == 0;
 
         public async ValueTask DisposeAsync()
         {

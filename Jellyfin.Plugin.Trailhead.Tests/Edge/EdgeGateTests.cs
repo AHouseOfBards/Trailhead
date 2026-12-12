@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Edge;
 
-/// <summary>The gate (T29): Edge forwards nothing for anyone but its own self-test until trust and the self-test pass.</summary>
+/// <summary>The gate: Edge forwards nothing for anyone but its own self-test until trust and the self-test pass.</summary>
 [Collection(RegistryCollection.Name)]
 public sealed class EdgeGateTests : IAsyncLifetime
 {
@@ -115,7 +115,7 @@ public sealed class EdgeGateTests : IAsyncLifetime
     [Fact]
     public async Task Known_proxies_written_while_Jellyfin_runs_dont_open_the_gate_until_a_restart()
     {
-        // Bonfire's test (03 §7 T-S1 item 5). The saved setting says "trusted" from the moment it is written; a gate that
+        // Bonfire's test: the saved setting says "trusted" from the moment it is written; a gate that
         // read it would open here, while Jellyfin still sees Edge's address for every client.
         var rig = await Rig(Array.Empty<string>());
         var saved = new List<string>();
@@ -164,6 +164,68 @@ public sealed class EdgeGateTests : IAsyncLifetime
         var after = await edge.CheckGateAsync(CancellationToken.None);
 
         Assert.False(after.IsOpen);
+        Assert.Equal(GateReasons.ForwardingChanged, after.Reason);
+
+        // Rebuilt for the new address, which Jellyfin doesn't trust: still shut, for that reason now.
+        await edge.RestartTask;
+        var rebuilt = await edge.CheckGateAsync(CancellationToken.None);
+        Assert.False(rebuilt.IsOpen);
+        Assert.Equal(GateReasons.NotTrusted, rebuilt.Reason);
+        await AssertRefusedAsync(rig);
+    }
+
+    [Fact]
+    public async Task A_forwarding_address_that_changes_while_Edge_runs_rebuilds_it_and_the_gate_opens_without_a_Jellyfin_restart()
+    {
+        // Edge started while Jellyfin's address was another one (DHCP had not settled); now it is the one Jellyfin
+        // listens on and trusts. Before, running.Forwarding stayed the old one and the gate said forwarding_changed
+        // until Jellyfin restarted.
+        var rig = await Rig();
+        rig.Forwarding = IPAddress.Parse("127.0.0.9");
+        var edge = await rig.StartEdgeAsync();
+        var port = edge.Port;
+        Assert.False(edge.Gate.IsOpen);
+
+        rig.Forwarding = IPAddress.Loopback;
+        var seen = await edge.CheckGateAsync(CancellationToken.None);
+        Assert.Equal(GateReasons.ForwardingChanged, seen.Reason);
+        await edge.RestartTask;
+        var after = await edge.CheckGateAsync(CancellationToken.None);
+
+        Assert.True(after.IsOpen, after.Reason);
+        Assert.Equal(port, edge.Port);
+        using var client = rig.Client();
+        using var response = await client.Http.GetAsync("echo");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Healths_repair_through_EnsureStarted_also_picks_up_a_new_forwarding_address()
+    {
+        var rig = await Rig();
+        rig.Forwarding = IPAddress.Parse("127.0.0.9");
+        var edge = await rig.StartEdgeAsync();
+        Assert.False(edge.Gate.IsOpen);
+
+        rig.Forwarding = IPAddress.Loopback;
+        await edge.EnsureStartedAsync(CancellationToken.None);
+        var after = await edge.CheckGateAsync(CancellationToken.None);
+
+        Assert.True(after.IsOpen, after.Reason);
+    }
+
+    [Fact]
+    public async Task A_forwarding_address_that_cannot_be_read_keeps_Edge_running_and_shut()
+    {
+        var rig = await Rig();
+        var edge = await rig.StartEdgeAsync();
+        Assert.True(edge.Gate.IsOpen, edge.Gate.Reason);
+
+        rig.Forwarding = null;
+        await edge.EnsureStartedAsync(CancellationToken.None);
+        var after = await edge.CheckGateAsync(CancellationToken.None);
+
+        Assert.True(edge.IsRunning);
         Assert.Equal(GateReasons.ForwardingChanged, after.Reason);
         await AssertRefusedAsync(rig);
     }

@@ -19,7 +19,7 @@ public sealed class PortHolderTests
     [Fact]
     public void A_port_this_process_listens_on_is_busy_and_names_this_process()
     {
-        using var listener = new TcpListener(IPAddress.Any, 0);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
 

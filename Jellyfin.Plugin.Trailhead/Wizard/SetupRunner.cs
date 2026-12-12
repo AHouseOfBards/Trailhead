@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Trailhead.Wizard;
 
-/// <summary>Something live on the server, shown before the restart (03 §3 step 6). Never waited for.</summary>
+/// <summary>Something live on the server, shown before the restart. Never waited for.</summary>
 /// <param name="Kind">"playback" for Jellyfin playback, else the activity's kind ("background" is safe to restart).</param>
 internal sealed record LiveItem(string Kind, string? Who, string? What, string? Source, bool SafeToRestart);
 
@@ -63,12 +63,15 @@ internal static class NoteKeys
     internal const string Router = "router";
     internal const string Firewall = "firewall";
     internal const string FirewallCommand = "firewall_command";
+
+    /// <summary>The click-by-click steps for the setup rule, as JSON, when neither Trailhead nor the admin prompt could add it.</summary>
+    internal const string FirewallSteps = "firewall_steps";
     internal const string IspPort = "isp_port";
 
-    /// <summary>The id of the 10443 forward mapped for a phone-test retry (T33), while that retry is open.</summary>
+    /// <summary>The id of the 10443 forward mapped for a phone-test retry, while that retry is open.</summary>
     internal const string IspTrial = "isp_trial";
 
-    /// <summary>What "Allow Trailhead on this network" did (T47): a <see cref="FirewallOutcome"/> by name.</summary>
+    /// <summary>What "Allow Trailhead on this network" did: a <see cref="FirewallOutcome"/> by name.</summary>
     internal const string PublicFirewall = "public_firewall";
 }
 
@@ -111,7 +114,7 @@ internal sealed record RunnerSnapshot(
     CertificateProgress? Certificate,
     IReadOnlyList<LiveItem>? Live);
 
-/// <summary>The certificate step's progress (03 §3 step 10: a two-minute wait mustn't look like a hang).</summary>
+/// <summary>The certificate step's progress (a two-minute wait mustn't look like a hang).</summary>
 internal sealed record CertificateProgress(DateTimeOffset StartedAt, int ElapsedSeconds, DnsWaitRound? Nameservers);
 
 /// <summary>
@@ -138,6 +141,11 @@ internal sealed class RunnerEnvironment
     internal required Func<CancellationToken, Task<RenewalReport>> RenewCertificate { get; init; }
 
     internal required Func<CancellationToken, Task> StartEdge { get; init; }
+
+    /// <summary>Whether Edge is serving after <see cref="StartEdge"/>, and why not. Null: not known (tests that don't care).</summary>
+    internal Func<bool>? EdgeRunning { get; init; }
+
+    internal Func<string?>? EdgeNotRunning { get; init; }
 
     internal required Func<int?> EdgePort { get; init; }
 
@@ -176,20 +184,20 @@ internal sealed class RunnerEnvironment
     /// <summary>How long "Jellyfin restarts now" and the live list stay on the page before the restart.</summary>
     internal TimeSpan RestartNotice { get; init; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>For the T39 test: called after each step is recorded; a throw there is an interruption.</summary>
+    /// <summary>For the interruption test: called after each step is recorded; a throw there is an interruption.</summary>
     internal Action<SetupStep>? AfterStep { get; init; }
 }
 
 /// <summary>
-/// Runs setup after the name (03 §3 steps 1 and 4–8), one step at a time, each idempotent, recording each in
-/// <see cref="SetupProgress"/> before the next starts (T39). One run at a time: a second caller gets the running one's
+/// Runs setup after the name, one step at a time, each idempotent, recording each in
+/// <see cref="SetupProgress"/> before the next starts. One run at a time: a second caller gets the running one's
 /// state. It never throws to its caller and never leaves an exception on a task (fail open): any error stops setup
 /// with a reason, and Jellyfin runs on.
 /// </summary>
 /// <remarks>
-/// The order is the safety. The router forward is asked for only after the gate has passed (Bonfire, #17), and the gate
+/// The order is the safety. The router forward is asked for only after the gate has passed, and the gate
 /// only passes once Known proxies is in effect after the restart, so a half-finished setup never opens Edge to the
-/// outside. "Done" needs proof (B4): the outside check's token or a phone test from outside, else "works at home".
+/// outside. "Done" needs proof: the outside check's token or a phone test from outside, else "works at home".
 /// </remarks>
 internal sealed class SetupRunner : IDisposable
 {
@@ -420,7 +428,7 @@ internal sealed class SetupRunner : IDisposable
             case SetupStep.OutsideCheck:
                 if (keep)
                 {
-                    // T31: the admin's proxy is theirs to open. Trailhead claims nothing about it.
+                    // The admin's proxy is theirs to open. Trailhead claims nothing about it.
                     _env.Progress.MarkDone(SetupStep.OutsideCheck);
                     Finish(EndStates.ProxyKept, null);
                     return false;
@@ -451,8 +459,8 @@ internal sealed class SetupRunner : IDisposable
         var facts = SetupCheck.Build(probe, _env.CheckInputs, _env.Time.GetUtcNow(), _logger);
         _env.Progress.SaveCheck(facts);
 
-        // T5 and T37: behind CGNAT only an IPv6 path could work, and none can be proven yet (no outside IPv6 test,
-        // plan-finish choice 2). So setup stops with the guidance and claims nothing more.
+        // Behind CGNAT only an IPv6 path could work, and none can be proven yet (no outside IPv6 test yet),
+        // so setup stops with the guidance and claims nothing more.
         if (facts.IsCgnat)
         {
             _logger.LogInformation("Trailhead stopped setup: this server is behind carrier-grade NAT, so nothing outside can reach it.");
@@ -491,8 +499,15 @@ internal sealed class SetupRunner : IDisposable
 
         if (!keep)
         {
-            // Edge starts with the certificate and still turns outside traffic away: the gate is shut (§2b).
+            // Edge starts with the certificate and still turns outside traffic away: the gate is shut.
             await _env.StartEdge(ct).ConfigureAwait(false);
+            if (!EdgeIsRunning())
+            {
+                // Stopped here, before Jellyfin's settings are written and Jellyfin restarts: going on cost a restart
+                // that cut playback and then three minutes of "checking" that never named the real reason.
+                Stop(StopReasons.NoEdgePort, EdgeReason());
+                return false;
+            }
         }
 
         _env.Progress.MarkDone(SetupStep.Certificate);
@@ -511,7 +526,7 @@ internal sealed class SetupRunner : IDisposable
         {
             if (answers.Proxy == ProxyChoices.Trust && ConfirmedProxy(facts, answers) is { } proxy)
             {
-                // T40: the one Jellyfin setting Keep my proxy may change, and only the address the admin confirmed.
+                // The one Jellyfin setting Keep my proxy may change, and only the address the admin confirmed.
                 var trust = await _env.ApplyOne(NetworkKeys.KnownProxies, new NetworkPlan(proxy, Hostname()), ct).ConfigureAwait(false);
                 if (trust.Outcome == SettingOutcome.Failed)
                 {
@@ -573,7 +588,7 @@ internal sealed class SetupRunner : IDisposable
             _state = RunnerStates.Restarting;
         }
 
-        // T29: no choice, but not without a word. The page shows the list for this long first.
+        // No choice, but not without a word. The page shows the list for this long first.
         await Task.Delay(_env.RestartNotice, _env.Time, ct).ConfigureAwait(false);
 
         // Recorded before asking, so a restart the admin does by hand (if this one can't be asked) counts too.
@@ -601,6 +616,12 @@ internal sealed class SetupRunner : IDisposable
                 return true;
             }
 
+            if (state is null && !EdgeIsRunning())
+            {
+                Stop(StopReasons.NoEdgePort, EdgeReason());
+                return false;
+            }
+
             reason = state?.Reason ?? reason;
             if (_env.Time.GetUtcNow() >= deadline)
             {
@@ -617,7 +638,7 @@ internal sealed class SetupRunner : IDisposable
     {
         if (answers.FinishRouterLater)
         {
-            // T38: name, certificate and Jellyfin's settings stay; nothing opens. Never shown as done.
+            // Name, certificate and Jellyfin's settings stay; nothing opens. Never shown as done.
             Finish(EndStates.WorksAtHomeOnly, HomeReasons.RouterLater);
             return false;
         }
@@ -631,7 +652,7 @@ internal sealed class SetupRunner : IDisposable
         string routerNote;
         if (facts?.IsDocker == true)
         {
-            // T14: from a bridge container the router's UPnP can't be reached; the admin publishes the port.
+            // From a bridge container the router's UPnP can't be reached; the admin publishes the port.
             routerNote = "docker";
         }
         else
@@ -649,18 +670,10 @@ internal sealed class SetupRunner : IDisposable
         SetNotes(n =>
         {
             n[NoteKeys.Router] = routerNote;
-            n[NoteKeys.Firewall] = firewall.Outcome.ToString();
-            if (firewall.Command is { } command)
-            {
-                n[NoteKeys.FirewallCommand] = command;
-            }
-            else
-            {
-                n.Remove(NoteKeys.FirewallCommand);
-            }
+            NoteFirewall(n, firewall);
         });
 
-        // One source of truth (B1): the published URL carries the port the recorded forward says the outside uses.
+        // One source of truth: the published URL carries the port the recorded forward says the outside uses.
         if (!await PublishPortAsync(ct).ConfigureAwait(false))
         {
             return false;
@@ -668,6 +681,29 @@ internal sealed class SetupRunner : IDisposable
 
         _env.Progress.MarkDone(SetupStep.Router);
         return true;
+    }
+
+    /// <summary>The setup rule's outcome, and the command or steps the page shows when it isn't in.</summary>
+    internal static void NoteFirewall(Dictionary<string, string> n, FirewallResult firewall)
+    {
+        n[NoteKeys.Firewall] = firewall.Outcome.ToString();
+        if (firewall.Command is { } command)
+        {
+            n[NoteKeys.FirewallCommand] = command;
+        }
+        else
+        {
+            n.Remove(NoteKeys.FirewallCommand);
+        }
+
+        if (firewall.Steps is { } steps && firewall.Outcome is not FirewallOutcome.Added and not FirewallOutcome.AlreadyOpen)
+        {
+            n[NoteKeys.FirewallSteps] = System.Text.Json.JsonSerializer.Serialize(steps);
+        }
+        else
+        {
+            n.Remove(NoteKeys.FirewallSteps);
+        }
     }
 
     private async Task<bool> OutsideAsync(CancellationToken ct)
@@ -679,7 +715,7 @@ internal sealed class SetupRunner : IDisposable
             {
                 if (phone.Port == trial.ExternalPort)
                 {
-                    // The phone came in on 10443 after failing on 443 (T33): the provider blocks 443. Same switch as the
+                    // The phone came in on 10443 after failing on 443: the provider blocks 443. Same switch as the
                     // outside-check retry below: 443's forward goes, and the published URL carries the port.
                     _logger.LogInformation("Trailhead's phone test passed on port {Port}; the internet provider seems to block 443.", trial.ExternalPort);
                     if (_env.Forwards().FirstOrDefault(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == 443 && f.State == ForwardStates.Active) is { } old)
@@ -709,7 +745,7 @@ internal sealed class SetupRunner : IDisposable
 
         if (trial is not null)
         {
-            // A try nobody proved: T33 says an unused port is removed.
+            // A try nobody proved: an unused port is removed.
             await ReleaseTrialAsync(trial, ct).ConfigureAwait(false);
         }
 
@@ -721,7 +757,7 @@ internal sealed class SetupRunner : IDisposable
             return Proven();
         }
 
-        // T33: only when our mapping of 443 reads back right and the outside says 443 is blocked, try one unusual
+        // Only when our mapping of 443 reads back right and the outside says 443 is blocked, try one unusual
         // port, once. Never cycles, and the one it tries is removed if it doesn't help.
         var ours443 = _env.Forwards().FirstOrDefault(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == 443 && f.State == ForwardStates.Active);
         if (first.State == OutsideState.NotReachable && ours443 is not null && Notes().GetValueOrDefault(NoteKeys.IspPort) is null && _env.EdgePort() is { } edgePort)
@@ -770,7 +806,7 @@ internal sealed class SetupRunner : IDisposable
     /// </summary>
     internal async Task<SettingResult?> TrustProxyAsync(IPAddress confirmed, CancellationToken ct)
     {
-        // T51's fix button for "a proxy left untrusted": Trust my proxy (T40) after setup, the same one journalled
+        // The fix button for "a proxy left untrusted": Trust my proxy after setup, the same one journalled
         // Known-proxies entry, and only under Keep my proxy, where Known proxies isn't Trailhead's own.
         var position = _env.Progress.Read();
         if (IsRunning || OfferedProxy() is not { } proxy || !proxy.Equals(confirmed) || position.Check is null)
@@ -795,7 +831,7 @@ internal sealed class SetupRunner : IDisposable
     }
 
     /// <summary>
-    /// "Put it back" for one drifted setting (T20): the same journalled write setup made, with today's plan. Null when
+    /// "Put it back" for one drifted setting: the same journalled write setup made, with today's plan. Null when
     /// the key isn't one Trailhead journalled, or while a run owns the settings.
     /// </summary>
     internal async Task<SettingResult?> PutBackAsync(string key, CancellationToken ct)
@@ -810,7 +846,7 @@ internal sealed class SetupRunner : IDisposable
         IPAddress? forwarding;
         if (config.KeepMyProxy)
         {
-            // With Keep my proxy the only setting Trailhead wrote is the proxy's own Known-proxies entry (T40).
+            // With Keep my proxy the only setting Trailhead wrote is the proxy's own Known-proxies entry.
             // The address the admin confirmed; setups from before that was kept fall back to the check's.
             forwarding = (position.Answers.ProxyAddress ?? position.Check?.UntrustedProxy) is { } text && IPAddress.TryParse(text, out var proxy) ? proxy : null;
         }
@@ -829,7 +865,7 @@ internal sealed class SetupRunner : IDisposable
     }
 
     /// <summary>
-    /// "It didn't work from my phone" (T33): the phone test is the only proof when the outside checker is off, so a
+    /// "It didn't work from my phone": the phone test is the only proof when the outside checker is off, so a
     /// phone that can't connect starts the same single try of port 10443 the outside check would. Only once, only with
     /// Trailhead's own 443 forward in place, and a second press releases the try. Never throws.
     /// </summary>
@@ -1035,6 +1071,14 @@ internal sealed class SetupRunner : IDisposable
             _state = RunnerStates.Waiting;
             _question = question;
         }
+    }
+
+    private bool EdgeIsRunning() => _env.EdgeRunning?.Invoke() ?? true;
+
+    private string? EdgeReason()
+    {
+        var reason = _env.EdgeNotRunning?.Invoke();
+        return string.IsNullOrEmpty(reason) ? null : reason;
     }
 
     private void Stop(string reason, string? detail = null)
