@@ -3,7 +3,7 @@
     "category": "Networking",
     "guid": "e88e0913-0a07-4904-bcdc-80f925458cac",
     "name": "Trailhead",
-    "description": "Remote access for Jellyfin: a web address, a certificate, the router and Jellyfin's own settings, in one guided setup.",
+    "description": "Remote access for Jellyfin: a domain name, a certificate, the router and Jellyfin's own settings, in one guided setup.",
     "overview": "Remote access for Jellyfin in one guided setup.",
     "owner": "AHouseOfBards",
     "imageUrl": "https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/images/icon.jpg",

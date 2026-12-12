@@ -34,6 +34,7 @@
     #trailheadPage .th-check-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em; margin: 0.5em 0; }
     #trailheadPage .th-check-line .emby-button { white-space: nowrap; flex: none; }
     #trailheadPage .th-muted { opacity: 0.8; }
+    #trailheadPage .th-count { font-size: 0.85em; margin: 0 0 0.25em; }
     /* The browser's default link blue is hard to read on the dark themes. */
     #trailheadPage a:not(.emby-button) { color: inherit; text-decoration: underline; }
     #trailheadPage .th-fold > summary { cursor: pointer; margin: 0.25em 0; }
@@ -60,7 +61,7 @@
         <p id="th-status" class="th-status" role="status" hidden></p>
 
         <section id="th-intro" class="th-box" hidden>
-            <p data-i18n="intro.line1">Trailhead gets your server a free web address and a certificate for it, so apps and browsers can reach Jellyfin from outside your home.</p>
+            <p data-i18n="intro.line1">Trailhead gets your server a free domain name and a certificate for it, so apps and browsers can reach Jellyfin from outside your home.</p>
             <p data-i18n="intro.line2">To do that it opens one port on your router and changes a few of Jellyfin's network settings. Remove undoes all of it.</p>
         </section>
 
@@ -70,13 +71,14 @@
         </div>
         <div id="th-done-name" class="th-line" hidden>
             <p id="th-done-name-text"></p>
-            <button id="th-change-name" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.change">Change web address</span></button>
+            <button id="th-change-name" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.change">Change domain name</span></button>
         </div>
 
         <div id="th-notice" class="th-message" role="status" tabindex="-1" hidden></div>
         <p id="th-error" class="th-message th-bad" role="alert" tabindex="-1" hidden></p>
 
         <section id="th-step-dynu" hidden>
+            <p id="th-count-dynu" class="th-muted th-count">Step 1 of 4</p>
             <h3 id="th-heading-dynu" class="sectionTitle" tabindex="-1" data-i18n="dynuKey.heading">Dynu account</h3>
             <p id="th-reenter" class="th-warn" hidden data-i18n="dynuKey.reenter">Re-enter your Dynu key.</p>
             <ol class="th-steps">
@@ -107,8 +109,10 @@
         </section>
 
         <section id="th-step-name" hidden>
-            <h3 id="th-heading-name" class="sectionTitle" tabindex="-1" data-i18n="name.heading">Your address</h3>
-            <p id="th-rename-note" hidden data-i18n="name.renameNote">The old web address stays on your Dynu account.</p>
+            <p id="th-count-name" class="th-muted th-count">Step 2 of 4</p>
+            <h3 id="th-heading-name" class="sectionTitle" tabindex="-1" data-i18n="name.heading">Your domain name</h3>
+            <p id="th-name-intro" data-i18n="name.intro">The name you use to reach your server on the web.</p>
+            <p id="th-rename-note" hidden data-i18n="name.renameNote">The old domain name stays on your Dynu account.</p>
             <form id="th-name-form" autocomplete="off">
                 <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="th-label" data-i18n="name.labelLabel">Name</label>
@@ -164,6 +168,7 @@
         </section>
 
         <section id="th-step-start" hidden>
+            <p id="th-count-start" class="th-muted th-count">Step 3 of 4</p>
             <h3 id="th-heading-start" class="sectionTitle" tabindex="-1" data-i18n="setup.startHeading">Remote access</h3>
             <p data-i18n="setup.startText">Next, Trailhead checks your network, gets the certificate, sets Jellyfin up and asks your router to forward one port. Jellyfin restarts once along the way.</p>
             <div class="checkboxContainer">
@@ -178,6 +183,7 @@
         </section>
 
         <section id="th-step-run" hidden>
+            <p id="th-count-run" class="th-muted th-count">Step 4 of 4</p>
             <h3 id="th-heading-run" class="sectionTitle" tabindex="-1" data-i18n="setup.runHeading">Setting up</h3>
             <ol id="th-run-list" class="th-list"></ol>
             <p id="th-run-now" role="status"></p>
@@ -298,7 +304,7 @@
             </div>
 
             <div id="th-public-note" class="th-box" hidden>
-                <p data-i18n="statusPage.public">Your web address is public: every certificate is listed in public logs, and scanners find new addresses within minutes.</p>
+                <p data-i18n="statusPage.public">Your domain name is public: every certificate is listed in public logs, and scanners find new domain names within minutes.</p>
                 <button id="th-public-note-ok" is="emby-button" type="button" class="raised emby-button"><span data-i18n="question.admin_warning.ok">I've seen this</span></button>
             </div>
 
@@ -400,9 +406,9 @@
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label for="th-check-outside">
                         <input id="th-check-outside" is="emby-checkbox" type="checkbox" />
-                        <span data-i18n="checks.outside">Check my web address from outside</span>
+                        <span data-i18n="checks.outside">Check my domain name from outside</span>
                     </label>
-                    <div class="fieldDescription checkboxFieldDescription" data-i18n="checks.outsideHint">This asks check-host.net to connect to your web address. They keep a public record of each check.</div>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="checks.outsideHint">This asks check-host.net to connect to your domain name. They keep a public record of each check.</div>
                 </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label for="th-check-update">
@@ -419,7 +425,7 @@
                 <div class="checkboxContainer">
                     <label for="th-diagnostics-addresses">
                         <input id="th-diagnostics-addresses" is="emby-checkbox" type="checkbox" />
-                        <span data-i18n="diagnostics.addresses">Include my web address</span>
+                        <span data-i18n="diagnostics.addresses">Include my domain name</span>
                     </label>
                 </div>
                 <button id="th-diagnostics-download" is="emby-button" type="button" class="raised emby-button"><span data-i18n="diagnostics.download">Download diagnostics</span></button>
