@@ -46,7 +46,7 @@ test('the committed entry for the csproj version holds the placeholder or a real
 
 // Once released, main's entry is stamped and check refuses it (a version is never rebuilt), so the check runs on the
 // entry as it was committed before the release.
-test('the repository as committed passes the check for its own tag, as a beta', (t) => {
+test('the repository as committed passes the check for its own tag, on its channel', (t) => {
     const r = rig(t, (m) => { entry(m).checksum = PLACEHOLDER; }).run('check', 'v' + version);
     assert.strictEqual(r.status, 0, r.stderr);
     assert.match(r.stdout, new RegExp('^version=' + version.replace(/\./g, '\\.') + '\\.0$', 'm'));
@@ -69,7 +69,8 @@ test('an entry already stamped, missing, doubled, or pointing at another downloa
         missing: (m) => { m[0].versions = []; },
         doubled: (m) => { m[0].versions.push(structuredClone(entry(m))); },
         url: (m) => { entry(m).sourceUrl = entry(m).sourceUrl.replace('trailhead_', 'other_'); },
-        notBeta: (m) => { entry(m).changelog = 'The first release.'; },
+        // The wrong label for the channel: a beta without "Beta.", or a stable release with it.
+        label: (m) => { entry(m).changelog = version.startsWith('0.') ? 'The first release.' : 'Beta. The first release.'; },
         noAbi: (m) => { delete entry(m).targetAbi; },
         twoVersions: (m, c) => c.replace('<Version>', '<Version>1.0.0</Version><Version>'),
     };
@@ -120,7 +121,7 @@ test('meta.json carries the entry and the release time', (t) => {
     assert.strictEqual(meta.version, version + '.0');
     assert.strictEqual(meta.targetAbi, entry(realManifest).targetAbi);
     assert.strictEqual(meta.timestamp, '2026-12-11T12:00:00Z');
-    assert.ok(meta.changelog.startsWith('Beta.'));
+    assert.strictEqual(meta.changelog, entry(realManifest).changelog);
 });
 
 test('the marker reader finds the switch in an attribute blob, and nothing in nothing', () => {
