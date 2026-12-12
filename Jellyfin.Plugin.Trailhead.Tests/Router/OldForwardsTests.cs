@@ -6,7 +6,7 @@ using Xunit;
 namespace Jellyfin.Plugin.Trailhead.Tests.Router;
 
 /// <summary>
-/// T51 "Close these": old forwards of Jellyfin's own ports, found and closed through the real mapper and SOAP client
+/// "Close these": old forwards of Jellyfin's own ports, found and closed through the real mapper and SOAP client
 /// against FakeIgd. The one place Trailhead deletes a forward it didn't make, so every other mapping must stay.
 /// </summary>
 public sealed class OldForwardsTests

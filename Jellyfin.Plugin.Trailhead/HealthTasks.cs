@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.Trailhead;
 
 /// <summary>
-/// Keeps the name pointed at this connection, every ten minutes (03 §2 Tasks, A3). Found by Jellyfin's assembly scan,
+/// Keeps the name pointed at this connection, every ten minutes. Found by Jellyfin's assembly scan,
 /// like <see cref="RenewForwardsTask"/>. With no name or key saved it does nothing at all, not even a lookup.
 /// </summary>
 public sealed class AddressSyncTask : IScheduledTask
@@ -67,7 +67,7 @@ public sealed class AddressSyncTask : IScheduledTask
 
 /// <summary>
 /// Checks every part of remote access, every ten minutes, and writes an activity-log entry when a problem starts, each
-/// day it lasts, and when it clears (T23). Found by Jellyfin's assembly scan. Not set up, it finds nothing to report.
+/// day it lasts, and when it clears. Found by Jellyfin's assembly scan. Not set up, it finds nothing to report.
 /// </summary>
 public sealed class HealthTask : IScheduledTask
 {

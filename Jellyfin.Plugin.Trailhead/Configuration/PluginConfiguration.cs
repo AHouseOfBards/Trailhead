@@ -37,37 +37,37 @@ public class PluginConfiguration : BasePluginConfiguration
     public string NameCreatedByTrailhead { get; set; } = string.Empty;
 
     /// <summary>
-    /// The admin chose "Keep my proxy" (T31): Edge never starts, and Trailhead changes no router forward and no Jellyfin
-    /// network setting (Trust my proxy's one Known-proxies entry aside, T40). Set by setup, cleared by Remove.
+    /// The admin chose "Keep my proxy": Edge never starts, and Trailhead changes no router forward and no Jellyfin
+    /// network setting (Trust my proxy's one Known-proxies entry aside). Set by setup, cleared by Remove.
     /// </summary>
     [TrailheadOwned]
     public bool KeepMyProxy { get; set; }
 
     /// <summary>
-    /// Trailhead asks check-host.net to connect to the name from outside (T9, T17). On by default since T53; this is
+    /// Trailhead asks check-host.net to connect to the name from outside. On by default; this is
     /// the opt-out. The checker keeps a public report page with the name for every check, so it is used gently: setup's
     /// outside-check step, "Run checks now", and at most once a day from the health task.
     /// </summary>
     public bool OutsideCheckAllowed { get; set; } = true;
 
     /// <summary>
-    /// "Open ports for Campground plugins without asking" (T10, T28). Off: each plugin's request waits for the admin on
+    /// "Open ports for Campground plugins without asking". Off: each plugin's request waits for the admin on
     /// Trailhead's page. Set only through Trailhead's own route, so a generic save can't turn it on.
     /// </summary>
     [TrailheadOwned]
     public bool OpenPortsWithoutAsking { get; set; }
 
-    /// <summary>Trailhead asks GitHub once a day whether Jellyfin has a newer release (T35, T49). The opt-out.</summary>
+    /// <summary>Trailhead asks GitHub once a day whether Jellyfin has a newer release. The opt-out.</summary>
     public bool UpdateCheckAllowed { get; set; } = true;
 
     /// <summary>
-    /// "Needs attention" items the admin dismissed (T51), each as <c>id:fingerprint</c>. An item comes back when its
+    /// "Needs attention" items the admin dismissed, each as <c>id:fingerprint</c>. An item comes back when its
     /// fingerprint changes (a new release, another admin without a password).
     /// </summary>
     [TrailheadOwned]
     public string[] Dismissed { get; set; } = Array.Empty<string>();
 
-    /// <summary>The admin has seen the "your name is public" note once (T52); it isn't shown again.</summary>
+    /// <summary>The admin has seen the "your name is public" note once; it isn't shown again.</summary>
     [TrailheadOwned]
     public bool PublicNoteSeen { get; set; }
 }

@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Edge;
 
-/// <summary>Edge's ports (03 §3b): one reservation table, a journalled move when the port is taken, 443 when allowed, and a stop that lets go.</summary>
+/// <summary>Edge's ports: one reservation table, a journalled move when the port is taken, 443 when allowed, and a stop that lets go.</summary>
 [Collection(RegistryCollection.Name)]
 public sealed class EdgeBindTests : IAsyncLifetime
 {

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Network;
 
-/// <summary>A4 / #26: the forward points at the address on the router's subnet, never a VPN, vEthernet or bridge.</summary>
+/// <summary>The forward points at the address on the router's subnet, never a VPN, vEthernet or bridge.</summary>
 public sealed class LanAddressTests
 {
     private static readonly IPAddress Router = IPAddress.Parse("192.168.1.1");

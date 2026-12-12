@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Trailhead.Ports;
 
-/// <summary>Whether a plugin that holds ports is still there to use them (T28).</summary>
+/// <summary>Whether a plugin that holds ports is still there to use them.</summary>
 internal enum OwnerState
 {
     /// <summary>Installed and enabled (or waiting for the restart that loads it).</summary>
@@ -103,7 +103,7 @@ internal sealed class PortGrantsFile
 /// <summary>What the broker reaches outside itself. Each part may throw; the broker then reports a failure.</summary>
 internal sealed class PortBrokerHost
 {
-    /// <summary>The "Open ports for Campground plugins without asking" toggle (T10). Off by default.</summary>
+    /// <summary>The "Open ports for Campground plugins without asking" toggle. Off by default.</summary>
     internal required Func<bool> AutoApprove { get; init; }
 
     internal required Action<bool> SetAutoApprove { get; init; }
@@ -140,12 +140,12 @@ internal sealed class PortBrokerHost
 }
 
 /// <summary>
-/// <c>campground.ports.v1</c> (T10, T28, 03 §6). A request waits as pending until an admin approves it on Trailhead's
+/// <c>campground.ports.v1</c>. A request waits as pending until an admin approves it on Trailhead's
 /// page, unless the toggle is on or the same range was approved before. An open range is a router forward per port
 /// (through <see cref="RouterMapper"/>, so it is in the recorded list and renewed with Trailhead's own) and, when asked,
 /// a host firewall rule. Ranges that overlap Trailhead's listener, Jellyfin's own ports, another approved range or a
 /// port something else holds here are refused before the router is asked. Forwards close when the plugin is disabled
-/// or uninstalled, judged by Jellyfin's plugin list, never by a silence timer (T28).
+/// or uninstalled, judged by Jellyfin's plugin list, never by a silence timer.
 /// </summary>
 internal sealed class PortBroker : IDisposable
 {
@@ -157,7 +157,7 @@ internal sealed class PortBroker : IDisposable
 
     /// <summary>
     /// All of one plugin's ranges together. Per request alone, successive requests (1-100, 101-200, ...) could forward
-    /// nearly every port here with the toggle on (M6 review #6).
+    /// nearly every port here with the toggle on.
     /// </summary>
     internal const int MaxPortsPerPlugin = 100;
 
@@ -178,7 +178,7 @@ internal sealed class PortBroker : IDisposable
     /// </summary>
     internal static readonly IReadOnlyList<int> RemoteAdminPorts = new[] { 22, 23, 135, 139, 445, 3389, 5900, 5985, 5986 };
 
-    /// <summary>Outside ports Trailhead may use for itself (443, and the T33 retry), beside Edge's own port.</summary>
+    /// <summary>Outside ports Trailhead may use for itself (443, and the one retry port), beside Edge's own port.</summary>
     internal static readonly IReadOnlyList<int> TrailheadOutsidePorts = new[] { 443, 10443 };
 
     private readonly AtomicJsonFile _file;
@@ -212,8 +212,8 @@ internal sealed class PortBroker : IDisposable
             }
 
             // An approval covers exactly what the admin saw: the range, router or not, firewall or not, and the purpose
-            // (T10). Taking the newest request's needs on an approved range let a firewall-only approval reopen as a
-            // router forward with nobody asked (M6 review #3). A changed request closes what the old one opened first.
+            //. Taking the newest request's needs on an approved range let a firewall-only approval reopen as a
+            // router forward with nobody asked. A changed request closes what the old one opened first.
             if (await ChangedSinceApprovalAsync(r, ct).ConfigureAwait(false))
             {
                 await CloseAsync(r.Key, forget: false, CancellationToken.None).ConfigureAwait(false);
@@ -331,7 +331,7 @@ internal sealed class PortBroker : IDisposable
 
     /// <summary>
     /// The capability's <c>release</c>: the plugin is done with its range for now. The forwards close; the approval stays,
-    /// so asking again reopens without the admin (T28). Never throws.
+    /// so asking again reopens without the admin. Never throws.
     /// </summary>
     internal async Task<PortStatus> ReleaseAsync(PortRequest request, CancellationToken ct)
     {
@@ -400,7 +400,7 @@ internal sealed class PortBroker : IDisposable
     }
 
     /// <summary>
-    /// T28: closes the ranges of plugins that are disabled (approval kept) or gone (approval dropped), from Jellyfin's
+    /// Closes the ranges of plugins that are disabled (approval kept) or gone (approval dropped), from Jellyfin's
     /// plugin list. Run at start and on a schedule. Never throws except on cancellation.
     /// </summary>
     internal async Task SweepAsync(CancellationToken ct)
@@ -428,7 +428,7 @@ internal sealed class PortBroker : IDisposable
             if (state == OwnerState.Running)
             {
                 // Something else may have started on a port since it opened (sshd, a game server). The check at request
-                // time alone left that program on the internet behind the plugin's forward (M6 review #6).
+                // time alone left that program on the internet behind the plugin's forward.
                 if (grant.Open && grant.State == GrantStates.Approved && HeldElsewhere(grant))
                 {
                     _logger.LogInformation("Trailhead is closing {Plugin}'s {Protocol} {Range}: another program here is using a port in it now.", grant.PluginId, grant.Protocol, Range(grant));
@@ -452,7 +452,7 @@ internal sealed class PortBroker : IDisposable
     /// After Remove has released every recorded forward and rule: every approval goes and the toggle goes off, so
     /// Trailhead leaves nothing behind that would open a port later. A range whose forward or rule is still recorded
     /// (the router or firewall step failed) is kept as still to close, with its journal entries: forgetting it left
-    /// forwards the lease task renewed and nothing would ever close (M6 review #5).
+    /// forwards the lease task renewed and nothing would ever close.
     /// </summary>
     internal void ForgetAll()
     {
@@ -585,7 +585,7 @@ internal sealed class PortBroker : IDisposable
     // One mapping per port. A range half open is worse than none (the plugin can't use it and the admin can't tell), so
     // a refusal part way takes back the ones already made, and the port that failed: an add the router took but
     // couldn't read back is kept in the forwards list under the plugin's name, and dropping it there left a forward
-    // that nothing would close and the lease task renewed (M6 review #1).
+    // that nothing would close and the lease task renewed.
     private async Task<string> MapRangeAsync(PortGrantsFile doc, PortGrant grant, CancellationToken ct)
     {
         // A reopen keeps what an earlier release couldn't take back; replacing the list lost those ids.
@@ -816,7 +816,7 @@ internal sealed class PortBroker : IDisposable
         bool Within(int port) => port >= r.FirstPort && port <= r.LastPort;
 
         // Jellyfin's real ports, from its settings: its own listener is in this process, so the in-use check below
-        // never sees it, and a fixed 8096 let a plugin forward Jellyfin's plain HTTP when it ran elsewhere (M6 review #2).
+        // never sees it, and a fixed 8096 let a plugin forward Jellyfin's plain HTTP when it ran elsewhere.
         if (Try(_host.JellyfinPorts, JellyfinOwnPorts.Defaults).All.Any(j => string.Equals(j.Protocol, r.Protocol, StringComparison.OrdinalIgnoreCase) && Within(j.Port)))
         {
             return PortCodes.JellyfinPort;
@@ -840,7 +840,7 @@ internal sealed class PortBroker : IDisposable
             return PortCodes.Overlap;
         }
 
-        // Approved ranges stay reserved while their plugin isn't listening (03 §6).
+        // Approved ranges stay reserved while their plugin isn't listening.
         if (doc.Grants.Any(g => g.Key != r.Key && g.State == GrantStates.Approved && g.Protocol == r.Protocol && g.FirstPort <= r.LastPort && r.FirstPort <= g.LastPort))
         {
             return PortCodes.Overlap;

@@ -30,7 +30,7 @@ internal interface IAlertSink
 }
 
 /// <summary>
-/// Jellyfin's activity log, which the dashboard's home page shows (T23). <c>IActivityManager.CreateAsync</c>
+/// Jellyfin's activity log, which the dashboard's home page shows. <c>IActivityManager.CreateAsync</c>
 /// (MediaBrowser.Model/Activity/IActivityManager.cs, v12.4) with an <c>ActivityLog</c> whose name and overviews are at
 /// most 512 characters (src/Jellyfin.Database/Jellyfin.Database.Implementations/Entities/ActivityLog.cs:45-67).
 /// </summary>
@@ -61,7 +61,7 @@ internal sealed class ActivityLogAlerts : IAlertSink
 internal sealed record AlertMemory(string Signature, DateTimeOffset Raised);
 
 /// <summary>
-/// Decides when a problem is worth an activity-log entry (T23, RASA <c>health/escalate</c>): when what is failing
+/// Decides when a problem is worth an activity-log entry (from RASA's <c>health/escalate</c>): when what is failing
 /// changes, once a day while it lasts, and once when it clears, only if it was reported. A server that has always been
 /// fine never writes a word; the health file is where "fine" is recorded. Grace windows are applied before this: only
 /// faults reach it.

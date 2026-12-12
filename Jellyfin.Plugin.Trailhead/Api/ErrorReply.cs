@@ -30,7 +30,7 @@ internal static class ApiCodes
 }
 
 /// <summary>
-/// The error answer of api.md A3: the status, a plain-text translated body, <c>X-Campground-Error</c>, and
+/// The error answer documented in api.md: the status, a plain-text translated body, <c>X-Campground-Error</c>, and
 /// <c>Retry-After</c> for 429 and 503. Campground.Shared has no such helper yet, so this is local; it swaps for the
 /// shared one when that is vendored.
 /// </summary>

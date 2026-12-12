@@ -60,7 +60,7 @@ internal sealed class RouterCatalog
 
     /// <summary>
     /// Parses a catalogue. Refuses one with no generic entry, an entry with no name, path or source, or any field
-    /// for switching automatic port opening on (T46).
+    /// for switching automatic port opening on.
     /// </summary>
     internal static RouterCatalog Load(string json)
     {
@@ -178,7 +178,7 @@ internal sealed class RouterCatalog
 
         foreach (var field in e.EnumerateObject())
         {
-            // T46: Trailhead never tells anyone to turn automatic port opening on. RASA's catalogue had these fields;
+            // Trailhead never tells anyone to turn automatic port opening on. RASA's catalogue had these fields;
             // refusing them here keeps a later pull request from quietly bringing the advice back.
             if (field.Name.StartsWith("upnp", StringComparison.OrdinalIgnoreCase))
             {

@@ -62,7 +62,7 @@ public class HealthController : ControllerBase
                 return Task.FromResult(Fail(409, ApiCodes.NotSetUp));
             }
 
-            // During the one 10443 try (T33) the link goes to that port, so a pass proves the port and not 443 again.
+            // During the one 10443 try the link goes to that port, so a pass proves the port and not 443 again.
             var port = TrialPort() ?? service.ExternalPort();
             var token = _phone.CreateAt(Origin(host, port));
             Response.Headers.CacheControl = "no-store";

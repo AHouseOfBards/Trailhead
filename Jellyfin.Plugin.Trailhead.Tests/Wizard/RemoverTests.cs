@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Wizard;
 
-/// <summary>Remove (T11) after a real run: the order of the parts, the keep-list, the name rule, partial failure.</summary>
+/// <summary>Remove after a real run: the order of the parts, the keep-list, the name rule, partial failure.</summary>
 public sealed class RemoverTests
 {
     private sealed class Calls

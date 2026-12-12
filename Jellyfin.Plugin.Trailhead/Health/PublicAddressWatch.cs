@@ -4,8 +4,8 @@ namespace Jellyfin.Plugin.Trailhead.Health;
 
 /// <summary>
 /// This server's own public IPv4 address as the address sync last saw it, and when Edge last had a connection from it.
-/// A connection from our own public address came from inside the house through the router (hairpin, 03 §3): it says
-/// nothing about the outside, and a home app using the public name looks remote to Jellyfin because of it (T19).
+/// A connection from our own public address came from inside the house through the router (hairpin): it says
+/// nothing about the outside, and a home app using the public name looks remote to Jellyfin because of it.
 /// In memory only; the address never goes to a file or a log.
 /// </summary>
 internal sealed class PublicAddressWatch

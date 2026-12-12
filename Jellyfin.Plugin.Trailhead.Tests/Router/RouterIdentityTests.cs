@@ -6,7 +6,7 @@ using Xunit;
 namespace Jellyfin.Plugin.Trailhead.Tests.Router;
 
 /// <summary>
-/// A forward belongs to the router it was made on (security review 1 #3). Two fake IGDs on the LAN: the forward is made
+/// A forward belongs to the router it was made on. Two fake IGDs on the LAN: the forward is made
 /// on A, then B answers the search. Nothing is renewed, released or closed on B, and nothing is forgotten on B's word.
 /// </summary>
 public sealed class RouterIdentityTests

@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Trailhead.Wizard;
 
-/// <summary>Signs that a reverse proxy already fronts this Jellyfin (T31, T40). Codes the page looks up.</summary>
+/// <summary>Signs that a reverse proxy already fronts this Jellyfin. Codes the page looks up.</summary>
 internal static class ProxySigns
 {
     /// <summary>Known proxies has an entry Trailhead didn't write.</summary>
@@ -17,10 +17,10 @@ internal static class ProxySigns
     /// <summary>Forwarded headers arrived from an address Jellyfin trusts.</summary>
     internal const string ForwardedHeaders = "forwarded_headers";
 
-    /// <summary>Forwarded headers arrived from an address Jellyfin doesn't trust (T40).</summary>
+    /// <summary>Forwarded headers arrived from an address Jellyfin doesn't trust.</summary>
     internal const string UntrustedProxy = "untrusted_proxy";
 
-    /// <summary>The router already sends outside 443 to this host, by a forward that isn't in Trailhead's list (T31).</summary>
+    /// <summary>The router already sends outside 443 to this host, by a forward that isn't in Trailhead's list.</summary>
     internal const string Router443 = "router_443";
 }
 
@@ -28,7 +28,7 @@ internal static class ProxySigns
 internal sealed record CheckedPort(int Port, bool Free, string? Holder);
 
 /// <summary>
-/// Setup step 1's result, kept in setup.json so a continued setup doesn't probe again for its decisions (T39). Kinds,
+/// Setup step 1's result, kept in setup.json so a continued setup doesn't probe again for its decisions. Kinds,
 /// counts and choices only: no public or LAN address. The one exception is <see cref="UntrustedProxy"/>, the admin's
 /// own proxy's address, which "Trust my proxy" writes to Known proxies and so has to keep.
 /// </summary>
@@ -61,7 +61,7 @@ internal sealed class CheckFacts
     public bool Elevated { get; set; }
 
     /// <summary>
-    /// T47: Windows calls this network Public, which Trailhead's rule doesn't cover. The page offers one button that adds
+    /// Windows calls this network Public, which Trailhead's rule doesn't cover. The page offers one button that adds
     /// the rule to the Public profile too (or shows the command when Trailhead isn't elevated); it never advises
     /// switching the network to Private.
     /// </summary>
@@ -73,10 +73,10 @@ internal sealed class CheckFacts
 
     public List<string> ProxySigns { get; set; } = new();
 
-    /// <summary>The address forwarded headers came from that Jellyfin doesn't trust (T40), or null.</summary>
+    /// <summary>The address forwarded headers came from that Jellyfin doesn't trust, or null.</summary>
     public string? UntrustedProxy { get; set; }
 
-    /// <summary>True: an administrator has no password (T7). Null: couldn't be told.</summary>
+    /// <summary>True: an administrator has no password. Null: couldn't be told.</summary>
     public bool? AdminWithoutPassword { get; set; }
 
     /// <summary>
@@ -85,7 +85,7 @@ internal sealed class CheckFacts
     /// </summary>
     public string? PasswordlessAdmins { get; set; }
 
-    /// <summary>The router's forwards of Jellyfin's own ports to this host that aren't Trailhead's (T51). "Close these" removes them.</summary>
+    /// <summary>The router's forwards of Jellyfin's own ports to this host that aren't Trailhead's. "Close these" removes them.</summary>
     public List<OldForward> OldForwards { get; set; } = new();
 
     internal bool IsDocker => Container == nameof(ContainerNetwork.Bridge);
@@ -119,7 +119,7 @@ internal sealed class CheckInputs
     internal Func<IReadOnlyList<int>> OurForwardPorts { get; init; } = () => Array.Empty<int>();
 }
 
-/// <summary>Turns the probe and the inputs into <see cref="CheckFacts"/>, with one plain log line per decision (A6).</summary>
+/// <summary>Turns the probe and the inputs into <see cref="CheckFacts"/>, with one plain log line per decision.</summary>
 internal static class SetupCheck
 {
     internal static CheckFacts Build(ProbeReport probe, CheckInputs inputs, DateTimeOffset now, ILogger logger)

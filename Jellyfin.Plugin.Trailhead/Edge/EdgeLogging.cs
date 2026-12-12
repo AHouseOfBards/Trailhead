@@ -5,7 +5,7 @@ namespace Jellyfin.Plugin.Trailhead.Edge;
 /// <summary>
 /// The logger factory Edge's own Kestrel and YARP get: Jellyfin's, with the framework's categories let through at
 /// Warning and above only. YARP logs every request at Information, which would flood Jellyfin's log, and the inner
-/// host logged a bind failure with a stack trace ahead of Trailhead's own line (spike T-S1, points 2 and 6).
+/// host logged a bind failure with a stack trace ahead of Trailhead's own line (seen on a real Jellyfin 12.4).
 /// </summary>
 /// <remarks>Never disposes Jellyfin's factory: Edge's container is disposed on every stop, Jellyfin's isn't.</remarks>
 internal sealed class EdgeLoggerFactory : ILoggerFactory

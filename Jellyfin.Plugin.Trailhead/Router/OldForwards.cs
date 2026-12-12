@@ -28,7 +28,7 @@ internal sealed record OldForwardResult(OldForward Forward, string Outcome);
 
 /// <summary>
 /// Forwards of Jellyfin's own ports (its configured HTTP and HTTPS ports, 1900 and 7359 UDP:
-/// <see cref="Settings.JellyfinOwnPorts"/>) that point at this server (T48, T51). Plain HTTP to the internet, and the
+/// <see cref="Settings.JellyfinOwnPorts"/>) that point at this server. Plain HTTP to the internet, and the
 /// discovery ports, are what community advice says never to forward. Found by the internal port, so an outside 12345
 /// sent to Jellyfin's HTTP port counts too.
 /// </summary>

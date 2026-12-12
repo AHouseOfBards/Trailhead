@@ -4,7 +4,7 @@ namespace Jellyfin.Plugin.Trailhead.Dns;
 internal sealed record DnsWaitRound(int Round, int Seen, int Total, DateTimeOffset At);
 
 /// <summary>
-/// The latest round of the DNS-01 wait, for the setup page's "visible on 2 of 3 nameservers" (03 §3 step 10), so a
+/// The latest round of the DNS-01 wait, for the setup page's "visible on 2 of 3 nameservers", so a
 /// five-minute wait doesn't look like a hang. Process-wide on purpose: the waiter is built deep inside the certificate
 /// services, and threading a callback through the issuer, the challenge and the manager for one line of text would
 /// change four constructors that the renewal task shares. Only counts are kept, never the name or the record.

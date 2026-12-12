@@ -31,12 +31,12 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/setup/phone-failed` | admin | "It didn't work from my phone": tries port 10443 once, or releases that try. |
 | `POST` | `/trailhead/firewall/allow-public` | admin | Adds Trailhead's firewall rule for a Windows network marked Public too. |
 | `POST` | `/trailhead/setup/run` | admin | Starts setup after the name, or continues it. Answers at once with the runner state. |
-| `POST` | `/trailhead/setup/answer` | admin | Answers one of setup's questions: the proxy choice, the Docker home subnet, "finish the router later", the admin warning seen. |
+| `POST` | `/trailhead/setup/answer` | admin | Answers one of setup's questions: the proxy choice, the Docker home subnet, "leave the router for later", the admin warning seen. |
 | `GET` | `/trailhead/remove` | admin | What Remove would do: the settings it puts back, the router forwards and firewall rules it deletes, the name. |
 | `POST` | `/trailhead/remove` | admin | Runs Remove, keeping the settings the admin chose, then restarts Jellyfin. |
 | `GET` | `/trailhead/status` | admin | The status page's data: address, certificate expiry, last health run, router values, end state, drift, the "Needs attention" items, the Jellyfin update check and the two opt-outs. |
 | `POST` | `/trailhead/drift/{key}/restore` | admin | Writes one drifted Jellyfin setting back to what Trailhead set. |
-| `POST` | `/trailhead/journal/acknowledge` | admin | The admin has seen that the undo journal was unreadable; changes may be recorded again. |
+| `POST` | `/trailhead/journal/acknowledge` | admin | The admin has seen that the undo record was unreadable; changes may be recorded again. |
 | `GET` | `/trailhead/ports` | admin | Other plugins' port requests (`campground.ports.v1`) and the "open without asking" toggle. |
 | `POST` | `/trailhead/ports/approve` | admin | Approves one pending request (`{"key": "..."}`) and opens it. Answers why when it can't (`Refused`). |
 | `POST` | `/trailhead/ports/revoke` | admin | Closes one plugin's range and drops its approval. |
@@ -49,7 +49,7 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/status/public-note-seen` | admin | The "your name is public" note has been read; it isn't shown again. |
 | `POST` | `/trailhead/settings/checks` | admin | The opt-outs: `outsideCheckAllowed` (check-host.net) and `updateCheckAllowed` (GitHub's Jellyfin releases). |
 | `GET` | `/trailhead/router/guide` | admin | The router guide with this server's values filled in: the matched router, or `?key=` from the picker, and the picker's choices. |
-| `GET` | `/trailhead/diagnostics` | admin | A zip of Trailhead's log lines, health, settings and journal. Keys, tokens and the listener's marker are always removed; the name and public addresses too unless `?addresses=true`. |
+| `GET` | `/trailhead/diagnostics` | admin | A zip of Trailhead's log lines, health, settings and undo record. Keys, tokens and the listener's marker are always removed; the name and public addresses too unless `?addresses=true`. |
 
 ## Anonymous routes
 
@@ -190,7 +190,7 @@ come with `Retry-After`.
 | `setup_running` | 409 | Setup is running; the route waits for it to stop. |
 | `answer_too_late` | 409 | Jellyfin's settings are already written, so this answer can't change them. Remove is the way back. |
 | `proxy_changed` | 409 | The proxy address the check offers isn't the one sent: the page is out of date. |
-| `not_found` | 404 | Trailhead hasn't journalled that setting. |
+| `not_found` | 404 | Trailhead has no undo record for that setting. |
 | `no_test_link` | 404 | There is no live phone-test link (`phone-test/qr`). |
 | `no_listener` | 409 | `firewall/allow-public` before Trailhead's listener has a port. |
 | `internal` | 500 | A bug. Jellyfin's log has the type of the error. |
@@ -218,7 +218,7 @@ Fields keep their type and meaning within a major version. Callers ignore fields
 
 `campground.https.v1`, minor 1, in-process through Campground.Shared `HttpsClient`:
 
-- `status` answers `HttpsStatus(Configured, PublicUrl, Edge)`. `Edge.Active` is true only while the listener runs
+- `status` answers `HttpsStatus(Configured, PublicUrl, Edge)`; `Edge` is Trailhead's own HTTPS listener. `Edge.Active` is true only while the listener runs
   and its self-test passes; `Edge.Marker` is set only then.
 - `provision` never starts setup by itself (it opens a port): it answers `Started: false` and a `FollowUpUrl` to
   Trailhead's page.

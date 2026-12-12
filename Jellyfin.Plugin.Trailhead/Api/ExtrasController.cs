@@ -15,7 +15,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.Trailhead.Api;
 
 /// <summary>
-/// The status page's M6 routes: plugins' ports (ports.v1), the "Needs attention" box and its fix buttons, the router
+/// The status page's extra routes: plugins' ports (ports.v1), the "Needs attention" box and its fix buttons, the router
 /// guide, the opt-outs, the restart button and the diagnostics download. Admin only on the class, like the others.
 /// </summary>
 [ApiController]
@@ -38,7 +38,7 @@ public class ExtrasController : ControllerBase
         _logger = logger;
     }
 
-    /// <summary>The status page's data, with Bonfire's PIN-login answer (T41) when Bonfire is installed.</summary>
+    /// <summary>The status page's data, with Bonfire's PIN-login answer when Bonfire is installed.</summary>
     [HttpGet("status")]
     public Task<IActionResult> GetStatus()
         => Guard(async ct =>
@@ -51,7 +51,7 @@ public class ExtrasController : ControllerBase
             return Ok(_wizard.Status(pin));
         });
 
-    /// <summary>Plugins' port requests and the toggle (T10).</summary>
+    /// <summary>Plugins' port requests and the toggle.</summary>
     [HttpGet("ports")]
     public Task<IActionResult> GetPorts()
         => Guard(_ => Task.FromResult<IActionResult>(Ok(PortsView())));
@@ -103,7 +103,7 @@ public class ExtrasController : ControllerBase
             return Ok(PortsView());
         });
 
-    /// <summary>"Close these" (T51): the old forwards of Jellyfin's own ports the check listed.</summary>
+    /// <summary>"Close these": the old forwards of Jellyfin's own ports the check listed.</summary>
     [HttpPost("router/close-old")]
     public Task<IActionResult> CloseOld()
         => Guard(async _ =>
@@ -136,7 +136,7 @@ public class ExtrasController : ControllerBase
             });
         });
 
-    /// <summary>Trust my proxy, from the status page (T40, T51).</summary>
+    /// <summary>Trust my proxy, from the status page.</summary>
     [HttpPost("proxy/trust")]
     [RequestSizeLimit(MaxBodyBytes)]
     public Task<IActionResult> TrustProxy()
@@ -187,7 +187,7 @@ public class ExtrasController : ControllerBase
             return Task.FromResult<IActionResult>(Ok(new { Restarting = _wizard.Restart() }));
         });
 
-    /// <summary>Dismisses one "Needs attention" item at its current fingerprint (T51).</summary>
+    /// <summary>Dismisses one "Needs attention" item at its current fingerprint.</summary>
     [HttpPost("attention/dismiss")]
     [RequestSizeLimit(MaxBodyBytes)]
     public Task<IActionResult> Dismiss()
@@ -204,7 +204,7 @@ public class ExtrasController : ControllerBase
             return Ok(new { Dismissed = true });
         });
 
-    /// <summary>The "your name is public" note has been seen (T52); it isn't shown again.</summary>
+    /// <summary>The "your name is public" note has been seen; it isn't shown again.</summary>
     [HttpPost("status/public-note-seen")]
     public Task<IActionResult> PublicNoteSeen()
         => Guard(_ =>
@@ -213,7 +213,7 @@ public class ExtrasController : ControllerBase
             return Task.FromResult<IActionResult>(Ok(new { Seen = true }));
         });
 
-    /// <summary>The two opt-outs: the outside checker (T53) and the Jellyfin update check (T35).</summary>
+    /// <summary>The two opt-outs: the outside checker and the Jellyfin update check.</summary>
     [HttpPost("settings/checks")]
     [RequestSizeLimit(MaxBodyBytes)]
     public Task<IActionResult> Checks()
@@ -240,7 +240,7 @@ public class ExtrasController : ControllerBase
             return Ok(new { config.OutsideCheckAllowed, config.UpdateCheckAllowed });
         });
 
-    /// <summary>The router guide (03 §3a), matched or picked.</summary>
+    /// <summary>The router guide, matched or picked.</summary>
     [HttpGet("router/guide")]
     public Task<IActionResult> Guide([FromQuery] string? key)
         => Guard(async ct =>
@@ -253,7 +253,7 @@ public class ExtrasController : ControllerBase
             return Ok(await _wizard.RouterGuideAsync(key, ct).ConfigureAwait(false));
         });
 
-    /// <summary>"Download diagnostics" (A9). <c>addresses=true</c> leaves the name and public addresses in.</summary>
+    /// <summary>"Download diagnostics". <c>addresses=true</c> leaves the name and public addresses in.</summary>
     [HttpGet("diagnostics")]
     public Task<IActionResult> Diagnostics([FromQuery] bool addresses = false)
         => Guard(_ =>

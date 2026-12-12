@@ -14,7 +14,7 @@ using Xunit;
 namespace Jellyfin.Plugin.Trailhead.Tests.Ports;
 
 /// <summary>
-/// The M6 security review's broker findings (orphan forwards, Jellyfin's real ports, what an approval covers, Remove,
+/// The security review's findings on the port broker (orphan forwards, Jellyfin's real ports, what an approval covers, Remove,
 /// caps), through the real <see cref="PortBroker"/>, the real <see cref="RouterMapper"/> and SOAP client against
 /// <see cref="FakeIgd"/>, and the real <see cref="HostFirewall"/> with a recording runner.
 /// </summary>
@@ -88,7 +88,7 @@ public sealed class PortBrokerSecurityTests : IAsyncLifetime
         + " store: " + string.Join(",", _router.Store.Load().Select(r => r.Owner + ":" + r.ExternalPort + ":" + r.State))
         + " router: " + string.Join(",", _router.Igd.Mappings.Select(m => m.External + "/" + m.Protocol));
 
-    // ---- #1: a forward the router took part way must stay owned until it is really gone
+    // ---- a forward the router took part way must stay owned until it is really gone
 
     [Fact]
     public async Task An_unconfirmed_forward_stays_owned_until_it_closes_and_never_outlives_revoke_and_uninstall()
@@ -140,7 +140,7 @@ public sealed class PortBrokerSecurityTests : IAsyncLifetime
     [Fact]
     public async Task Revoke_closes_a_recorded_forward_of_the_plugin_that_the_grant_lost_track_of()
     {
-        // As an M6 copy left it: the forward is recorded under gametent, but the grant's list of ids is empty.
+        // As an earlier copy left it: the forward is recorded under gametent, but the grant's list of ids is empty.
         Assert.Equal(MapOutcome.Mapped, (await _router.Mapper.MapAsync(50000, 50000, "UDP", CancellationToken.None, "gametent")).Outcome);
         File.WriteAllText(_folder.File("port-grants.json"), """
             {"Grants":[{"PluginId":"gametent","Purpose":"x","Protocol":"UDP","FirstPort":50000,"LastPort":50001,"NeedsRouterForward":true,"State":"approved","Open":false,"Outcome":"router_refused","ForwardIds":[]}]}
@@ -175,7 +175,7 @@ public sealed class PortBrokerSecurityTests : IAsyncLifetime
         Assert.Empty(_broker.Grants());
     }
 
-    // ---- #2: Jellyfin's real ports
+    // ---- Jellyfin's real ports
 
     [Fact]
     public async Task Jellyfins_custom_http_port_is_never_forwarded()
@@ -206,7 +206,7 @@ public sealed class PortBrokerSecurityTests : IAsyncLifetime
         Assert.Empty(_router.Igd.Mappings);
     }
 
-    // ---- #3: an approval covers exactly what was approved
+    // ---- an approval covers exactly what was approved
 
     [Fact]
     public async Task A_firewall_only_approval_never_becomes_a_router_forward_without_the_admin()
@@ -274,7 +274,7 @@ public sealed class PortBrokerSecurityTests : IAsyncLifetime
         Assert.Equal(new string('a', 79), PortBroker.CleanText(text, 80));
     }
 
-    // ---- #5: Remove keeps what it couldn't close
+    // ---- Remove keeps what it couldn't close
 
     [Fact]
     public async Task Remove_with_the_router_missing_keeps_the_range_still_to_close_and_the_sweep_finishes_it()
@@ -325,7 +325,7 @@ public sealed class PortBrokerSecurityTests : IAsyncLifetime
         Assert.NotNull(_journal.Find(JournalKinds.FirewallRule, "ports.gametent/udp/50000-50000"));
     }
 
-    // ---- #6: caps and floors
+    // ---- caps and floors
 
     [Fact]
     public async Task A_plugin_gets_at_most_a_hundred_ports_across_its_ranges()

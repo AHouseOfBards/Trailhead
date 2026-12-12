@@ -10,7 +10,7 @@ namespace Jellyfin.Plugin.Trailhead;
 /// </summary>
 /// <remarks>
 /// Trailhead injects no scripts, so no startup filter calls <see cref="CampgroundLifetime.Register"/> for it
-/// (03-architecture §1, Edge row). The announcement comes after Register, not from the plugin constructor: a record
+/// (Edge's row in the Campground registry). The announcement comes after Register, not from the plugin constructor: a record
 /// written before Register goes unstamped and outlives the host that wrote it.
 /// </remarks>
 internal sealed class CampgroundPresence : IHostedService

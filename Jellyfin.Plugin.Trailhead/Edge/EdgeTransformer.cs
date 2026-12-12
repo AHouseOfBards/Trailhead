@@ -5,7 +5,7 @@ using Yarp.ReverseProxy.Forwarder;
 namespace Jellyfin.Plugin.Trailhead.Edge;
 
 /// <summary>
-/// The header rules (03 §2, Edge row): the forwarding headers are Edge's own, never the client's; a client's marker is
+/// The header rules: the forwarding headers are Edge's own, never the client's; a client's marker is
 /// dropped and this start's marker stamped; hop-by-hop headers go. Every other header, the query string and the body
 /// go through as they came.
 /// </summary>

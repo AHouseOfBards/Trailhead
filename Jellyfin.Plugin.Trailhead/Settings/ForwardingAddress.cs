@@ -7,7 +7,7 @@ using MediaBrowser.Model.Net;
 namespace Jellyfin.Plugin.Trailhead.Settings;
 
 /// <summary>
-/// The address Trailhead's listener forwards to Jellyfin from, which Jellyfin must trust as a proxy (03 §2b). It is
+/// The address Trailhead's listener forwards to Jellyfin from, which Jellyfin must trust as a proxy. It is
 /// worked out from where Jellyfin listens, not assumed to be <c>127.0.0.1</c>: with "Bind to local network address"
 /// set, Jellyfin listens only there and keeps loopback only when it's listed (<c>NetworkManager.FilterBindSettings</c>,
 /// src/Jellyfin.Networking/Manager/NetworkManager.cs:371-395, v12.4).
@@ -17,14 +17,14 @@ internal static class ForwardingAddress
     /// <summary>
     /// The loopback address Edge forwards from when Jellyfin listens on every address, and so the one Known proxy.
     /// Not 127.0.0.1: trusting that trusts every local process, and a TCP tunnel on the host (ssh -L, socat, frp)
-    /// passes an outside client's own X-Forwarded-For through unchanged (security review 1, #10). Windows and Linux
+    /// passes an outside client's own X-Forwarded-For through unchanged. Windows and Linux
     /// answer on all of 127.0.0.0/8 with nothing set up; this one is odd enough that nothing else uses it, and the
     /// gate's self-test source (127.0.0.2) is a different one.
     /// </summary>
     internal static readonly IPAddress EdgeLoopback = IPAddress.Parse("127.84.72.1");
 
     // Adapter names of virtual switches (Hyper-V, WSL, Docker, libvirt). Forwarding through one works only from that
-    // host, and a WSL or Docker switch gets a new address at every boot (#26).
+    // host, and a WSL or Docker switch gets a new address at every boot.
     private static readonly string[] VirtualNames = { "vEthernet", "Hyper-V", "WSL", "docker", "veth", "virbr", "br-" };
 
     // macOS has only 127.0.0.1 on lo0 unless set up otherwise, so there it stays 127.0.0.1 rather than a forwarding
@@ -81,7 +81,7 @@ internal static class ForwardingAddress
 
     /// <summary>
     /// The address for this Jellyfin now, from its saved bind settings. Null when it can't be told. That list is
-    /// what Kestrel bound at start, unless the admin has changed the binds since (the gate catches that, 03 §2b).
+    /// what Kestrel bound at start, unless the admin has changed the binds since (the gate catches that).
     /// </summary>
     internal static IPAddress? Current(INetworkManager network, IConfigurationManager config)
     {

@@ -18,9 +18,9 @@ internal sealed record JellyfinPortList(IReadOnlyList<(string Protocol, int Port
 }
 
 /// <summary>
-/// Jellyfin's own ports, read from its live settings: never opened for a plugin, and what "Close these" looks for (T48,
-/// T51). The one source for both. A fixed 8096 missed an admin who had moved Jellyfin, and called another program's
-/// 8096 Jellyfin's (M6 review #2).
+/// Jellyfin's own ports, read from its live settings: never opened for a plugin, and what "Close these" looks for.
+/// The one source for both. A fixed 8096 missed an admin who had moved Jellyfin, and called another program's
+/// 8096 Jellyfin's.
 /// </summary>
 /// <remarks>
 /// From jellyfin at v12.4: <c>InternalHttpPort</c>, <c>InternalHttpsPort</c>, <c>PublicHttpPort</c> and

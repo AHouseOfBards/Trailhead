@@ -68,9 +68,9 @@ internal sealed class EdgeEnvironment
 }
 
 /// <summary>
-/// Owns Edge (03 §2, T2): the TLS listener in front of Jellyfin. It starts on <c>ApplicationStarted</c>, never in
+/// Owns Edge: the TLS listener in front of Jellyfin. It starts on <c>ApplicationStarted</c>, never in
 /// <see cref="StartAsync"/> (a plugin's hosted services start before Jellyfin's own Kestrel, and an exception there could
-/// take the start down, spike point 5), and only once setup has a name and a certificate. On
+/// take the start down), and only once setup has a name and a certificate. On
 /// <c>ApplicationStopping</c> it stops and is awaited, so the ports are free before an in-process restart's new copy
 /// binds (Jellyfin.Server/Program.cs loops StartServer, v12.4). Every step fails open: Jellyfin runs on whatever
 /// happens here, and nothing here ever touches Jellyfin's own port.
@@ -265,7 +265,7 @@ public sealed class EdgeService : IHostedService, IDisposable
 
         if (config.KeepMyProxy)
         {
-            // The admin's own reverse proxy does Edge's job (T31). A second listener would only be one more open port.
+            // The admin's own reverse proxy does Edge's job. A second listener would only be one more open port.
             _notRunning = EdgeNotRunning.ProxyKept;
             return;
         }
@@ -335,7 +335,7 @@ public sealed class EdgeService : IHostedService, IDisposable
                 extra = await EdgeListener.TryStartAsync(_options.ListenAddress, port443, proxy.HandleAsync, _slot, edgeLoggers, ct).ConfigureAwait(false);
                 if (extra is null && !_extraLogged)
                 {
-                    // Normal on Linux without the capability, and wherever something else has 443 (T36).
+                    // Normal on Linux without the capability, and wherever something else has 443.
                     _extraLogged = true;
                     _logger.LogInformation("Trailhead's listener couldn't use port {Port} here, so it listens on {Main} only", port443, main.Port);
                 }
@@ -513,7 +513,7 @@ public sealed class EdgeService : IHostedService, IDisposable
     private void OnCertificateIssued() => _ = Task.Run(() => EnsureStartedAsync(CancellationToken.None));
 
     /// <summary>
-    /// Remove's stop (T11): closes Edge for the rest of this start and gives its port back. A start after this (a
+    /// Remove's stop: closes Edge for the rest of this start and gives its port back. A start after this (a
     /// renewal's event) finds the stop token cancelled and stays off; the restart that follows Remove finds no name.
     /// </summary>
     internal async Task StopForRemoveAsync()
@@ -553,7 +553,7 @@ public sealed class EdgeService : IHostedService, IDisposable
 
     private Task<HttpsProvisionResult> ProvisionAsync(HttpsProvisionRequest request, CancellationToken ct)
     {
-        // Setup opens a port on the router, so it is never run unattended (03 §6): the admin is sent to the page.
+        // Setup opens a port on the router, so it is never run unattended: the admin is sent to the page.
         string basePath;
         try
         {

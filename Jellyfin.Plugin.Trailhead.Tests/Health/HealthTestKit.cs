@@ -83,7 +83,7 @@ internal sealed class HealthRig : IDisposable
 
     internal PublicAddressWatch Watch { get; } = new();
 
-    /// <summary>T52: Edge's own repair. Null: none (set before <see cref="Restart"/>).</summary>
+    /// <summary>Edge's own repair. Null: none (set before <see cref="Restart"/>).</summary>
     internal Func<CancellationToken, Task>? RepairWith { get; set; }
 
     /// <summary>The Jellyfin update check. Null: none (set before <see cref="Restart"/>).</summary>

@@ -64,7 +64,7 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
-    public async Task T47_allow_on_Public_adds_its_own_rule_for_the_Public_profile_only_and_leaves_the_usual_one_alone()
+    public async Task Allow_on_Public_adds_its_own_rule_for_the_Public_profile_only_and_leaves_the_usual_one_alone()
     {
         _runner.Answer = NotFound;
         var firewall = Make(Windows(true));
@@ -83,7 +83,7 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
-    public async Task T47_not_elevated_shows_the_one_Public_command_and_runs_nothing_but_show()
+    public async Task Not_elevated_shows_the_one_Public_command_and_runs_nothing_but_show()
     {
         _runner.Answer = NotFound;
         var firewall = Make(Windows(false));
@@ -99,7 +99,7 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
-    public async Task T47_a_failed_Public_add_hands_back_the_Public_command_not_the_Private_one()
+    public async Task A_failed_Public_add_hands_back_the_Public_command_not_the_Private_one()
     {
         _runner.Answer = c => c.Args.Contains("show") ? new ProcessResult(1, "No rules match.") : new ProcessResult(1, "Access denied.");
         var firewall = Make(Windows(true));
@@ -112,7 +112,7 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
-    public async Task T47_Remove_deletes_the_Public_rule_too()
+    public async Task Remove_deletes_the_Public_rule_too()
     {
         _runner.Answer = NotFound;
         var firewall = Make(Windows(true));
@@ -129,7 +129,7 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
-    public async Task T47_off_Windows_and_in_Docker_allow_on_Public_does_nothing()
+    public async Task Off_Windows_and_in_Docker_allow_on_Public_does_nothing()
     {
         var linux = await Make(Linux(LinuxFirewall.Ufw, true, "/usr/sbin/ufw")).OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
         var docker = await Make(Windows(true) with { InDocker = true }).OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);

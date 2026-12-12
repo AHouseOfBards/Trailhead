@@ -95,7 +95,7 @@ internal sealed class FakeCheckHost : IAsyncDisposable
 public sealed class OutsideCheckTests
 {
     [Fact]
-    public void T53_the_outside_check_ships_on_and_the_admin_setting_is_the_opt_out()
+    public void The_outside_check_ships_on_and_the_admin_setting_is_the_opt_out()
     {
         Assert.True(OutsideCheckSwitch.CheckHostTermsConfirmed);
         Assert.True(new Configuration.PluginConfiguration().OutsideCheckAllowed);

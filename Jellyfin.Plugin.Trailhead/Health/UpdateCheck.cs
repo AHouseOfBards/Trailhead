@@ -15,7 +15,7 @@ internal sealed record UpdateState(DateTimeOffset? CheckedAt, string? Latest, st
 internal sealed record UpdateStatus(bool Enabled, string Running, string? Latest, bool Newer, DateTimeOffset? CheckedAt, string? ReleaseUrl, string? DockerImage);
 
 /// <summary>
-/// Is there a newer Jellyfin (T35, T49)? Jellyfin has no check of its own: <c>SystemInfo.HasUpdateAvailable</c> is
+/// Is there a newer Jellyfin? Jellyfin has no check of its own: <c>SystemInfo.HasUpdateAvailable</c> is
 /// <c>[Obsolete("This should be handled by the package manager")]</c> (MediaBrowser.Model/System/SystemInfo.cs:133,
 /// v12.4). So this asks GitHub's releases API for <c>jellyfin/jellyfin</c>, at most once a day, and only while the
 /// admin allows it. <c>/releases/latest</c> leaves out drafts and pre-releases. Offline, it says nothing and keeps the

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Diagnostics;
 
-/// <summary>"Download diagnostics" (A9): what's in the zip, read back from the bytes Build returns.</summary>
+/// <summary>"Download diagnostics": what's in the zip, read back from the bytes Build returns.</summary>
 public sealed class DiagnosticsBundleTests : IDisposable
 {
     private const string PlainKey = "SENTINELplainDynuKey0123456789";
