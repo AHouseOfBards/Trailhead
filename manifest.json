@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/images/icon.jpg",
     "versions": [
       {
+        "version": "0.9.4.0",
+        "changelog": "Beta. When Trailhead moves to its own port (8443), it now gives the router time to open it and checks up to three times before giving up. \"Use port 8443\" works again after a move that didn't take, and a fault in the page no longer says Jellyfin couldn't be reached.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/AHouseOfBards/Trailhead/releases/download/v0.9.4/trailhead_0.9.4.0.zip",
+        "checksum": "00000000000000000000000000000000",
+        "timestamp": "2026-12-12T08:55:04Z"
+      },
+      {
         "version": "0.9.3.0",
         "changelog": "Beta. \"Use port 8443\" now says it's working and checks back until the move ends, instead of waiting silently and then saying it couldn't reach Jellyfin when a proxy cut the wait. Slow buttons now say \"Working on it…\".",
         "targetAbi": "12.0.0.0",
