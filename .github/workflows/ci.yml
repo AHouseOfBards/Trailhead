@@ -62,6 +62,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the history check reads every commit in the range
+      - name: Commit history is public-safe
+        # Messages and author/committer addresses of what this pull request or push brings, the squash commit
+        # GitHub writes included (guard-public.sh --range). --tree, in the gate, reads files only.
+        env:
+          RANGE: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || format('{0}..{1}', github.event.before, github.sha) }}
+        run: sh tools/guard-public.sh --range "$RANGE"
       - name: Kit tools are unedited
         # tools/bash-guard.sh, tools/guard-public.sh and tests/gate.sh come from the kit; change them in
         # Campground-Coordination methodology/kit, then re-copy.
