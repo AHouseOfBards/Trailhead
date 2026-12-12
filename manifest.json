@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/images/icon.jpg",
     "versions": [
       {
+        "version": "0.9.2.0",
+        "changelog": "Beta. When another server on your network answers on port 443, Trailhead now notices and moves to its own port (8443), and an existing setup moves itself at the next check. The status section shows one state and one fix, with the details folded away, and the server address no longer comes from a VPN adapter.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/AHouseOfBards/Trailhead/releases/download/v0.9.2/trailhead_0.9.2.0.zip",
+        "checksum": "00000000000000000000000000000000",
+        "timestamp": "2026-12-12T00:00:00Z"
+      },
+      {
         "version": "0.9.1.0",
         "changelog": "Beta. Fixes from the first home test: a VPN on the server no longer stops setup, the domain name points at your router's address and setup fills it in itself, and the certificate step works on networks that intercept name lookups. The page says \"domain name\" throughout and counts the setup steps.",
         "targetAbi": "12.0.0.0",
