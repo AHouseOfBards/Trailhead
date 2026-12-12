@@ -503,6 +503,33 @@ test('a fault in the page says so, not that Jellyfin could not be reached, and t
     assert.deepStrictEqual(reported.map((e) => e.message), ['boom in the page']);
 });
 
+test('status: waiting for the router says so, offers Run checks now, and hides the address', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('works_at_home', 'router_waiting')),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'router_waiting', EndAt: '2026-12-12T06:02:00Z' })),
+        'GET health': s.ok({ Report: { CheckedAt: '2026-12-12T06:02:30Z', Overall: 'ok', Checks: [{ Id: 'outside', State: 'CouldNotTell', Code: 'router_waiting', Facts: { reason: 'timeout' } }] } }),
+        'POST health/run': s.ok({})
+    }));
+    assert.strictEqual(text(page, 'th-end'), en['end.works_at_home']);
+    assert.strictEqual(text(page, 'th-end-reason'), en['home.router_waiting']);
+    assert.strictEqual(text(page, 'th-end-fix-text'), en['statusPage.runChecks']);
+    assert.ok(!shown(page, 'th-address-box'));
+    assertNoRawText(page);
+
+    await page.click('th-end-fix-button');
+    assert.strictEqual(calls(page, 'POST', 'health/run').length, 1);
+});
+
+test('status: a move that ends waiting for the router says so', async (t) => {
+    const page = await open(t, portTaken({
+        'POST setup/move-port': s.ok({ Outcome: 'started' }),
+        'GET setup/move-port': s.ok({ Running: false, Outcome: 'waiting' })
+    }));
+    await page.click('th-end-fix-button');
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.waiting'].replace('{port}', '8443'));
+});
+
 test('status: a move that never ends stops asking and says to reload later', async (t) => {
     const page = await open(t, portTaken({
         'POST setup/move-port': s.ok({ Outcome: 'started' }),
