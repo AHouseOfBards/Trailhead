@@ -864,6 +864,7 @@ export function createController(view, env) {
         const checked = setText('th-checked', t(age.key, age.args) + (status.HealthStale && status.LastHealth ? ' ' + t('statusPage.stale') : ''));
         checked.className = status.HealthStale && status.LastHealth ? 'th-warn' : '';
         setText('th-cert', status.CertificateExpires ? t('statusPage.certificate', { date: formatTime(status.CertificateExpires) }) : t('statusPage.noCertificate'));
+        show('th-test-certs', status.TestCertificates === true);
 
         show('th-finish-router-box', status.EndState === 'works_at_home' && status.EndReason === 'router_later');
 

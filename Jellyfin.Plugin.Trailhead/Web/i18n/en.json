@@ -311,6 +311,7 @@
   "statusPage.stale": "Trailhead's checks may have stopped: open Dashboard → Scheduled Tasks and run Trailhead's.",
   "statusPage.certificate": "The certificate runs out on {date}. Trailhead renews it before then.",
   "statusPage.noCertificate": "No certificate yet.",
+  "statusPage.testCertificates": "Test certificates: this build uses Let's Encrypt's staging service, so browsers will warn about the address.",
   "statusPage.finishRouter": "Set up the router now",
   "statusPage.public": "Your web address is public: every certificate is listed in public logs, and scanners find new addresses within minutes.",
 

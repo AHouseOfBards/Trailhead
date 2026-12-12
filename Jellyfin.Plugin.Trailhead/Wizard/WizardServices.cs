@@ -420,9 +420,19 @@ public sealed class WizardServices : IHostedService, IDisposable
 
                 return list;
             },
-            About = () => "Trailhead " + typeof(WizardServices).Assembly.GetName().Version + "\nJellyfin " + sp.GetService<MediaBrowser.Controller.IServerApplicationHost>()?.ApplicationVersionString + "\nMade " + DateTimeOffset.UtcNow.ToString("u", System.Globalization.CultureInfo.InvariantCulture) + "\n",
+            About = () => AboutText(
+                sp.GetService<MediaBrowser.Controller.IServerApplicationHost>()?.ApplicationVersionString,
+                sp.GetService<CertificateServices>()?.Ca ?? Acme.LetsEncrypt.ForThisBuild,
+                DateTimeOffset.UtcNow),
         };
     }
+
+    /// <summary>The diagnostics zip's about.txt. Says which Let's Encrypt the build asks, since a staging build serves certificates no browser trusts.</summary>
+    internal static string AboutText(string? jellyfinVersion, Acme.LetsEncrypt ca, DateTimeOffset made)
+        => "Trailhead " + typeof(WizardServices).Assembly.GetName().Version
+            + "\nJellyfin " + jellyfinVersion
+            + "\nLet's Encrypt: " + ca.Name + (ca.IsProduction ? string.Empty : " (test certificates)")
+            + "\nMade " + made.ToString("u", System.Globalization.CultureInfo.InvariantCulture) + "\n";
 
     /// <summary>For tests: the router's close of old forwards.</summary>
     internal Func<IReadOnlyList<OldForward>, CancellationToken, Task<IReadOnlyList<OldForwardResult>>>? CloseOldOverride { get; init; }
@@ -568,6 +578,7 @@ public sealed class WizardServices : IHostedService, IDisposable
             Drift = network.CheckDrift,
             JournalDamaged = () => Journal.DamagedFile is not null,
             Time = TimeProvider.System,
+            Ca = certificates.Ca,
             FirewallPrompting = () => router.Firewall.Prompting,
             Attention = () => new AttentionFacts
             {

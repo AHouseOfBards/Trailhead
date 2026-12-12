@@ -26,6 +26,10 @@ internal sealed class CampgroundPresence : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        // One line a log reader can't miss: a staging build serves certificates no browser trusts.
+        var ca = Acme.LetsEncrypt.ForThisBuild;
+        _logger.LogInformation("Trailhead {Version} gets its certificates from Let's Encrypt {Ca}{Note}.", typeof(CampgroundPresence).Assembly.GetName().Version, ca.Name, ca.IsProduction ? string.Empty : " (test certificates)");
+
         try
         {
             CampgroundLifetime.Register(PluginIds.Trailhead, _lifetime);

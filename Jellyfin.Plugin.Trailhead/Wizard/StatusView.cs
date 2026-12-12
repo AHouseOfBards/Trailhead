@@ -34,6 +34,9 @@ internal sealed class StatusInputs
     internal Func<bool>? FirewallPrompting { get; init; }
 
     internal TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>The Let's Encrypt the certificates come from. Staging puts a small "test certificates" note on the page.</summary>
+    internal Acme.LetsEncrypt Ca { get; init; } = Acme.LetsEncrypt.ForThisBuild;
 }
 
 /// <summary>The forward to copy (RASA's recovery file): for when the router is replaced or reset.</summary>
@@ -65,7 +68,8 @@ internal sealed record StatusView(
     bool OutsideCheckAllowed = true,
     bool UpdateCheckAllowed = true,
     FirewallSteps? FirewallSteps = null,
-    bool FirewallPrompting = false)
+    bool FirewallPrompting = false,
+    bool TestCertificates = false)
 {
     internal static StatusView From(StatusInputs inputs, SetupRunner runner, ILogger logger)
     {
@@ -146,6 +150,7 @@ internal sealed record StatusView(
             config.OutsideCheckAllowed,
             config.UpdateCheckAllowed,
             notes.GetValueOrDefault(NoteKeys.FirewallSteps) is { } steps ? Try(() => System.Text.Json.JsonSerializer.Deserialize<FirewallSteps>(steps)) : null,
-            inputs.FirewallPrompting is { } prompting && Try(prompting));
+            inputs.FirewallPrompting is { } prompting && Try(prompting),
+            !inputs.Ca.IsProduction);
     }
 }

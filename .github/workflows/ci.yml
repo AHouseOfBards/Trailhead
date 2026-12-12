@@ -66,3 +66,36 @@ jobs:
         # tools/bash-guard.sh, tools/guard-public.sh and tests/gate.sh come from the kit; change them in
         # Campground-Coordination methodology/kit, then re-copy.
         run: sh tools/check-kit.sh
+
+  # release.yml's build and package steps on every push, so a broken release path shows before a tag does. Nothing
+  # is published, and the zip is kept for a look.
+  release-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build for Let's Encrypt production
+        run: dotnet build Jellyfin.Plugin.Trailhead -c Release -warnaserror -nologo -p:JellyfinVersion=12.0.0 -p:TrailheadLetsEncrypt=production -o "$RUNNER_TEMP/build"
+      # Not release.mjs check: once a version is released its entry is stamped, and check refuses it until the next
+      # version, which would turn main red after every release.
+      - name: Package
+        run: sh .github/release/package.sh "$RUNNER_TEMP/build" dist/trailhead-dry-run.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: dist/
+
+  # One check for release.yml to wait on: it refuses a tag on a commit where this didn't succeed.
+  ci-passed:
+    name: CI passed
+    needs: [gate, binchk, kit-rules, release-package]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Every gate, binchk and the kit check passed."

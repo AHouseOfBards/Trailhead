@@ -4,7 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Jellyfin.Plugin.Trailhead</RootNamespace>
     <AssemblyName>Jellyfin.Plugin.Trailhead</AssemblyName>
-    <Version>0.1.0.0</Version>
+    <!-- The one place the version lives. The release tag must equal it (v0.9.0); the workflow refuses otherwise. -->
+    <Version>0.9.0</Version>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     <Nullable>enable</Nullable>
@@ -15,7 +16,18 @@
     <!-- A class library leaves its NuGet dependencies out of bin, so Certes was missing from the folder that ships
          and binchk found it unloadable. Jellyfin's own packages stay out: they are ExcludeAssets="runtime". -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- Which Let's Encrypt the build asks (Acme/LetsEncrypt.cs). Only the release workflow passes
+         -p:TrailheadLetsEncrypt=production. Not tied to Debug/Release: the gate and the test servers build Release
+         and must stay on staging, whose failed-validation limit a test run can't use up. -->
+    <TrailheadLetsEncrypt Condition="'$(TrailheadLetsEncrypt)' == ''">staging</TrailheadLetsEncrypt>
+    <DefineConstants Condition="'$(TrailheadLetsEncrypt)' == 'production'">$(DefineConstants);TRAILHEAD_LE_PRODUCTION</DefineConstants>
   </PropertyGroup>
+
+  <!-- A typo such as "prod" would otherwise build staging without a word, and ship test certificates. -->
+  <Target Name="TrailheadCheckLetsEncrypt" BeforeTargets="CoreCompile">
+    <Error Condition="'$(TrailheadLetsEncrypt)' != 'staging' and '$(TrailheadLetsEncrypt)' != 'production'"
+           Text="TrailheadLetsEncrypt is '$(TrailheadLetsEncrypt)'. Use staging or production." />
+  </Target>
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -49,6 +61,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The same choice, readable from the DLL's bytes, so the release packaging can refuse a staging DLL. -->
+    <AssemblyMetadata Include="TrailheadLetsEncrypt" Value="$(TrailheadLetsEncrypt)" />
     <InternalsVisibleTo Include="Jellyfin.Plugin.Trailhead.Tests" />
     <InternalsVisibleTo Include="Jellyfin.Plugin.Trailhead.PebbleTests" />
   </ItemGroup>
