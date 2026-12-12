@@ -4,10 +4,11 @@ Remote access for Jellyfin: a domain name, a certificate, the router and Jellyfi
 
 ## Installing
 
-Trailhead is a 0.9.0 beta. In Jellyfin, open **Dashboard → Plugins → Repositories** and add this repository:
+Trailhead needs Jellyfin 12 or later. In Jellyfin, open **Dashboard → Plugins → Repositories** and add Campground,
+the repository for AHouseOfBards' plugins:
 
 ```
-https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/manifest.json
+https://ahouseofbards.github.io/Campground-Jellyfin/manifest.json
 ```
 
 Then install Trailhead from the plugin list and restart Jellyfin.

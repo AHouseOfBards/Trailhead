@@ -66,6 +66,8 @@ function check(tag) {
     if (!entry.changelog || !entry.changelog.trim()) fail('The ' + four + ' entry has no changelog.');
     const channel = channelOf(three);
     if (channel === 'beta' && !entry.changelog.startsWith('Beta.')) fail('A 0.x entry is a beta, and its changelog must start with "Beta."');
+    // The catalog shows this changelog to everyone it offers the version to.
+    if (channel === 'stable' && entry.changelog.startsWith('Beta.')) fail('The ' + four + ' entry is stable, but its changelog starts with "Beta."');
     const want = 'https://github.com/AHouseOfBards/Trailhead/releases/download/v' + three + '/trailhead_' + four + '.zip';
     if (entry.sourceUrl !== want) fail('The ' + four + ' sourceUrl is ' + entry.sourceUrl + ', expected ' + want);
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(entry.targetAbi || '')) fail('The ' + four + ' entry has no four-part targetAbi.');
