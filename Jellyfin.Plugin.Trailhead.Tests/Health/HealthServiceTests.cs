@@ -148,6 +148,21 @@ public sealed class HealthServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failed_outside_check_carries_the_VPN_sign_only_when_the_sync_saw_websites_use_another_address()
+    {
+        _rig.Outside.Answer = new OutsideResult(OutsideState.NotReachable, "timeout");
+        _rig.Sync = new SyncStatus(SyncOutcome.Unchanged, _rig.Time.GetUtcNow(), null, false, FromRouter: true, OutsideDiffers: false);
+        Assert.False(_rig.Check(await _rig.RunAsync(), CheckIds.Outside).Facts!.ContainsKey(HealthService.VpnFact));
+
+        // The VPN comes on after setup: the sync keeps the router's address and notes the difference.
+        _rig.Sync = new SyncStatus(SyncOutcome.KeptRouterAddress, _rig.Time.GetUtcNow(), null, false, FromRouter: true, OutsideDiffers: true);
+        var report = await _rig.Service.RunAsync(CancellationToken.None, askOutside: true);
+
+        Assert.Equal("1", _rig.Check(report, CheckIds.Outside).Facts![HealthService.VpnFact]);
+        Assert.Equal(CheckState.Ok, _rig.Check(report, CheckIds.Address).State);
+    }
+
+    [Fact]
     public async Task Outside_not_reachable_is_a_fault_only_after_a_day()
     {
         _rig.Outside.Answer = new OutsideResult(OutsideState.NotReachable, "timeout");

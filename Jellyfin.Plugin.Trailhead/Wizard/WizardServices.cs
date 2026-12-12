@@ -725,6 +725,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                 Progress = sp.GetRequiredService<SetupProgress>(),
                 Journal = sp.GetRequiredService<Journal>(),
                 Probe = ct => router.Probe.RunAsync(new[] { EdgeOptions.DefaultPorts[0], 443 }, ct),
+                SyncAddress = ct => health.Sync.RunAsync(ct),
                 CheckInputs = new CheckInputs
                 {
                     AdminKnownProxies = network.AdminKnownProxies,

@@ -90,7 +90,14 @@ internal sealed class CheckFacts
 
     internal bool IsDocker => Container == nameof(ContainerNetwork.Bridge);
 
+    /// <summary>
+    /// A setup.json saved before Mismatch existed may say Cgnat for a public WAN websites didn't see. That run stopped
+    /// at the check, and "Check again" runs the check afresh, so the old word is never acted on twice.
+    /// </summary>
     internal bool IsCgnat => Nat == nameof(NatKind.Cgnat);
+
+    /// <summary>The router's WAN is public but websites saw another address: usually a VPN on this server.</summary>
+    internal bool OutsideViewDiffers => Nat == nameof(NatKind.Mismatch);
 
     internal bool RouterFound => Router == nameof(RouterStatus.Found);
 
@@ -255,6 +262,7 @@ internal static class SetupCheck
         nameof(NatKind.Cgnat) => "cgnat",
         nameof(NatKind.DoubleNat) => "double_nat",
         nameof(NatKind.Direct) => "direct",
+        nameof(NatKind.Mismatch) => "outside_view_differs",
         _ => facts.RouterFound ? "router_no_wan" : "no_router",
     };
 

@@ -47,7 +47,14 @@ test('the page names no VPN product: not in en.json, the markup or the script', 
     // A CGNAT stop must not send people to a third-party tool.
     const texts = [s.readText(s.EN_FILE), s.readText(s.HTML_FILE), s.readText(s.JS_FILE)];
     texts.forEach((text) => assert.ok(text.length > 1000));
-    texts.forEach((text) => assert.doesNotMatch(text, /tailscale|zerotier|wireguard|\bvpn\b/i));
+    texts.forEach((text) => assert.doesNotMatch(text, /tailscale|zerotier|wireguard|openvpn|nordvpn|mullvad|protonvpn|expressvpn|surfshark/i));
+
+    // The word itself is said once, about a VPN already on the server that may be breaking remote access (a failed
+    // outside check). Every other line, the CGNAT stop above all, still never mentions one.
+    const en = s.loadEnglish();
+    const saying = Object.keys(en).filter((k) => /\bvpn\b/i.test(en[k]));
+    assert.deepStrictEqual(saying, ['home.vpn']);
+    assert.match(en['home.vpn'], /on this server/);
 });
 
 test('the markup has data-i18n keys, and each is in en.json with the same English', () => {

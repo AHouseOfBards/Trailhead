@@ -409,6 +409,7 @@ internal sealed class HealthService : IDisposable
         {
             SyncOutcome.NotSetUp => new HealthCheck(CheckIds.Address, CheckState.Off, "not_set_up", null, false),
             SyncOutcome.Unchanged or SyncOutcome.Updated => new HealthCheck(CheckIds.Address, CheckState.Ok, "up_to_date", sync.At, false),
+            SyncOutcome.KeptRouterAddress => new HealthCheck(CheckIds.Address, CheckState.Ok, "kept_router_address", sync.At, false),
             _ => new HealthCheck(CheckIds.Address, CheckState.Problem, SyncCode(sync.Outcome), sync.FailingSince, sync.IsFault(now)),
         };
     }
@@ -462,10 +463,25 @@ internal sealed class HealthService : IDisposable
 
             // Better than nothing, and not proof: the page says "the port is open", never "working".
             OutsideState.PortOpen => new HealthCheck(CheckIds.Outside, CheckState.Ok, "port_open", null, false, ranFacts),
-            OutsideState.NotReachable => new HealthCheck(CheckIds.Outside, CheckState.Problem, "not_reachable", null, false, new Dictionary<string, string>(ranFacts) { ["reason"] = result.Reason ?? string.Empty }),
+            OutsideState.NotReachable => new HealthCheck(CheckIds.Outside, CheckState.Problem, "not_reachable", null, false, NotReachableFacts(ranFacts, result.Reason)),
             OutsideState.NotChecked => new HealthCheck(CheckIds.Outside, CheckState.CouldNotTell, "not_checked", null, false),
             _ => new HealthCheck(CheckIds.Outside, CheckState.CouldNotTell, "could_not_check", null, false, ranFacts),
         };
+    }
+
+    /// <summary>Set on a failed outside check when the address sync saw websites use another address than the router's.</summary>
+    internal const string VpnFact = "vpn";
+
+    // The page adds its VPN line when this fact is there.
+    private Dictionary<string, string> NotReachableFacts(Dictionary<string, string> ran, string? reason)
+    {
+        var facts = new Dictionary<string, string>(ran) { ["reason"] = reason ?? string.Empty };
+        if (TryGet(() => _env.Sync(), out var sync) && sync is { OutsideDiffers: true })
+        {
+            facts[VpnFact] = "1";
+        }
+
+        return facts;
     }
 
     /// <summary>How often the health task may ask the outside checker.</summary>
