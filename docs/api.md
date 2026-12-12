@@ -20,14 +20,14 @@ except the one listed again under Anonymous routes.
 | `GET` | `/trailhead/setup` | admin | The state the setup page draws itself from. Never holds the Dynu key. |
 | `POST` | `/trailhead/dynu-key` | admin | Checks a Dynu API key with Dynu and, if Dynu accepts it, saves it sealed. |
 | `POST` | `/trailhead/name/check` | admin | Looks a name up on the Dynu account. Saves nothing. |
-| `POST` | `/trailhead/name/claim` | admin | Creates the name on the Dynu account (or finds it) and saves it as the web address. |
+| `POST` | `/trailhead/name/claim` | admin | Creates the name on the Dynu account (or finds it) and saves it as the domain name. |
 | `GET` | `/trailhead/strings/{lang}` | admin | The page's text in one language, with fallbacks merged in. |
 | `GET` | `/trailhead/health` | admin | The last health report, and whether it is over an hour old. |
 | `POST` | `/trailhead/health/run` | admin | Runs the health check now and answers its report. |
 | `POST` | `/trailhead/phone-test` | admin | Makes a new phone-test link. The one before stops working. |
 | `GET` | `/trailhead/phone-test` | admin | Where the phone test is. |
 | `GET` | `/trailhead/phone-test/qr` | admin | The live phone-test link as a QR code (`image/svg+xml`). |
-| `GET` | `/trailhead/address/qr` | admin | The server's web address as a QR code (`image/svg+xml`). |
+| `GET` | `/trailhead/address/qr` | admin | The server's domain name as a QR code (`image/svg+xml`). |
 | `POST` | `/trailhead/setup/phone-failed` | admin | "It didn't work from my phone": tries port 10443 once, or releases that try. |
 | `POST` | `/trailhead/firewall/allow-public` | admin | Adds Trailhead's firewall rule for a Windows network marked Public too. |
 | `POST` | `/trailhead/firewall/retry` | admin | Tries setup's firewall rule again, through the admin prompt. |

@@ -294,7 +294,7 @@ public class SetupService : IDisposable
         _logger.LogInformation("Trailhead saved a new Dynu key.");
         if (cleared)
         {
-            _logger.LogInformation("The saved web address is not on that Dynu account, so Trailhead cleared it. Choose a name again.");
+            _logger.LogInformation("The saved domain name is not on that Dynu account, so Trailhead cleared it. Choose a name again.");
         }
 
         return new KeyOutcome(SetupFailure.None, cleared, GetState());

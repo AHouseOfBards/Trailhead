@@ -84,7 +84,7 @@ public class HealthController : ControllerBase
     public Task<IActionResult> GetPhoneTestQr()
         => Guard(_ => Task.FromResult(_phone.CurrentUrl is { } url ? Svg(url) : Fail(404, ApiCodes.NoTestLink)));
 
-    /// <summary>The server's web address as a QR code (SVG), for the status page.</summary>
+    /// <summary>The server's domain name as a QR code (SVG), for the status page.</summary>
     [HttpGet("address/qr")]
     public Task<IActionResult> GetAddressQr()
         => Guard(_ =>

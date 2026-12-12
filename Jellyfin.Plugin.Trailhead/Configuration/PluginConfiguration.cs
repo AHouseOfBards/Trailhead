@@ -14,7 +14,7 @@ internal sealed class TrailheadOwnedAttribute : Attribute
 /// <summary>Trailhead's saved settings. Empty until the setup flow has run.</summary>
 public class PluginConfiguration : BasePluginConfiguration
 {
-    /// <summary>The web address the certificate is for (a Dynu name). Empty until setup has claimed one.</summary>
+    /// <summary>The domain name the certificate is for (a Dynu name). Empty until setup has claimed one.</summary>
     [TrailheadOwned]
     public string Hostname { get; set; } = string.Empty;
 
