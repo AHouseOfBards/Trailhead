@@ -4,13 +4,13 @@ Remote access for Jellyfin: a web address, a certificate, the router and Jellyfi
 
 ## Installing
 
-Trailhead is a 0.9.0 beta. In Jellyfin, open **Dashboard → Plugins → Repositories** and add Campground's repository:
+Trailhead is a 0.9.0 beta. In Jellyfin, open **Dashboard → Plugins → Repositories** (in Jellyfin 12.4 the button is "Manage Repositories") and add this repository:
 
 ```
-https://ahouseofbards.github.io/Campground-Jellyfin/manifest.json
+https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/manifest.json
 ```
 
-Then install **Trailhead** from **Dashboard → Plugins → Catalog** and restart Jellyfin.
+Then install Trailhead from the plugin list and restart Jellyfin.
 
 ## What you need
 
@@ -21,47 +21,37 @@ Then install **Trailhead** from **Dashboard → Plugins → Catalog** and restar
 
 ## Setting it up
 
-Open **Dashboard → Plugins → Trailhead** and follow the steps:
+Open **Dashboard → Plugins → Trailhead** and follow the steps. When it's done, use `https://` plus your web address as the server in the Jellyfin apps.
 
-1. **Your Dynu key.** Trailhead opens the Dynu page where you make an API key. Paste it in. Trailhead stores it encrypted on the server.
-2. **Your name.** Pick an address such as `yourname.freeddns.org`. Trailhead claims it in your Dynu account.
-3. **Set up remote access.** Trailhead checks your network, gets a certificate, sets Jellyfin up and asks your router to forward one port. Jellyfin restarts once along the way.
-4. **The result.** You get your address, a QR code for your phone, and a check from outside. If the router wouldn't take the forward, the page shows the values to add, with steps for your router.
-
-Then turn Wi-Fi off on your phone and open your address to try it for real.
+If Jellyfin runs in Docker, publish Trailhead's port (8443 by default) as well as Jellyfin's. The page shows the exact line to add.
 
 ## What Trailhead changes
 
-- **Your router:** one forward, outside port 443 to Trailhead's port on this server. Trailhead only touches forwards it made.
+- **Your router:** one forward, from outside port 443 to Trailhead's port on this server. If the router won't use 443, Trailhead falls back to another port (10443, or Trailhead's own port) and says so. It only touches forwards it made.
 - **Old forwards of Jellyfin's own ports:** if your router still forwards 8096 and 8920 (or the ports you moved Jellyfin to), or 1900 and 7359, to this server, the page offers to close them. It does that only when you press the button.
-- **This server's firewall:** one rule for Trailhead's port. On Windows it is limited to Jellyfin's program and private networks. On Linux it is limited to the port.
-- **Jellyfin's network settings:** allow remote connections, trust Trailhead as a proxy, your published address, and your home networks. Each one is written down before it's changed, so it can be put back.
-- **Your Dynu account:** the name you picked, pointed at your home's address and kept up to date when that address changes.
+- **This server's firewall:** one rule for Trailhead's port. On Windows it covers Jellyfin's program on private networks, and on Public networks only if you press the button for it; Windows may ask for administrator permission on the server when you do. On Linux the rule is limited to the port.
+- **Jellyfin's network settings:** allow remote connections, accept Trailhead's forwarded visits, set your web address as Jellyfin's outside address, and set your home networks. Each one is written down before it's changed, so it can be put back.
+- **Your Dynu account:** the web address you picked, pointed at your home's address and kept up to date when that address changes.
 
-Trailhead also runs a small HTTPS server of its own on its port and passes the traffic to Jellyfin. Jellyfin's own port stays as it was.
+Trailhead answers on its own port and passes visits to Jellyfin. Jellyfin's own port stays as it was.
 
 ## What becomes public
 
-- **Your name.** Every certificate is listed in public logs, and scanners find new names within minutes.
-- **Your home's address**, to anyone who looks up your name.
-- **The outside check.** Trailhead asks check-host.net to connect to your address during setup, when you press "Run checks now", and at most once a day after that. They keep a public record of each check. You can turn this off on Trailhead's page.
+- **Your web address.** Every certificate is listed in public logs, and scanners find new addresses within minutes.
+- **Your home's address**, to anyone who looks up your web address.
+- **The outside check.** Trailhead asks check-host.net to connect to your web address during setup, when you press "Run checks now", and at most once a day after that. They keep a public record of each check. You can turn this off on Trailhead's page.
 
 Trailhead also asks GitHub once a day for Jellyfin's newest release, so it can tell you when there's an update. You can turn that off too.
 
-## Staying safe
-
-- Give every account a strong password, the administrator most of all.
-- Give this server a fixed address on your router (a DHCP reservation), so the forward keeps pointing at it.
+So give every account a strong password, the administrator most of all, and give this server a fixed address on your router (a DHCP reservation) so the forward keeps pointing at it.
 
 ## Removing it
 
-Press **Remove** on Trailhead's page. It takes away the router forward, the firewall rule and Trailhead's port, puts Jellyfin's settings back as they were (you can keep any of them), and deletes the name from Dynu if Trailhead made it. Jellyfin restarts afterwards.
+Press **Remove** on Trailhead's page. It takes away the router forward, the firewall rule and Trailhead's port, puts Jellyfin's settings back as they were (you can keep any of them), and deletes the web address from Dynu if Trailhead made it. Jellyfin restarts afterwards.
 
-If something goes wrong, **Download diagnostics** on the same page gives you a zip to share when you ask for help. Keys and tokens are always taken out, and so are your name and address unless you tick the box.
+If something goes wrong, **Download diagnostics** on the same page gives you a zip to share when you ask for help. Keys and tokens are always taken out, and so are your web address and home address unless you tick the box.
 
-## For other plugins
-
-Other Campground plugins can ask Trailhead to open ports for them. You approve each request on Trailhead's page, or let them through without asking. Trailhead closes them again when the plugin is turned off or removed.
+Other Campground plugins can ask Trailhead to open ports for them; you approve each request on Trailhead's page.
 
 ## Part of Campground
 
