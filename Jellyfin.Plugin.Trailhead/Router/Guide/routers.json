@@ -1,6 +1,6 @@
 {
   "_comment": [
-    "Router port-forwarding instructions, ported from RASA. Adding a router is a pull request, not a release:",
+    "Router port-forwarding instructions, ported from an earlier tool. Adding a router is a pull request, not a release:",
     "this file ships inside the plugin and is never downloaded at run time.",
     "",
     "Every entry carries a 'source': the vendor page its menu path was checked against. An entry without one",
@@ -35,7 +35,7 @@
       "banner": ["ASUS"]
     },
     "path": "WAN → Virtual Server / Port Forwarding",
-    "note": "Switch 'Enable Port Forwarding' to ON first. It is off by default and the table will not accept rows until it is. Then use 'Add profile'. Older ASUSWRT calls the page Virtual Server and lists the rules on the page instead.",
+    "note": "Switch 'Enable Port Forwarding' to ON first. It is off by default and the table will not accept rows until it is. Then use 'Add profile'.",
     "reservationPath": "LAN → DHCP Server → Manually Assigned IP around the DHCP list",
     "source": "https://www.asus.com/support/faq/1037906/"
   },
@@ -207,7 +207,7 @@
       "banner": ["Spectrum", "Charter"]
     },
     "path": "My Spectrum app → Services → Network Equipment → your router → Advanced Settings",
-    "note": "The Add Port Assignment button stays greyed out until you have reserved this computer's address on the same screen. Reserve it first and the button turns blue.",
+    "note": "The Add Port Assignment button stays greyed out until you have reserved this computer's address on the same screen.",
     "reservationPath": "the same screen: open this computer under Create IP Reservations and turn on Reserve IP Address",
     "source": "https://www.spectrum.net/support/internet/managing-advanced-settings-my-spectrum-app"
   },
@@ -244,7 +244,7 @@
       "banner": ["Sky Hub", "Sky Max Hub", "SR102", "SR203", "SR213"]
     },
     "path": "My Sky app → Broadband → Product Settings → Advanced settings",
-    "note": "Sky moved these settings out of the hub's own pages and into the app for the Max Hub. On an older Sky Hub 4 or earlier they are still at http://192.168.0.1 under Advanced → Security → Services → Add Service.",
+    "note": "On the Max Hub the settings are in the Sky app. On a Sky Hub 4 or earlier they are at http://192.168.0.1 under Advanced → Security → Services → Add Service.",
     "reservationPath": "the same Advanced settings screen, where the device is selected before the ports",
     "source": "https://helpforum.sky.com/t5/Sky-Broadband/Sky-Hub-How-to-Configure-Port-Forwarding/ta-p/707150"
   },
@@ -256,7 +256,7 @@
       "banner": ["Livebox", "Orange"]
     },
     "path": "Paramètres avancés → Réseau → NAT/PAT",
-    "note": "Orange calls port forwarding NAT/PAT. The rule will not accept this computer until it has a fixed address, so set that first in DHCP. Older Livebox 4 and 5 firmware put the same page under Configuration avancée.",
+    "note": "Orange calls port forwarding NAT/PAT. The rule will not accept this computer until it has a fixed address, so reserve that first (path below). Older Livebox 4 and 5 firmware put the same page under Configuration avancée.",
     "reservationPath": "Paramètres avancés → Réseau → DHCP, by giving this computer a fixed address",
     "source": "https://assistancepro.orange.fr/internet_livebox/utiliser/parametrages_avances_vpn_adresse_ip/livebox_5_6_pro/livebox__et___configurer_les_regles_nat_pour_pouvoir_utiliser_certains_jeux_ou_applications_serveur-393929"
   },
@@ -305,7 +305,7 @@
       "banner": ["Rogers", "Ignite"]
     },
     "path": "Rogers Xfinity app → WiFi → View WiFi equipment → Advanced Settings → Port Forwarding → Add Port Forward",
-    "note": "Rogers moved these settings into the app; the gateway's own pages no longer offer them. Give this computer a static address first or it will not appear in the device list.",
+    "note": "The settings are in the Rogers app, not the gateway's own pages. Give this computer a static address first or it will not appear in the device list.",
     "reservationPath": "the same Advanced Settings screen, under the device's details",
     "source": "https://www.rogers.com/support/internet/use-port-forwarding-with-ignite-wifi-hub"
   },
@@ -314,7 +314,6 @@
     "name": "Your router",
     "match": {},
     "path": "the section called 'Port Forwarding', 'Virtual Server', 'NAT', or 'Applications & Gaming'",
-    "note": "Menu names vary between manufacturers and firmware versions.",
     "reservationPath": "the DHCP settings, usually called 'Address Reservation' or 'Static Lease'"
   }
 }
