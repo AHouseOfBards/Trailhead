@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/images/icon.jpg",
     "versions": [
       {
+        "version": "0.9.1.0",
+        "changelog": "Beta. Fixes from the first home test: a VPN on the server no longer stops setup, the domain name points at your router's address and setup fills it in itself, and the certificate step works on networks that intercept name lookups. The page says \"domain name\" throughout and counts the setup steps.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/AHouseOfBards/Trailhead/releases/download/v0.9.1/trailhead_0.9.1.0.zip",
+        "checksum": "00000000000000000000000000000000",
+        "timestamp": "2026-12-12T00:00:00Z"
+      },
+      {
         "version": "0.9.0.0",
         "changelog": "Beta. The first release: a free Dynu address, a Let's Encrypt certificate, the router forward and Jellyfin's network settings, set up from one page in the dashboard. Remove puts everything back.",
         "targetAbi": "12.0.0.0",
