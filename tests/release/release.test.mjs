@@ -86,8 +86,11 @@ test('an empty manifest is refused, not passed', (t) => {
     assert.notStrictEqual(r.run('stamp', 'b'.repeat(32), '2026-12-11T00:00:00Z').status, 0);
 });
 
+// The stamp tests start from the entry as committed before a release: main's own entry is stamped once released.
+const unstamped = (m) => { entry(m).checksum = PLACEHOLDER; };
+
 test('stamp puts the real checksum and time in, once', (t) => {
-    const r = rig(t);
+    const r = rig(t, unstamped);
     const md5 = '0123456789abcdef0123456789abcdef';
     const first = r.run('stamp', md5, '2026-12-11T12:00:00Z');
     assert.strictEqual(first.status, 0, first.stderr);
@@ -102,7 +105,7 @@ test('stamp puts the real checksum and time in, once', (t) => {
 
 test('stamp refuses the placeholder, a short checksum and a bad time', (t) => {
     for (const [md5, time] of [[PLACEHOLDER, '2026-12-11T12:00:00Z'], ['abc', '2026-12-11T12:00:00Z'], ['a'.repeat(32), 'yesterday']]) {
-        const r = rig(t);
+        const r = rig(t, unstamped);
         assert.notStrictEqual(r.run('stamp', md5, time).status, 0, md5 + ' ' + time);
         assert.strictEqual(entry(r.manifest()).checksum, PLACEHOLDER);
     }
