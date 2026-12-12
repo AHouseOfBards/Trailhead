@@ -392,6 +392,9 @@ export function statusState(status, health) {
         fix = { kind: 'restart', key: 'restart.button', args: {} };
     } else if (!first && s.EndState === 'works_at_home' && s.EndReason === 'router_later') {
         fix = { kind: 'finish_router', key: 'statusPage.finishRouter', args: {} };
+    } else if (!first && s.EndState === 'works_at_home' && s.EndReason === 'router_waiting') {
+        // A check from outside now: once the router has opened the port, it finishes the move.
+        fix = { kind: 'check_now', key: 'statusPage.runChecks', args: {} };
     }
     return {
         key: kept ? 'end.proxy_kept' : (works ? 'end.working' : 'end.works_at_home'),
@@ -409,7 +412,8 @@ export function statusState(status, health) {
  */
 export function vpnHintFor(status, check) {
     const s = status || {};
-    return s.EndState === 'works_at_home' && s.EndReason === 'not_reachable' && !!check && check.Nat === 'Mismatch';
+    // A router that never opens the port may be a VPN instead: the replies leave through the VPN (owner's test).
+    return s.EndState === 'works_at_home' && (s.EndReason === 'not_reachable' || s.EndReason === 'router_waiting') && !!check && check.Nat === 'Mismatch';
 }
 
 /** What the network check found, in plain words: a list of { key, args }. */
@@ -2184,6 +2188,7 @@ export function createController(view, env) {
         const kind = $('th-end-fix-button').getAttribute('data-fix');
         if (kind === 'restart') { return restartNow(); }
         if (kind === 'move_port') { return movePort(); }
+        if (kind === 'check_now') { return runChecks(); }
         if (kind !== 'finish_router') { return undefined; }
         return act(function () {
             return call('POST', 'setup/answer', { FinishRouterLater: false }).then(function () {

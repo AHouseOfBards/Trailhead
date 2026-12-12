@@ -219,11 +219,13 @@
   "home.not_proven": "Trailhead couldn't check from outside. Test it from your phone.",
   "home.not_reachable": "Nothing outside could connect. Check the forward on your router below, then test from your phone.",
   "home.port_taken": "Another server on your network has Trailhead's outside port, and Trailhead's own port didn't work from outside either. Check the router, then try again.",
+  "home.router_waiting": "Your router hasn't opened Trailhead's own port yet. Trailhead checks again every 10 minutes for half an hour.",
   "fix.movePort": "Use port {port}",
   "movePort.moved": "Done. Trailhead now uses port {port}.",
   "movePort.not_taken": "Trailhead answers on its port again, so nothing changed.",
   "movePort.failed": "Trailhead's own port didn't work from outside either. Check the router, then try again.",
   "movePort.could_not_check": "Trailhead couldn't check from outside, so nothing changed.",
+  "movePort.waiting": "Port {port} is forwarded, but your router hasn't opened it yet. Trailhead checks again every 10 minutes for half an hour.",
   "movePort.working": "Moving to port {port} and checking it from outside. This can take a few minutes.",
   "movePort.still_running": "The move is still going. Reload this page in a few minutes to see how it ended.",
 

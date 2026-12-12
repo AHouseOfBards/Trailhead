@@ -198,6 +198,7 @@ public sealed class HealthServices : IDisposable
                 Sync = () => sync.Last,
                 Outside = outside,
                 MovePort = (result, _) => sp.GetService<Wizard.WizardServices>() is { } wizard ? wizard.MovePortFromHealthAsync(result) : Task.FromResult(Wizard.MovePortOutcomes.Failed),
+                MoveWaiting = () => sp.GetService<Wizard.WizardServices>() is { } wizard && wizard.Runner.MoveWaiting,
                 Phone = sp.GetService<PhoneTest>(),
                 Watch = sp.GetService<PublicAddressWatch>(),
                 Update = ct => Updates.RunAsync(ct),

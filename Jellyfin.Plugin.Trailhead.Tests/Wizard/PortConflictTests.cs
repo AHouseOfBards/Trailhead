@@ -28,6 +28,7 @@ public sealed class PortConflictTests
             Sync = () => null,
             Outside = rig.Outside,
             MovePort = canMove ? (result, _) => rig.Runner.MovePortAsync(result) : null,
+            MoveWaiting = () => rig.Runner.MoveWaiting,
             Alerts = new Jellyfin.Plugin.Trailhead.Tests.Health.RecordingSink(),
             Folder = () => folder.Path,
             HashKey = new byte[32],
@@ -116,19 +117,21 @@ public sealed class PortConflictTests
     }
 
     [Fact]
-    public async Task When_its_own_port_does_not_work_either_both_of_its_forwards_go_and_setup_says_why()
+    public async Task When_another_server_answers_on_its_own_port_too_both_of_its_forwards_go_and_setup_says_why()
     {
         await using var rig = await RunnerRig.StartAsync();
         rig.Outside.ByPort[443] = OutsideState.OtherServer;
-        rig.Outside.ByPort[8443] = OutsideState.NotReachable;
+        rig.Outside.ByPort[8443] = OutsideState.OtherServer;
 
         var snap = await rig.RunThroughAsync();
 
         Assert.Equal(EndStates.WorksAtHomeOnly, snap.Outcome?.State);
         Assert.Equal(HomeReasons.PortTaken, snap.Outcome?.Reason);
+        Assert.Equal(1, rig.Outside.Asked.Count(p => p == 8443));
         Assert.Empty(rig.Router.Igd.Mappings);
         Assert.DoesNotContain(rig.Router.Store.Load(), r => r.State == ForwardStates.Active);
         Assert.False(rig.Progress.ReadNotes().ContainsKey(NoteKeys.PortTaken));
+        Assert.False(rig.Runner.MoveWaiting);
     }
 
     // The owner's router: 8443 timed out 26 s after the map, both forwards went, and 8443 answered from outside soon after.
@@ -153,16 +156,93 @@ public sealed class PortConflictTests
         Assert.Equal(8443, Assert.Single(rig.Router.Store.Load(), r => r.State == ForwardStates.Active).ExternalPort);
     }
 
+    // 0.9.4 on the owner's router: three checks over 70 s all timed out, the forward went, and 8443 answered from six
+    // countries a few minutes later. Owner's choice: keep the forward and check again.
     [Fact]
-    public async Task A_new_forward_that_never_answers_is_checked_a_few_times_then_released()
+    public async Task A_new_forward_that_does_not_answer_yet_stays_and_setup_says_it_waits_for_the_router()
     {
         await using var rig = await RunnerRig.StartAsync();
         rig.Outside.ByPort[443] = OutsideState.OtherServer;
         rig.Outside.ByPort[8443] = OutsideState.NotReachable;
 
-        await rig.RunThroughAsync();
+        var snap = await rig.RunThroughAsync();
 
         Assert.Equal(3, rig.Outside.Asked.Count(p => p == 8443));
+        Assert.Equal((EndStates.WorksAtHomeOnly, HomeReasons.RouterWaiting), (snap.Outcome?.State, snap.Outcome?.Reason));
+        Assert.Equal(8443, Assert.Single(rig.Router.Igd.Mappings).External);
+        Assert.Equal(8443, Assert.Single(rig.Router.Store.Load(), r => r.State == ForwardStates.Active).ExternalPort);
+        Assert.True(rig.Runner.MoveWaiting);
+        // Not proven, so the published address doesn't carry the port yet.
+        Assert.DoesNotContain(rig.Network.Config.ReadFile().PublishedServerUriBySubnet, u => u.Contains(":8443", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task While_it_waits_each_health_run_asks_outside_and_the_first_answer_from_Trailhead_finishes_the_move()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        using var folder = new Jellyfin.Plugin.Trailhead.Tests.Acme.TempFolder();
+        rig.Outside.ByPort[443] = OutsideState.OtherServer;
+        rig.Outside.ByPort[8443] = OutsideState.NotReachable;
+        await rig.RunThroughAsync();
+        using var health = HealthOver(rig, folder);
+        rig.Outside.Asked.Clear();
+
+        // Ten minutes on: still nothing. The run asks anyway (not once a day) and keeps waiting.
+        var first = await health.RunAsync(CancellationToken.None);
+        Assert.Equal(new[] { 8443 }, rig.Outside.Asked);
+        Assert.Equal("router_waiting", first.Checks.Single(c => c.Id == CheckIds.Outside).Code);
+        Assert.True(rig.Runner.MoveWaiting);
+        Assert.Equal(8443, Assert.Single(rig.Router.Igd.Mappings).External);
+
+        // The router has opened it.
+        rig.Outside.ByPort[8443] = OutsideState.Working;
+        var second = await health.RunAsync(CancellationToken.None);
+
+        Assert.Equal(new[] { 8443, 8443 }, rig.Outside.Asked);
+        Assert.Equal("working", second.Checks.Single(c => c.Id == CheckIds.Outside).Code);
+        Assert.False(rig.Runner.MoveWaiting);
+        Assert.Equal(EndStates.Working, rig.Progress.Read().Outcome?.State);
+        Assert.Equal("443", rig.Progress.ReadNotes()[NoteKeys.PortTaken]);
+        Assert.Contains("external=https://" + RunnerRig.Host + ":8443", rig.Network.Config.ReadFile().PublishedServerUriBySubnet);
+
+        // Moved: back to once a day.
+        await health.RunAsync(CancellationToken.None);
+        Assert.Equal(2, rig.Outside.Asked.Count);
+    }
+
+    [Fact]
+    public async Task After_half_an_hour_without_an_answer_the_forward_goes_and_the_page_offers_the_button_again()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        using var folder = new Jellyfin.Plugin.Trailhead.Tests.Acme.TempFolder();
+        rig.Outside.ByPort[443] = OutsideState.OtherServer;
+        rig.Outside.ByPort[8443] = OutsideState.NotReachable;
+        await rig.RunThroughAsync();
+        Assert.True(rig.Runner.MoveWaiting);
+        rig.Progress.ChangeNotes(n => n[NoteKeys.PortWaitingSince] = DateTimeOffset.UtcNow.AddMinutes(-31).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        using var health = HealthOver(rig, folder);
+
+        await health.RunAsync(CancellationToken.None);
+
+        Assert.False(rig.Runner.MoveWaiting);
+        Assert.Empty(rig.Router.Igd.Mappings);
+        Assert.DoesNotContain(rig.Router.Store.Load(), r => r.State == ForwardStates.Active);
+        Assert.Equal((EndStates.WorksAtHomeOnly, HomeReasons.PortTaken), (rig.Progress.Read().Outcome?.State, rig.Progress.Read().Outcome?.Reason));
+    }
+
+    [Fact]
+    public async Task Another_server_answering_on_its_own_port_while_it_waits_ends_the_wait_at_once()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        rig.Outside.ByPort[443] = OutsideState.OtherServer;
+        rig.Outside.ByPort[8443] = OutsideState.NotReachable;
+        await rig.RunThroughAsync();
+        Assert.True(rig.Runner.MoveWaiting);
+
+        rig.Outside.ByPort[8443] = OutsideState.OtherServer;
+        Assert.Equal(MovePortOutcomes.Failed, await rig.Runner.MovePortAsync());
+
+        Assert.False(rig.Runner.MoveWaiting);
         Assert.Empty(rig.Router.Igd.Mappings);
     }
 
@@ -173,7 +253,7 @@ public sealed class PortConflictTests
     {
         await using var rig = await RunnerRig.StartAsync();
         rig.Outside.ByPort[443] = OutsideState.OtherServer;
-        rig.Outside.ByPort[8443] = OutsideState.NotReachable;
+        rig.Outside.ByPort[8443] = OutsideState.OtherServer;
         await rig.RunThroughAsync();
         Assert.Empty(rig.Router.Igd.Mappings);
 

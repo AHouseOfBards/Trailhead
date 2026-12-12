@@ -46,6 +46,12 @@ internal sealed class HealthEnvironment
     /// </summary>
     internal Func<OutsideResult, CancellationToken, Task<string>>? MovePort { get; init; }
 
+    /// <summary>
+    /// True while Trailhead keeps its own port forwarded and waits for the router to open it: every run asks outside
+    /// (not once a day) and hands the answer to <see cref="MovePort"/>, which finishes the move or gives up.
+    /// </summary>
+    internal Func<bool>? MoveWaiting { get; init; }
+
     internal PhoneTest? Phone { get; init; }
 
     internal PublicAddressWatch? Watch { get; init; }
@@ -449,7 +455,8 @@ internal sealed class HealthService : IDisposable
         // reuses the last answer in between. "Run checks now" (askOutside) always asks. An answer from the old TCP
         // check (no "via") is asked again once: it couldn't tell Trailhead from another server, and a server set up
         // with 0.9.1 should find out within ten minutes of the update, not a day later.
-        if (known is null && !askOutside && before?.Checks?.FirstOrDefault(c => c.Id == CheckIds.Outside) is { Facts: { } facts } last
+        var waiting = known is null && TryGet(() => _env.MoveWaiting?.Invoke() == true, out var w) && w;
+        if (known is null && !askOutside && !waiting && before?.Checks?.FirstOrDefault(c => c.Id == CheckIds.Outside) is { Facts: { } facts } last
             && facts.GetValueOrDefault(OutsideViaFact) == OutsideVia
             && facts.TryGetValue(OutsideRanFact, out var ranText)
             && DateTimeOffset.TryParse(ranText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ran)
@@ -492,7 +499,32 @@ internal sealed class HealthService : IDisposable
             return new HealthCheck(CheckIds.Outside, CheckState.CouldNotTell, "could_not_check", null, false, ranFacts);
         }
 
-        if (result.State == OutsideState.OtherServer && known is null && _env.MovePort is { } move
+        if (waiting && _env.MovePort is { } finish)
+        {
+            // Trailhead's own port is forwarded and the router hadn't opened it: this answer finishes the move, keeps
+            // waiting, or gives up (the runner decides, with the time the wait began).
+            string outcome;
+            try
+            {
+                outcome = await finish(result, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogInformation("Trailhead couldn't check the move to its own port ({Error})", e.GetType().Name);
+                outcome = Wizard.MovePortOutcomes.Failed;
+            }
+
+            if (outcome == Wizard.MovePortOutcomes.Moved)
+            {
+                return new HealthCheck(CheckIds.Outside, CheckState.Ok, "working", null, false, ranFacts);
+            }
+
+            if (outcome == Wizard.MovePortOutcomes.Waiting)
+            {
+                return new HealthCheck(CheckIds.Outside, CheckState.CouldNotTell, "router_waiting", null, false, NotReachableFacts(ranFacts, result.Reason));
+            }
+        }
+        else if (result.State == OutsideState.OtherServer && known is null && _env.MovePort is { } move
             && TryGet(() => _env.Forwards(), out var forwards) && forwards?.Any(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == port && f.State == ForwardStates.Active) == true)
         {
             // Fix it (T51, T59): Trailhead's own forward reaches another server, so it moves to its own port, as setup

@@ -59,6 +59,9 @@ internal static class HomeReasons
 
     /// <summary>Another server answers on the outside port, and Trailhead's own port didn't work either (or couldn't be tried).</summary>
     internal const string PortTaken = "port_taken";
+
+    /// <summary>Another server has the outside port; Trailhead's own port is forwarded, and the router hasn't opened it yet.</summary>
+    internal const string RouterWaiting = "router_waiting";
 }
 
 /// <summary>What "Use Trailhead's own port" did. Codes the page looks up.</summary>
@@ -84,6 +87,9 @@ internal static class MovePortOutcomes
 
     /// <summary>The page's move has started in the background; the page asks how it went.</summary>
     internal const string Started = "started";
+
+    /// <summary>Trailhead's own port is forwarded and the router hasn't opened it yet; the health run checks again.</summary>
+    internal const string Waiting = "waiting";
 }
 
 /// <summary>Notes the router and outside steps leave for the status page, in setup.json.</summary>
@@ -102,6 +108,14 @@ internal static class NoteKeys
 
     /// <summary>The outside port another server on the network answers on, once Trailhead has moved off it.</summary>
     internal const string PortTaken = "port_taken";
+
+    /// <summary>
+    /// While Trailhead waits for the router to open its own port: the taken outside port. With
+    /// <see cref="PortWaitingSince"/>, when the wait began.
+    /// </summary>
+    internal const string PortWaiting = "port_waiting";
+
+    internal const string PortWaitingSince = "port_waiting_since";
 
     /// <summary>What "Allow Trailhead on this network" did: a <see cref="FirewallOutcome"/> by name.</summary>
     internal const string PublicFirewall = "public_firewall";
@@ -232,8 +246,15 @@ internal sealed class RunnerEnvironment
     /// </summary>
     internal TimeSpan NewForwardWait { get; init; } = TimeSpan.FromSeconds(20);
 
-    /// <summary>Outside checks of a new forward before it counts as not working.</summary>
+    /// <summary>Outside checks of a new forward before Trailhead stops checking at once and waits for the router.</summary>
     internal int NewForwardChecks { get; init; } = 3;
+
+    /// <summary>
+    /// How long Trailhead keeps its own port forwarded while the router hasn't opened it, checked again at each health
+    /// run, before it gives up and removes the forward. The owner's router answered on 8443 minutes after the map,
+    /// long after setup had removed it (owner's choice: keep it and check again, about half an hour).
+    /// </summary>
+    internal TimeSpan RouterWaitFor { get; init; } = TimeSpan.FromMinutes(30);
 
     /// <summary>For the interruption test: called after each step is recorded; a throw there is an interruption.</summary>
     internal Action<SetupStep>? AfterStep { get; init; }
@@ -889,19 +910,19 @@ internal sealed class SetupRunner : IDisposable
         {
             // Another server has the port (a forward the admin made to another machine wins over ours on some
             // routers, and the router still reads ours back). Trailhead moves to its own port rather than fight.
-            var moved = await MoveOffTakenPortAsync(host, ct).ConfigureAwait(false);
-            if (moved is null)
+            switch (await MoveOffTakenPortAsync(host, ct).ConfigureAwait(false))
             {
-                return false;
+                case MoveResult.Stopped:
+                    return false;
+                case MoveResult.Moved:
+                    return Proven();
+                case MoveResult.Waiting:
+                    Finish(EndStates.WorksAtHomeOnly, HomeReasons.RouterWaiting);
+                    return false;
+                default:
+                    Finish(EndStates.WorksAtHomeOnly, HomeReasons.PortTaken);
+                    return false;
             }
-
-            if (moved == true)
-            {
-                return Proven();
-            }
-
-            Finish(EndStates.WorksAtHomeOnly, HomeReasons.PortTaken);
-            return false;
         }
 
         // Only when our mapping of 443 reads back right and the outside says 443 is blocked, try one unusual
@@ -1150,14 +1171,23 @@ internal sealed class SetupRunner : IDisposable
         return result;
     }
 
+    private enum MoveResult
+    {
+        Moved,
+        NotMoved,
+        Waiting,
+        Stopped,
+    }
+
     /// <summary>
     /// Another server answers on Trailhead's outside port: forward Trailhead's own Edge port (outside = inside, e.g.
-    /// 8443) and check it from outside. Proven: the old forward goes, the address carries the new port, and a note
-    /// says which port was taken. Not proven: the new forward goes too. Trailhead's old forward goes either way,
-    /// since the check showed it reaches another server. Only Trailhead's own forwards are ever touched.
-    /// True: moved. False: not moved. Null: setup stopped (the published address couldn't be written).
+    /// 8443) and check it from outside. Proven: the address carries the new port, and a note says which port was
+    /// taken. Mapped but not answering yet: the forward stays and Trailhead waits for the router (see
+    /// <see cref="RunnerEnvironment.RouterWaitFor"/>). Mapped and another server answers there too, or not mapped:
+    /// the new forward goes. Trailhead's old forward goes either way, since the check showed it reaches another
+    /// server. Only Trailhead's own forwards are ever touched.
     /// </summary>
-    private async Task<bool?> MoveOffTakenPortAsync(string host, CancellationToken ct, bool asked = false)
+    private async Task<MoveResult> MoveOffTakenPortAsync(string host, CancellationToken ct, bool asked = false)
     {
         var taken = OurForward();
         var takenPort = taken?.ExternalPort ?? ExternalPort();
@@ -1168,15 +1198,16 @@ internal sealed class SetupRunner : IDisposable
         {
             // A forward the admin made, or Docker's: not Trailhead's to change.
             _logger.LogInformation("Another server answers on port {Port}, and Trailhead has no forward of its own it could move.", takenPort);
-            return false;
+            return MoveResult.NotMoved;
         }
 
         var map = await _env.Map(edgePort, edgePort, ct).ConfigureAwait(false);
-        var tried = map.Forward;
+        var tried = map.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease ? map.Forward : null;
         var proven = false;
-        if (map.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease && tried is not null)
+        var otherThere = false;
+        if (tried is not null)
         {
-            for (var i = 0; i < Math.Max(1, _env.NewForwardChecks) && !proven; i++)
+            for (var i = 0; i < Math.Max(1, _env.NewForwardChecks) && !proven && !otherThere; i++)
             {
                 if (i > 0)
                 {
@@ -1185,39 +1216,76 @@ internal sealed class SetupRunner : IDisposable
 
                 var answer = await CheckOutsideAsync(host, edgePort, ct).ConfigureAwait(false);
                 proven = answer.State == OutsideState.Working;
-                if (answer.State == OutsideState.OtherServer)
-                {
-                    // Something else answered there: waiting won't make it Trailhead.
-                    break;
-                }
+
+                // Something else answered there: waiting won't make it Trailhead.
+                otherThere = answer.State == OutsideState.OtherServer;
             }
         }
 
-        if (taken is not null)
+        if (taken is not null && taken.Id != tried?.Id)
         {
             await _env.Release(taken.Id, ct).ConfigureAwait(false);
         }
 
-        if (!proven)
+        if (proven)
         {
-            if (tried is not null && tried.Id != taken?.Id)
-            {
-                await _env.Release(tried.Id, ct).ConfigureAwait(false);
-            }
-
-            _logger.LogInformation("Another server answers on port {Port}, and Trailhead's own port {Edge} didn't work from outside either.", takenPort, edgePort);
-            return false;
+            return await ProvenMoveAsync(takenPort, edgePort, ct).ConfigureAwait(false);
         }
 
+        if (tried is not null && !otherThere)
+        {
+            var since = _env.Time.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+            SetNotes(n =>
+            {
+                n[NoteKeys.PortWaiting] = takenPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                n[NoteKeys.PortWaitingSince] = since;
+            });
+            _logger.LogInformation("Another server answers on port {Port}; Trailhead's own port {Edge} doesn't answer from outside yet, so its forward stays and Trailhead checks again at the next health run.", takenPort, edgePort);
+            return MoveResult.Waiting;
+        }
+
+        if (tried is not null)
+        {
+            await _env.Release(tried.Id, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogInformation("Another server answers on port {Port}, and Trailhead's own port {Edge} didn't work from outside either.", takenPort, edgePort);
+        return MoveResult.NotMoved;
+    }
+
+    private async Task<MoveResult> ProvenMoveAsync(int takenPort, int edgePort, CancellationToken ct)
+    {
         _logger.LogInformation("Another server answers on port {Port}, so Trailhead now uses port {Edge}.", takenPort, edgePort);
-        SetNotes(n => n[NoteKeys.PortTaken] = takenPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        return await PublishPortAsync(ct).ConfigureAwait(false) ? true : null;
+        SetNotes(n =>
+        {
+            n[NoteKeys.PortTaken] = takenPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            n.Remove(NoteKeys.PortWaiting);
+            n.Remove(NoteKeys.PortWaitingSince);
+        });
+        return await PublishPortAsync(ct).ConfigureAwait(false) ? MoveResult.Moved : MoveResult.Stopped;
+    }
+
+    /// <summary>True while Trailhead's own port is forwarded and it waits for the router to open it.</summary>
+    internal bool MoveWaiting
+    {
+        get
+        {
+            try
+            {
+                return Notes().ContainsKey(NoteKeys.PortWaiting);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>
     /// Moves off a port another server answers on, as setup would. From the page ("Use port 8443") it checks the
     /// port again first. From the health run, <paramref name="known"/> is the answer that run just had: no second
-    /// check, and no health run after it (the caller is one). Never throws.
+    /// check, and no health run after it (the caller is one). While Trailhead waits for the router, this is the check
+    /// again: proven finishes the move, too long or another server there gives up. Never throws.
     /// </summary>
     internal async Task<string> MovePortAsync(OutsideResult? known = null)
     {
@@ -1249,36 +1317,86 @@ internal sealed class SetupRunner : IDisposable
         _outside = known;
         var host = Hostname();
         var now = known ?? await CheckOutsideAsync(host, ExternalPort(), ct).ConfigureAwait(false);
-        string outcome;
-        if (now.State == OutsideState.Working)
-        {
-            outcome = MovePortOutcomes.NotTaken;
-            Proven();
-        }
-        else if (now.State != OutsideState.OtherServer)
-        {
-            return MovePortOutcomes.CouldNotCheck;
-        }
-        else
-        {
-            var moved = await MoveOffTakenPortAsync(host, ct, asked: known is null).ConfigureAwait(false);
-            outcome = moved == true ? MovePortOutcomes.Moved : MovePortOutcomes.Failed;
-            if (moved == true)
-            {
-                Proven();
-            }
-            else if (moved == false)
-            {
-                Finish(EndStates.WorksAtHomeOnly, HomeReasons.PortTaken);
-            }
-        }
+        var outcome = Notes().TryGetValue(NoteKeys.PortWaiting, out var waitingFor)
+            ? await WaitedAsync(waitingFor, now, ct).ConfigureAwait(false)
+            : await MoveCoreAsync(host, now, known is null, ct).ConfigureAwait(false);
 
-        if (known is null)
+        if (known is null && outcome != MovePortOutcomes.CouldNotCheck)
         {
             await EndedAsync().ConfigureAwait(false);
         }
 
         return outcome;
+    }
+
+    private async Task<string> MoveCoreAsync(string host, OutsideResult now, bool asked, CancellationToken ct)
+    {
+        if (now.State == OutsideState.Working)
+        {
+            Proven();
+            return MovePortOutcomes.NotTaken;
+        }
+
+        if (now.State != OutsideState.OtherServer)
+        {
+            return MovePortOutcomes.CouldNotCheck;
+        }
+
+        switch (await MoveOffTakenPortAsync(host, ct, asked).ConfigureAwait(false))
+        {
+            case MoveResult.Moved:
+                Proven();
+                return MovePortOutcomes.Moved;
+            case MoveResult.Waiting:
+                Finish(EndStates.WorksAtHomeOnly, HomeReasons.RouterWaiting);
+                return MovePortOutcomes.Waiting;
+            case MoveResult.NotMoved:
+                Finish(EndStates.WorksAtHomeOnly, HomeReasons.PortTaken);
+                return MovePortOutcomes.Failed;
+            default:
+                return MovePortOutcomes.Failed;
+        }
+    }
+
+    // The check again while Trailhead waits for the router: `now` is the answer on its own port (the forward it keeps
+    // is its active one, so the outside port is that one).
+    private async Task<string> WaitedAsync(string waitingFor, OutsideResult now, CancellationToken ct)
+    {
+        var edgePort = _env.EdgePort() ?? ExternalPort();
+        var takenPort = int.TryParse(waitingFor, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var p) ? p : 443;
+        if (now.State == OutsideState.Working)
+        {
+            if (await ProvenMoveAsync(takenPort, edgePort, ct).ConfigureAwait(false) != MoveResult.Moved)
+            {
+                return MovePortOutcomes.Failed;
+            }
+
+            Proven();
+            return MovePortOutcomes.Moved;
+        }
+
+        var since = Notes().TryGetValue(NoteKeys.PortWaitingSince, out var text)
+            && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var s) ? s : DateTimeOffset.MinValue;
+        var waited = _env.Time.GetUtcNow() - since;
+        if (now.State != OutsideState.OtherServer && waited < _env.RouterWaitFor)
+        {
+            return now.State == OutsideState.NotReachable ? MovePortOutcomes.Waiting : MovePortOutcomes.CouldNotCheck;
+        }
+
+        // Too long, or another server answers on Trailhead's own port too: the forward goes.
+        foreach (var f in _env.Forwards().Where(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == edgePort && f.State == ForwardStates.Active).ToList())
+        {
+            await _env.Release(f.Id, ct).ConfigureAwait(false);
+        }
+
+        SetNotes(n =>
+        {
+            n.Remove(NoteKeys.PortWaiting);
+            n.Remove(NoteKeys.PortWaitingSince);
+        });
+        _logger.LogInformation("Trailhead's own port {Edge} still didn't answer from outside after {Minutes} minutes, so its forward is gone.", edgePort, (int)waited.TotalMinutes);
+        Finish(EndStates.WorksAtHomeOnly, HomeReasons.PortTaken);
+        return MovePortOutcomes.Failed;
     }
 
     private ForwardRecord? OurForward()

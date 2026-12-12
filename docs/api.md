@@ -170,14 +170,15 @@ a new phone-test link and try again), `released` (the try failed too and is gone
 runs it answers 409 `setup_running`.
 
 `POST /trailhead/setup/move-port` starts the move and answers at once with `{ Outcome: "started" }`: the move checks
-from outside twice and can take a minute or two, longer than a proxy in front of Jellyfin may hold a request. A press
-while a move runs joins it. `GET /trailhead/setup/move-port` answers `{ Running, Outcome }`; once `Running` is false,
-`Outcome` is how the last move ended: `moved` (outside port = Trailhead's own port, proven from outside, and the
-published address carries it), `not_taken` (Trailhead answers on the port it has, so nothing moved), `failed`
-(Trailhead's own port didn't work from outside either; both of its forwards are gone) or `could_not_check` (the
-outside check is off or gave no answer). Before any move `Outcome` is null. Only Trailhead's own forwards are
-touched. The health run does the same by itself when its daily outside check finds another server. While setup runs
-the POST answers 409 `setup_running`, and while Remove runs 409 `remove_running`.
+from outside up to four times and can take a few minutes. A press while a move runs joins it.
+`GET /trailhead/setup/move-port` answers `{ Running, Outcome }`; once `Running` is false, `Outcome` is how the last
+move ended: `moved` (outside port = Trailhead's own port, proven from outside, and the published address carries it),
+`not_taken` (Trailhead answers on the port it has, so nothing moved), `waiting` (Trailhead's own port is forwarded
+but doesn't answer from outside yet; the forward stays, each health run checks again, and after 30 minutes without
+an answer it goes), `failed` (another server answers on Trailhead's own port too, or the wait ran out; its forwards
+are gone) or `could_not_check` (the outside check is off or gave no answer). Before any move `Outcome` is null. Only
+Trailhead's own forwards are touched. The health run does the same by itself when its daily outside check finds
+another server. While setup runs the POST answers 409 `setup_running`, and while Remove runs 409 `remove_running`.
 
 `POST /trailhead/firewall/allow-public` answers `{ Outcome, Command, Steps }`. When Jellyfin isn't running as
 administrator, the call waits while Windows' admin prompt is up on the server. `Outcome` is `Added`, `Declined` (the
