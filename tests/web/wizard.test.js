@@ -361,6 +361,40 @@ test('status: works at home says why; finish the router later offers to do it no
     assert.strictEqual(calls(page, 'POST', 'setup/run').length, 1);
 });
 
+test('status: nothing outside connected and the check saw another address than the router\'s: the VPN line, once', async (t) => {
+    const home = (nat, reason) => routes({
+        'GET setup': s.ok(ended('works_at_home', reason, { Check: { Nat: nat, Router: 'Found', Ports: [] } })),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: reason }))
+    });
+
+    const vpn = await open(t, home('Mismatch', 'not_reachable'));
+    assert.strictEqual(text(vpn, 'th-end-reason'), en['home.not_reachable']);
+    assert.ok(shown(vpn, 'th-end-vpn'));
+    assert.strictEqual(text(vpn, 'th-end-vpn'), en['home.vpn']);
+    assertNoRawText(vpn);
+
+    // No VPN line when the addresses matched, or when the outside couldn't be asked at all.
+    assert.ok(!shown(await open(t, home('Direct', 'not_reachable')), 'th-end-vpn'));
+    assert.ok(!shown(await open(t, home('Mismatch', 'not_proven')), 'th-end-vpn'));
+
+    // A failed health check from the address sync's difference (a VPN turned on after setup) carries the line in the
+    // problems list, and the end-state line isn't said a second time.
+    const later = await open(t, routes({
+        'GET setup': s.ok(ended('works_at_home', 'not_reachable', { Check: { Nat: 'Mismatch', Router: 'Found', Ports: [] } })),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'not_reachable', Overall: 'problem' })),
+        'GET health': s.ok({ Report: { Overall: 'problem', Checks: [{ Id: 'outside', State: 'Problem', Code: 'not_reachable', Facts: { reason: 'timeout', vpn: '1' } }] } })
+    }));
+    assert.deepStrictEqual(items(later, 'th-problems-list'), [en['alert.outside.not_reachable'] + ' ' + en['home.vpn']]);
+    assert.ok(!shown(later, 'th-end-vpn'));
+});
+
+test('stopped: the name could not get its address, in words', async (t) => {
+    const page = await open(t, routes({ 'GET setup': s.ok(ended('stopped', 'address_failed')) }));
+    assert.strictEqual(page.controller.phase, 'stopped');
+    assert.strictEqual(text(page, 'th-stopped-text'), en['stop.address_failed']);
+    assertNoRawText(page);
+});
+
 test('status: warnings, problems and router values in words, never a code; manual router values with the reservation', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('works_at_home', 'not_reachable')),

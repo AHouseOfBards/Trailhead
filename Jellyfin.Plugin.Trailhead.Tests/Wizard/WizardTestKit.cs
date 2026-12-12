@@ -2,11 +2,13 @@ using System.Net;
 using System.Text.Json;
 using Jellyfin.Plugin.Trailhead.Acme;
 using Jellyfin.Plugin.Trailhead.Configuration;
+using Jellyfin.Plugin.Trailhead.Dns;
 using Jellyfin.Plugin.Trailhead.Edge;
 using Jellyfin.Plugin.Trailhead.Health;
 using Jellyfin.Plugin.Trailhead.Network;
 using Jellyfin.Plugin.Trailhead.Router;
 using Jellyfin.Plugin.Trailhead.Settings;
+using Jellyfin.Plugin.Trailhead.TestSupport;
 using Jellyfin.Plugin.Trailhead.Tests.Acme;
 using Jellyfin.Plugin.Trailhead.Tests.Router;
 using Jellyfin.Plugin.Trailhead.Tests.Settings;
@@ -22,8 +24,12 @@ internal sealed class ScriptedOutside : IOutsideCheck
 
     internal List<int> Asked { get; } = new();
 
+    /// <summary>Runs as each check is asked, so a test can see what the world looked like then (the name's address).</summary>
+    internal Action? During { get; set; }
+
     public Task<OutsideResult> CheckAsync(string host, int port, CancellationToken ct)
     {
+        During?.Invoke();
         Asked.Add(port);
         return Task.FromResult(new OutsideResult(ByPort.GetValueOrDefault(port, OutsideState.NotChecked)));
     }
@@ -55,9 +61,11 @@ internal sealed class RunnerRig : IAsyncDisposable
 
     private readonly TempFolder _folder = new();
 
-    private RunnerRig(RouterRig router, NetworkConfiguration start)
+    private RunnerRig(RouterRig router, FakeDynu dynu, NetworkConfiguration start)
     {
         Router = router;
+        Dynu = dynu;
+        DomainId = dynu.AddDomain(Host);
         Network = new NetworkRig(start);
         Config = new PluginConfiguration { DynuKey = "cg1:sealed", Hostname = Host };
         Progress = NewProgress();
@@ -65,6 +73,26 @@ internal sealed class RunnerRig : IAsyncDisposable
     }
 
     internal RouterRig Router { get; }
+
+    /// <summary>Dynu, on a real socket, behind the real <see cref="AddressSync"/> setup runs.</summary>
+    internal FakeDynu Dynu { get; }
+
+    internal long DomainId { get; }
+
+    /// <summary>The A record's address as Dynu holds it now; empty when there is none.</summary>
+    internal string HeldV4 => Dynu.Held(DomainId)["ipv4Address"]?.GetValue<string>() ?? string.Empty;
+
+    /// <summary>What the address services see. A VPN on the server makes it differ from the router's WAN.</summary>
+    internal Jellyfin.Plugin.Trailhead.Tests.Health.FixedLookup Lookup { get; } = new() { V4 = IPAddress.Parse("203.0.113.7") };
+
+    /// <summary>
+    /// The router's WAN for the address sync. A fixed answer by default, so tests that count the router's calls
+    /// still see only the mapper's; <see cref="UseRealRouter"/> asks FakeIgd instead.
+    /// </summary>
+    internal IPAddress? RouterWan { get; set; } = IPAddress.Parse("203.0.113.7");
+
+    /// <summary>The real <see cref="NetworkProbe"/> and the sync's router question both go to FakeIgd.</summary>
+    internal bool UseRealRouter { get; set; }
 
     internal NetworkRig Network { get; }
 
@@ -116,7 +144,7 @@ internal sealed class RunnerRig : IAsyncDisposable
     internal Action<SetupStep>? AfterStep { get; set; }
 
     internal static async Task<RunnerRig> StartAsync(NetworkConfiguration? start = null)
-        => new(await RouterRig.StartAsync(), start ?? new NetworkConfiguration());
+        => new(await RouterRig.StartAsync(), await FakeDynu.StartAsync(), start ?? new NetworkConfiguration());
 
     /// <summary>A new Jellyfin start: Known proxies as saved is now in effect, and new copies read the same files.</summary>
     internal void NewStart()
@@ -165,6 +193,7 @@ internal sealed class RunnerRig : IAsyncDisposable
     {
         Runner.Dispose();
         await Router.DisposeAsync();
+        await Dynu.DisposeAsync();
         Network.Dispose();
         _folder.Dispose();
     }
@@ -172,6 +201,39 @@ internal sealed class RunnerRig : IAsyncDisposable
     private static string Json(JsonElement? e) => e is { } v ? v.GetRawText() : "null";
 
     private SetupProgress NewProgress() => new(() => _folder.File("setup.json"), () => Config);
+
+    private readonly SemaphoreSlim _dnsLock = new(1, 1);
+
+    /// <summary>The real address sync over FakeDynu, as the plugin wires it (one state file, one DNS lock).</summary>
+    private AddressSync Sync() => new(
+        () => Config,
+        sealedKey => sealedKey == "cg1:sealed" ? FakeDynu.Key : null,
+        key => DynuClient.Create(key, Log, TimeProvider.System, Dynu.BaseUrl, new DynuClientOptions { MaxAttempts = 2, BackoffBase = TimeSpan.FromMilliseconds(1), RequestTimeout = TimeSpan.FromSeconds(10) }),
+        Lookup,
+        _folder.File("address.json"),
+        new PublicAddressWatch(),
+        _dnsLock,
+        TimeProvider.System,
+        Log)
+    {
+        RouterWan = UseRealRouter
+            ? async ct => (await Router.Finder.FindAsync(ct)).Device is { } d ? await new IgdClient(Router.Http, d.Service).GetExternalAddressAsync(ct) : null
+            : _ => Task.FromResult(RouterWan),
+    };
+
+    private NetworkProbe RealProbe() => new(Router.Finder, Lookup, new NoInterfaces(), new NoFiles(), s => new IgdClient(Router.Http, s), Log);
+
+    private sealed class NoInterfaces : INetworkView
+    {
+        public IReadOnlyList<Nic> Interfaces() => Array.Empty<Nic>();
+    }
+
+    private sealed class NoFiles : IFileProbe
+    {
+        public bool Exists(string path) => false;
+
+        public string? ReadText(string path) => null;
+    }
 
     private SetupRunner NewRunner()
     {
@@ -183,12 +245,13 @@ internal sealed class RunnerRig : IAsyncDisposable
                 UpdateConfig = change => change(Config),
                 Progress = progress,
                 Journal = Network.Journal,
-                Probe = _ => ProbeThrows
+                Probe = ct => ProbeThrows
                     ? throw new InvalidOperationException("probe broke")
-                    : Task.FromResult(new ProbeReport(
+                    : UseRealRouter ? RealProbe().RunAsync(new[] { 8443, 443 }, ct) : Task.FromResult(new ProbeReport(
                         RouterStatus.Found, "FakeRouter Inc.", "FR-1000", null, IPAddress.Parse(RouterRig.Lan), IPAddress.Parse("203.0.113.7"),
                         new PublicAddresses(IPAddress.Parse("203.0.113.7"), null), Nat, Container, Profile, new Privilege(false, false, false),
                         new[] { new PortState(8443, true, null, null), new PortState(443, true, null, null) })),
+                SyncAddress = ct => Sync().RunAsync(ct),
                 CheckInputs = new CheckInputs
                 {
                     AdminKnownProxies = () => AdminProxies,

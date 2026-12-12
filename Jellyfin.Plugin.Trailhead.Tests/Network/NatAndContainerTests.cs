@@ -14,7 +14,7 @@ public sealed class NatAndContainerTests
     [InlineData("10.0.0.2", "203.0.113.7", "DoubleNat")]
     [InlineData("172.16.5.1", "203.0.113.7", "DoubleNat")]
     [InlineData("172.31.255.1", null, "DoubleNat")]
-    [InlineData("203.0.113.7", "203.0.113.8", "Cgnat")]
+    [InlineData("203.0.113.7", "203.0.113.8", "Mismatch")]
     [InlineData("203.0.113.7", "203.0.113.7", "Direct")]
     [InlineData("203.0.113.7", null, "Unknown")]
     [InlineData(null, "203.0.113.7", "Unknown")]

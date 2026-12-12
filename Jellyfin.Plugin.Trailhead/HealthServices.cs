@@ -171,6 +171,7 @@ public sealed class HealthServices : IDisposable
             _logger)
         {
             UpdateConfig = change => ConfigGate.Update(change),
+            RouterWan = router.RouterWanAsync,
         };
     }
 

@@ -124,6 +124,68 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
+    public async Task A_VPN_on_the_server_is_not_CGNAT_setup_goes_on_and_the_name_gets_the_routers_address()
+    {
+        // The owner's test server: the router (FakeIgd, through the real probe) has a public WAN, and the address
+        // services see the VPN's exit. Setup stopped here with the CGNAT message.
+        await using var rig = await ProvenRig();
+        rig.UseRealRouter = true;
+        rig.Router.Igd.WanAddress = "203.0.113.7";
+        rig.Lookup.V4 = IPAddress.Parse("198.51.100.99");
+        var heldAtCheck = new List<string>();
+        rig.Outside.During = () => heldAtCheck.Add(rig.HeldV4);
+
+        var snap = await rig.RunThroughAsync();
+
+        Assert.Equal(EndStates.Working, snap.Outcome?.State);
+        Assert.Equal("Mismatch", rig.Progress.Read().Check?.Nat);
+        Assert.Equal(new[] { "203.0.113.7" }, heldAtCheck);
+        Assert.DoesNotContain(rig.Dynu.Updates, u => u.Contains("198.51.100.99", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Setup_points_the_name_at_this_server_itself_before_the_outside_check()
+    {
+        // Setup used to leave this to the ten-minute task, whose first run is an hour after Jellyfin starts, so the
+        // outside check asked about a name with no address.
+        await using var rig = await ProvenRig();
+        var heldAtCheck = new List<string>();
+        rig.Outside.During = () => heldAtCheck.Add(rig.HeldV4);
+
+        var snap = await rig.RunThroughAsync();
+
+        Assert.Equal(EndStates.Working, snap.Outcome?.State);
+        Assert.Equal(new[] { "203.0.113.7" }, heldAtCheck);
+    }
+
+    [Fact]
+    public async Task When_the_name_cannot_get_an_address_setup_stops_before_the_certificate_and_never_asks_outside()
+    {
+        await using var rig = await ProvenRig();
+        rig.RouterWan = null;
+        rig.Lookup.V4 = null;
+
+        var snap = await rig.RunThroughAsync();
+
+        Assert.Equal(EndStates.Stopped, snap.Outcome?.State);
+        Assert.Equal(StopReasons.AddressFailed, snap.Outcome?.Reason);
+        Assert.Equal(0, rig.CertificateOrders);
+        Assert.Equal(0, rig.Restart.Count);
+        Assert.Empty(rig.Outside.Asked);
+        Assert.Empty(rig.Router.Igd.Calls);
+    }
+
+    [Fact]
+    public void A_setup_record_saved_with_the_old_Cgnat_word_still_loads_as_CGNAT()
+    {
+        var facts = System.Text.Json.JsonSerializer.Deserialize<CheckFacts>("{\"Nat\":\"Cgnat\",\"Router\":\"Found\"}")!;
+
+        Assert.True(facts.IsCgnat);
+        Assert.False(facts.OutsideViewDiffers);
+        Assert.Equal("cgnat", SetupCheck.Decision(facts));
+    }
+
+    [Fact]
     public async Task Double_NAT_is_not_CGNAT_and_setup_goes_on()
     {
         await using var rig = await ProvenRig();

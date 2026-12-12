@@ -14,8 +14,14 @@ internal enum NatKind
     /// <summary>The router's WAN address is private: a second router in front, usually fixable.</summary>
     DoubleNat,
 
-    /// <summary>The router's WAN is in 100.64.0.0/10, or is public but not what the outside sees: the carrier's NAT.</summary>
+    /// <summary>The router's WAN is in 100.64.0.0/10: the carrier's NAT.</summary>
     Cgnat,
+
+    /// <summary>
+    /// The router's WAN is public but the address services see another one, usually a VPN on this server. The
+    /// router's address is still the one the forward lives on, so setup goes on and the outside check decides.
+    /// </summary>
+    Mismatch,
 }
 
 /// <summary>
@@ -44,7 +50,7 @@ internal static class NatClassifier
         }
 
         // 0.0.0.0, link-local and the like: the router has no real WAN address to compare.
-        if (!PublicAddressLookup.IsPublic(routerWan))
+        if (!PublishedAddress.IsRouterAddress(routerWan))
         {
             return NatKind.Unknown;
         }
@@ -54,6 +60,26 @@ internal static class NatClassifier
             return NatKind.Unknown;
         }
 
-        return routerWan.Equals(observedV4) ? NatKind.Direct : NatKind.Cgnat;
+        // A public WAN that websites don't see used to count as CGNAT and stop setup. On a home server running a
+        // VPN app the services see the VPN's exit while the router's forward works, so that stop was wrong.
+        return routerWan.Equals(observedV4) ? NatKind.Direct : NatKind.Mismatch;
     }
+}
+
+/// <summary>
+/// Which IPv4 address Trailhead publishes for its name. One rule for every caller: the router's own WAN address when
+/// it is public (that is where the forward lives), else what the address services see.
+/// </summary>
+internal static class PublishedAddress
+{
+    /// <summary>A router WAN address the name can point at: IPv4 and public (so not CGNAT's 100.64/10 or a private range).</summary>
+    internal static bool IsRouterAddress(IPAddress? wan)
+        => wan is { AddressFamily: AddressFamily.InterNetwork } && PublicAddressLookup.IsPublic(wan);
+
+    /// <summary>
+    /// The address to publish. The lookup alone used to decide, and with a VPN on the server it named the VPN's exit,
+    /// where no forward of ours exists.
+    /// </summary>
+    internal static IPAddress? Choose(IPAddress? routerWan, IPAddress? lookupV4)
+        => IsRouterAddress(routerWan) ? routerWan : lookupV4;
 }
