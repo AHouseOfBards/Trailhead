@@ -69,7 +69,8 @@ internal sealed record StatusView(
     bool UpdateCheckAllowed = true,
     FirewallSteps? FirewallSteps = null,
     bool FirewallPrompting = false,
-    bool TestCertificates = false)
+    bool TestCertificates = false,
+    DateTimeOffset? EndAt = null)
 {
     internal static StatusView From(StatusInputs inputs, SetupRunner runner, ILogger logger)
     {
@@ -117,7 +118,9 @@ internal sealed record StatusView(
         var edgePort = Try(inputs.EdgePort);
         var lan = Try(inputs.LanAddress);
         var keep = config.KeepMyProxy;
-        var router = host.Length == 0 || keep ? null : new RouterValues(port, edgePort, lan?.ToString(), "TCP");
+        // One source of truth: the address the forward goes to, when Trailhead has one; else the mapper's own pick.
+        var server = Try(() => runner.ForwardClient) ?? lan?.ToString();
+        var router = host.Length == 0 || keep ? null : new RouterValues(port, edgePort, server, "TCP");
         var check = position?.Check;
         string? docker = null;
         if (check?.IsDocker == true && edgePort is { } ep)
@@ -151,6 +154,7 @@ internal sealed record StatusView(
             config.UpdateCheckAllowed,
             notes.GetValueOrDefault(NoteKeys.FirewallSteps) is { } steps ? Try(() => System.Text.Json.JsonSerializer.Deserialize<FirewallSteps>(steps)) : null,
             inputs.FirewallPrompting is { } prompting && Try(prompting),
-            !inputs.Ca.IsProduction);
+            !inputs.Ca.IsProduction,
+            position?.Outcome?.At);
     }
 }

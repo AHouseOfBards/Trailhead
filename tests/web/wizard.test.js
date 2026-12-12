@@ -355,8 +355,9 @@ test('status: works at home says why; finish the router later offers to do it no
     }));
     assert.strictEqual(text(page, 'th-end'), en['end.works_at_home']);
     assert.strictEqual(text(page, 'th-end-reason'), en['home.router_later']);
-    assert.ok(shown(page, 'th-finish-router-box') && !shown(page, 'th-phone'));
-    await page.click('th-finish-router');
+    assert.ok(shown(page, 'th-end-fix') && !shown(page, 'th-phone'));
+    assert.strictEqual(text(page, 'th-end-fix-text'), en['statusPage.finishRouter']);
+    await page.click('th-end-fix-button');
     assert.deepStrictEqual(calls(page, 'POST', 'setup/answer').map((r) => r.body), [{ FinishRouterLater: false }]);
     assert.strictEqual(calls(page, 'POST', 'setup/run').length, 1);
 });
@@ -368,24 +369,80 @@ test('status: nothing outside connected and the check saw another address than t
     });
 
     const vpn = await open(t, home('Mismatch', 'not_reachable'));
-    assert.strictEqual(text(vpn, 'th-end-reason'), en['home.not_reachable']);
-    assert.ok(shown(vpn, 'th-end-vpn'));
-    assert.strictEqual(text(vpn, 'th-end-vpn'), en['home.vpn']);
+    assert.strictEqual(text(vpn, 'th-end-reason'), en['home.not_reachable'] + ' ' + en['home.vpn']);
     assertNoRawText(vpn);
 
     // No VPN line when the addresses matched, or when the outside couldn't be asked at all.
-    assert.ok(!shown(await open(t, home('Direct', 'not_reachable')), 'th-end-vpn'));
-    assert.ok(!shown(await open(t, home('Mismatch', 'not_proven')), 'th-end-vpn'));
+    assert.strictEqual(text(await open(t, home('Direct', 'not_reachable')), 'th-end-reason'), en['home.not_reachable']);
+    assert.strictEqual(text(await open(t, home('Mismatch', 'not_proven')), 'th-end-reason'), en['home.not_proven']);
 
     // A failed health check from the address sync's difference (a VPN turned on after setup) carries the line in the
-    // problems list, and the end-state line isn't said a second time.
+    // one reason sentence, said once.
     const later = await open(t, routes({
         'GET setup': s.ok(ended('works_at_home', 'not_reachable', { Check: { Nat: 'Mismatch', Router: 'Found', Ports: [] } })),
         'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'not_reachable', Overall: 'problem' })),
         'GET health': s.ok({ Report: { Overall: 'problem', Checks: [{ Id: 'outside', State: 'Problem', Code: 'not_reachable', Facts: { reason: 'timeout', vpn: '1' } }] } })
     }));
-    assert.deepStrictEqual(items(later, 'th-problems-list'), [en['alert.outside.not_reachable'] + ' ' + en['home.vpn']]);
-    assert.ok(!shown(later, 'th-end-vpn'));
+    assert.strictEqual(text(later, 'th-end-reason'), en['problem.outside.not_reachable'] + ' ' + en['home.vpn']);
+    assert.deepStrictEqual(items(later, 'th-problems-list'), []);
+});
+
+// The owner's home test: another server on 443, the setup moved nothing (0.9.1), and the page mixed a health run
+// from before setup with the dashboard's alert text.
+test('status: another server on the port says so in one line, hides the address, and offers Use port 8443', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('works_at_home', 'port_taken')),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'port_taken', EndAt: '2026-12-12T06:02:00Z' })),
+        'GET health': s.ok({ Report: { CheckedAt: '2026-12-12T06:02:30Z', Overall: 'problem', Checks: [{ Id: 'outside', State: 'Problem', Code: 'other_server', Facts: { port: '443' } }] } }),
+        'POST setup/move-port': s.ok({ Outcome: 'moved' })
+    }));
+    assert.strictEqual(text(page, 'th-end'), en['end.works_at_home']);
+    assert.strictEqual(text(page, 'th-end-reason'), en['problem.outside.other_server'].replace('{port}', '443'));
+    assert.ok(!shown(page, 'th-address-box'), 'no address that reaches another server');
+    assert.ok(!shown(page, 'th-phone'), 'a phone would reach the other server');
+    assert.strictEqual(text(page, 'th-end-fix-text'), en['fix.movePort'].replace('{port}', '8443'));
+    assertNoRawText(page);
+
+    await page.click('th-end-fix-button');
+    assert.strictEqual(calls(page, 'POST', 'setup/move-port').length, 1);
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.moved'].replace('{port}', '8443'));
+});
+
+test('status: a health run from before setup ended is not shown, and the details are folded below', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ EndAt: '2026-12-12T06:02:00Z', LastHealth: '2026-12-12T05:33:00Z' })),
+        'GET health': s.ok({ Report: { CheckedAt: '2026-12-12T05:33:00Z', Overall: 'problem', Checks: [
+            { Id: 'outside', State: 'Problem', Code: 'not_reachable', Facts: {} },
+            { Id: 'router', State: 'Off', Code: 'no_forward', Facts: {} }
+        ] } })
+    }));
+    assert.strictEqual(text(page, 'th-end'), en['end.working']);
+    assert.ok(!shown(page, 'th-end-reason') && !shown(page, 'th-end-fix'));
+    assert.ok(shown(page, 'th-address-box'));
+    assert.strictEqual(page.el('th-status-details').open, false);
+    assert.strictEqual(text(page, 'th-router-line'), en['statusPage.router'].replace('{external}', '443').replace('{address}', '192.168.1.50').replace('{internal}', '8443'));
+    assert.deepStrictEqual(items(page, 'th-problems-list'), []);
+});
+
+test('the status page never shows the dashboard\'s alert text, for any check and code', async (t) => {
+    const codes = Object.keys(en).filter((k) => /^alert\.[a-z]+\.[a-z_]+$/.test(k)).map((k) => k.split('.'));
+    assert.ok(codes.length > 10, 'no alert codes to try');
+    const checks = codes.map(([, id, code]) => ({ Id: id, State: 'Problem', Code: code, Facts: { port: '443', expires: '2027-01-01T00:00:00Z', reason: 'not_trusted', settings: 'KnownProxies' } }));
+    checks.push({ Id: 'listener', State: 'Problem', Code: 'a_code_from_later', Facts: {} });
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ Overall: 'problem' })),
+        'GET health': s.ok({ Report: { Overall: 'problem', Checks: checks } })
+    }));
+    const seen = [text(page, 'th-end'), text(page, 'th-end-reason')].concat(items(page, 'th-problems-list'));
+    assert.strictEqual(seen.length, checks.length + 1, "the state, then one line per problem");
+    seen.forEach((line) => assert.ok(line.indexOf('Trailhead\'s page') === -1, line));
+    // Every check's own words: none falls back to the general line, and none is a dashboard alert sentence.
+    assert.deepStrictEqual(seen.filter((line) => line === en['problem.other']), [en['problem.other']], 'only the unknown code gets the general line');
+    const alerts = Object.keys(en).filter((k) => k.indexOf('alert.') === 0 && en[k].indexOf('{') === -1 && en[k].indexOf('Trailhead\'s page') !== -1).map((k) => en[k]);
+    alerts.forEach((a) => assert.ok(seen.indexOf(a) === -1, a));
+    assertNoRawText(page);
 });
 
 test('stopped: the name could not get its address, in words', async (t) => {
@@ -409,9 +466,9 @@ test('status: warnings, problems and router values in words, never a code; manua
             { Id: 'router', State: 'Problem', Code: 'something_new', Facts: {} }
         ] } })
     }));
-    assert.strictEqual(text(page, 'th-end'), en['end.problem']);
-    const problems = items(page, 'th-problems-list');
-    assert.deepStrictEqual(problems, [en['alert.listener.closed'].replace('{reason}', en['gate.reason.not_trusted']), en['alert.other']]);
+    assert.strictEqual(text(page, 'th-end'), en['end.works_at_home']);
+    assert.strictEqual(text(page, 'th-end-reason'), en['problem.listener.closed'].replace('{reason}', en['gate.reason.not_trusted']));
+    assert.deepStrictEqual(items(page, 'th-problems-list'), [en['problem.other']]);
     assert.deepStrictEqual(attentionTexts(page), [en['attention.admin_without_password'], en['attention.isp_blocks_443'].replace('{port}', '8443')]);
     assert.strictEqual(text(page, 'th-router-text'), en['router.NoRouter']);
     assert.deepStrictEqual(items(page, 'th-router-values'), ['Outside port: 443', 'Inside port: 8443', "This server's address: 192.168.1.50", 'Protocol: TCP']);

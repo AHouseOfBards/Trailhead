@@ -40,6 +40,12 @@ internal sealed class HealthEnvironment
 
     internal required IOutsideCheck Outside { get; init; }
 
+    /// <summary>
+    /// Moves Trailhead off a port another server answers on (SetupRunner.MovePortAsync with this run's answer):
+    /// "moved", or another outcome code. Null: none.
+    /// </summary>
+    internal Func<OutsideResult, CancellationToken, Task<string>>? MovePort { get; init; }
+
     internal PhoneTest? Phone { get; init; }
 
     internal PublicAddressWatch? Watch { get; init; }
@@ -117,14 +123,23 @@ internal sealed class HealthService : IDisposable
     /// <summary>True when the last run is over an hour old: a stuck or disabled task looks like "all fine" otherwise.</summary>
     internal bool IsStale(HealthReport? report) => report is null || _env.Time.GetUtcNow() - report.CheckedAt > TimeSpan.FromHours(1);
 
-    internal Task<HealthReport> RunAsync(CancellationToken ct, bool askOutside = false)
+    /// <param name="known">
+    /// An outside answer just found elsewhere (setup's own check): used instead of asking the checker again, and
+    /// counted as the day's run. A run with one never joins a run already going, which started from the old state.
+    /// </param>
+    internal Task<HealthReport> RunAsync(CancellationToken ct, bool askOutside = false, OutsideResult? known = null)
     {
         Task<HealthReport> run;
         lock (_gate)
         {
             if (_running is null || _running.IsCompleted)
             {
-                _running = Task.Run(() => RunCoreAsync(_stopping.Token, askOutside));
+                _running = Task.Run(() => RunCoreAsync(_stopping.Token, askOutside, known));
+            }
+            else if (known is not null)
+            {
+                var before = _running;
+                _running = before.ContinueWith(_ => RunCoreAsync(_stopping.Token, askOutside, known), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
             }
 
             run = _running;
@@ -146,7 +161,7 @@ internal sealed class HealthService : IDisposable
 
     private AtomicJsonFile File() => new(Path.Combine(_env.Folder(), "health.json"));
 
-    private async Task<HealthReport> RunCoreAsync(CancellationToken ct, bool askOutside)
+    private async Task<HealthReport> RunCoreAsync(CancellationToken ct, bool askOutside, OutsideResult? known)
     {
         var now = _env.Time.GetUtcNow();
         var before = Last;
@@ -160,7 +175,7 @@ internal sealed class HealthService : IDisposable
             SettingsCheck(hostname),
             RouterCheck(hostname),
             AddressCheck(hostname, now),
-            await OutsideAsync(hostname, before, now, askOutside, ct).ConfigureAwait(false),
+            await OutsideAsync(hostname, before, now, askOutside, known, ct).ConfigureAwait(false),
         };
 
         checks = checks.Select(c => Timed(c, before, now)).ToList();
@@ -423,7 +438,7 @@ internal sealed class HealthService : IDisposable
         _ => "dynu_failed",
     };
 
-    private async Task<HealthCheck> OutsideAsync(string hostname, HealthReport? before, DateTimeOffset now, bool askOutside, CancellationToken ct)
+    private async Task<HealthCheck> OutsideAsync(string hostname, HealthReport? before, DateTimeOffset now, bool askOutside, OutsideResult? known, CancellationToken ct)
     {
         if (hostname.Length == 0)
         {
@@ -431,8 +446,11 @@ internal sealed class HealthService : IDisposable
         }
 
         // the checker keeps a public record of every check, so the ten-minute task asks it at most once a day and
-        // reuses the last answer in between. "Run checks now" (askOutside) always asks.
-        if (!askOutside && before?.Checks?.FirstOrDefault(c => c.Id == CheckIds.Outside) is { Facts: { } facts } last
+        // reuses the last answer in between. "Run checks now" (askOutside) always asks. An answer from the old TCP
+        // check (no "via") is asked again once: it couldn't tell Trailhead from another server, and a server set up
+        // with 0.9.1 should find out within ten minutes of the update, not a day later.
+        if (known is null && !askOutside && before?.Checks?.FirstOrDefault(c => c.Id == CheckIds.Outside) is { Facts: { } facts } last
+            && facts.GetValueOrDefault(OutsideViaFact) == OutsideVia
             && facts.TryGetValue(OutsideRanFact, out var ranText)
             && DateTimeOffset.TryParse(ranText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ran)
             && now - ran < OutsideEvery && now >= ran)
@@ -441,25 +459,68 @@ internal sealed class HealthService : IDisposable
         }
 
         OutsideResult result;
-        try
+        var port = ExternalPort();
+        if (known is not null)
         {
-            result = await _env.Outside.CheckAsync(hostname, ExternalPort(), ct).ConfigureAwait(false);
+            result = known;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        else
         {
-            throw;
-        }
-        catch (Exception e)
-        {
-            _logger.LogInformation("Trailhead's outside check failed ({Error})", e.GetType().Name);
-            result = new OutsideResult(OutsideState.CouldNotCheck, "checker_failed");
+            try
+            {
+                result = await _env.Outside.CheckAsync(hostname, port, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                _logger.LogInformation("Trailhead's outside check failed ({Error})", e.GetType().Name);
+                result = new OutsideResult(OutsideState.CouldNotCheck, "checker_failed");
+            }
+
+            _logger.LogInformation("Trailhead's outside check of port {Port}: {State} ({Reason:l}).", port, result.State, result.Reason ?? "none");
         }
 
         // Only an answer from the checker counts as a run; switched off, the next run may ask as soon as it's back on.
-        var ranFacts = new Dictionary<string, string> { [OutsideRanFact] = now.ToString("O", CultureInfo.InvariantCulture) };
+        var ranFacts = new Dictionary<string, string> { [OutsideRanFact] = now.ToString("O", CultureInfo.InvariantCulture), [OutsideViaFact] = OutsideVia };
+        if (result.State == OutsideState.OtherServer && !(TryGet(() => _env.Gate(), out var gate) && gate is { IsOpen: true }))
+        {
+            // A shut gate answers 503 to everything, the checker's token too, and that is Trailhead, not another server.
+            // The listener check already says the gate is shut.
+            return new HealthCheck(CheckIds.Outside, CheckState.CouldNotTell, "could_not_check", null, false, ranFacts);
+        }
+
+        if (result.State == OutsideState.OtherServer && known is null && _env.MovePort is { } move
+            && TryGet(() => _env.Forwards(), out var forwards) && forwards?.Any(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == port && f.State == ForwardStates.Active) == true)
+        {
+            // Fix it (T51, T59): Trailhead's own forward reaches another server, so it moves to its own port, as setup
+            // does. Only with a forward of its own to move; a forward the admin made stays theirs, and says so.
+            string outcome;
+            try
+            {
+                outcome = await move(result, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogInformation("Trailhead couldn't move off port {Port} ({Error})", port, e.GetType().Name);
+                outcome = Wizard.MovePortOutcomes.Failed;
+            }
+
+            if (outcome == Wizard.MovePortOutcomes.Moved)
+            {
+                return new HealthCheck(CheckIds.Outside, CheckState.Ok, "working", null, false, ranFacts);
+            }
+        }
+
         return result.State switch
         {
             OutsideState.Working => new HealthCheck(CheckIds.Outside, CheckState.Ok, "working", null, false, ranFacts),
+
+            // Setup or this run tried its own port and it didn't work either, or the forward isn't Trailhead's. The
+            // page offers "Use port {edge}" to try again.
+            OutsideState.OtherServer => new HealthCheck(CheckIds.Outside, CheckState.Problem, "other_server", null, false, new Dictionary<string, string>(ranFacts) { ["port"] = port.ToString(CultureInfo.InvariantCulture) }),
 
             // Better than nothing, and not proof: the page says "the port is open", never "working".
             OutsideState.PortOpen => new HealthCheck(CheckIds.Outside, CheckState.Ok, "port_open", null, false, ranFacts),
@@ -488,6 +549,10 @@ internal sealed class HealthService : IDisposable
     internal static readonly TimeSpan OutsideEvery = TimeSpan.FromHours(24);
 
     private const string OutsideRanFact = "ran";
+
+    // Which checker gave the answer. Only check-host.net's HTTP check with Trailhead's token is reused.
+    private const string OutsideViaFact = "via";
+    private const string OutsideVia = "http";
 
     private static string FaultText(HealthCheck c)
     {

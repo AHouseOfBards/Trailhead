@@ -11,11 +11,14 @@ internal enum OutsideState
     /// <summary>No check ran: it is switched off, or nothing is set up to check.</summary>
     NotChecked,
 
-    /// <summary>Positive proof: our own one-time token came back from outside.</summary>
+    /// <summary>Positive proof: Trailhead's listener answered our own token from outside.</summary>
     Working,
 
     /// <summary>Something outside connected to the port. Not proof: an ISP filter or the router's own page can accept a connection too.</summary>
     PortOpen,
+
+    /// <summary>A web server answered from outside, and it wasn't Trailhead: the port goes to another server.</summary>
+    OtherServer,
 
     /// <summary>Every outside node failed to connect.</summary>
     NotReachable,
@@ -97,12 +100,19 @@ internal sealed class OutsideCheckSwitch : IOutsideCheck
 }
 
 /// <summary>
-/// check-host.net's TCP check (https://check-host.net/about/api): <c>GET /check-tcp?host=name:port&amp;max_nodes=N</c>
+/// check-host.net's HTTP check (https://check-host.net/about/api): <c>GET /check-http?host=https://name:port/path&amp;max_nodes=N</c>
 /// with <c>Accept: application/json</c> answers a <c>request_id</c>; <c>GET /check-result/{id}</c> then answers, per
-/// node, <c>null</c> while it is still checking, <c>[{"time":0.03,"address":"…"}]</c> when it connected, or
-/// <c>[{"error":"Connection timed out"}]</c>. A TCP connect can't carry our token, so the best this can say is
-/// <see cref="OutsideState.PortOpen"/>, never <see cref="OutsideState.Working"/>.
+/// node, <c>null</c> while it is still checking, else <c>[[ok, seconds, "message", "status code" or null, "address"]]</c>.
+/// Read live on 2026-12-12: <c>[[0,0.30,"Not Found","404","…"]]</c>, <c>[[1,0.40,"Unknown","299","…"]]</c>, and
+/// <c>[[0,1.52,"Connection reset by peer",null,"…"]]</c>. It doesn't check the certificate (a wrong-name site
+/// answered 200) and it reports only the status code, never the body.
 /// </summary>
+/// <remarks>
+/// It used the TCP check until 0.9.1. A connect can't tell whose server answered, and on the owner's network outside
+/// 443 went to another machine's nginx: the check said "port open" and Trailhead believed it had 443. Now it asks for
+/// <c>/.trailhead/check/{token}</c>, which only Trailhead's listener answers, with the unusual status
+/// <see cref="Edge.PhoneTest.CheckStatus"/>. A plain 200 wouldn't do: a catch-all server answers 200 to any path.
+/// </remarks>
 internal sealed class CheckHostClient : IOutsideCheck, IDisposable
 {
     internal static readonly Uri DefaultBase = new("https://check-host.net/");
@@ -119,9 +129,12 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
     private readonly ILogger _logger;
     private readonly TimeSpan _pollEvery;
     private readonly TimeSpan _pollFor;
+    private readonly Func<string?> _checkToken;
 
-    internal CheckHostClient(HttpClient? http, ILogger logger, TimeProvider? time = null, Uri? baseUrl = null, TimeSpan? pollEvery = null, TimeSpan? pollFor = null)
+    /// <param name="checkToken">Makes a token Trailhead's listener answers for a few minutes (<see cref="Edge.PhoneTest.CreateCheckToken"/>); null when there's no listener to ask.</param>
+    internal CheckHostClient(HttpClient? http, ILogger logger, TimeProvider? time = null, Uri? baseUrl = null, TimeSpan? pollEvery = null, TimeSpan? pollFor = null, Func<string?>? checkToken = null)
     {
+        _checkToken = checkToken ?? (() => null);
         _owns = http is null;
         _http = http ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(10) }) { Timeout = TimeSpan.FromSeconds(20) };
         _base = baseUrl ?? DefaultBase;
@@ -135,9 +148,15 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
     {
         try
         {
-            var target = Uri.EscapeDataString(host + ":" + port.ToString(CultureInfo.InvariantCulture));
+            if (_checkToken() is not { Length: > 0 } token)
+            {
+                // Without Trailhead's listener nothing could answer the token, so a check could only mislead.
+                return new OutsideResult(OutsideState.CouldNotCheck, "no_listener");
+            }
+
+            var url = "https://" + host + (port == 443 ? string.Empty : ":" + port.ToString(CultureInfo.InvariantCulture)) + Edge.PhoneTest.CheckPrefix + token;
             string? id;
-            using (var start = await GetAsync("check-tcp?host=" + target + "&max_nodes=3", ct).ConfigureAwait(false))
+            using (var start = await GetAsync("check-http?host=" + Uri.EscapeDataString(url) + "&max_nodes=3", ct).ConfigureAwait(false))
             {
                 id = start is { RootElement.ValueKind: JsonValueKind.Object } && start.RootElement.TryGetProperty("request_id", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
             }
@@ -170,7 +189,11 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
         }
     }
 
-    /// <summary>The verdict once every node has answered, or one connected; null while any is still checking.</summary>
+    /// <summary>
+    /// The verdict once a node got Trailhead's answer, or every node has answered; null while any is still checking.
+    /// Trailhead's status from any node is proof. Any other status code means another web server has the port
+    /// (<c>http_404</c> and so on in the reason). Only errors (no status code) is "not reachable".
+    /// </summary>
     internal static OutsideResult? Read(JsonDocument? doc)
     {
         if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object)
@@ -182,6 +205,7 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
         var pending = 0;
         var timeouts = 0;
         var refused = 0;
+        string? other = null;
         foreach (var node in doc.RootElement.EnumerateObject())
         {
             nodes++;
@@ -192,34 +216,43 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
                 continue;
             }
 
-            if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() == 0 || v[0].ValueKind != JsonValueKind.Object)
+            if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() == 0 || v[0].ValueKind != JsonValueKind.Array || v[0].GetArrayLength() < 4)
             {
                 continue;
             }
 
             var entry = v[0];
-            if (entry.TryGetProperty("time", out var t) && t.ValueKind == JsonValueKind.Number && entry.TryGetProperty("address", out _))
+            var code = entry[3].ValueKind == JsonValueKind.String && int.TryParse(entry[3].GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var c) ? c : (int?)null;
+            if (code == Edge.PhoneTest.CheckStatus)
             {
-                return new OutsideResult(OutsideState.PortOpen, "connected");
+                return new OutsideResult(OutsideState.Working, "trailhead");
             }
 
-            if (entry.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String)
+            if (code is { } status)
             {
-                var text = err.GetString() ?? string.Empty;
-                if (text.Contains("refused", StringComparison.OrdinalIgnoreCase))
-                {
-                    refused++;
-                }
-                else
-                {
-                    timeouts++;
-                }
+                other ??= "http_" + status.ToString(CultureInfo.InvariantCulture);
+                continue;
+            }
+
+            var text = entry[2].ValueKind == JsonValueKind.String ? entry[2].GetString() ?? string.Empty : string.Empty;
+            if (text.Contains("refused", StringComparison.OrdinalIgnoreCase))
+            {
+                refused++;
+            }
+            else
+            {
+                timeouts++;
             }
         }
 
         if (nodes == 0 || pending > 0)
         {
             return null;
+        }
+
+        if (other is not null)
+        {
+            return new OutsideResult(OutsideState.OtherServer, other);
         }
 
         if (refused + timeouts == 0)

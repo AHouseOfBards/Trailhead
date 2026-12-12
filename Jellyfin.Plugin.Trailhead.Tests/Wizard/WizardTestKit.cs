@@ -110,6 +110,9 @@ internal sealed class RunnerRig : IAsyncDisposable
 
     internal PhoneTestState? Phone { get; set; }
 
+    /// <summary>What each health run after setup was handed: setup's own outside answer.</summary>
+    internal List<OutsideResult> Ended { get; } = new();
+
     internal NatKind Nat { get; set; } = NatKind.Direct;
 
     internal ContainerNetwork Container { get; set; } = ContainerNetwork.None;
@@ -300,6 +303,11 @@ internal sealed class RunnerRig : IAsyncDisposable
                 },
                 Outside = Outside,
                 Phone = () => Phone,
+                Ended = (result, _) =>
+                {
+                    Ended.Add(result);
+                    return Task.CompletedTask;
+                },
                 RestartNotice = TimeSpan.Zero,
                 GateTimeout = TimeSpan.FromMilliseconds(300),
                 GatePoll = TimeSpan.FromMilliseconds(20),

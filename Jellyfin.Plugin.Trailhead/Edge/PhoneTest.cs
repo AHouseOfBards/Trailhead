@@ -46,8 +46,21 @@ internal sealed class PhoneTest
     internal const string PhonePrefix = "/.trailhead/phone/";
     internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
 
+    /// <summary>The outside checker's path: <c>/.trailhead/check/{token}</c>.</summary>
+    internal const string CheckPrefix = "/.trailhead/check/";
+
+    /// <summary>
+    /// The status Trailhead answers a live check token with. Unusual on purpose: the checker reports only the status
+    /// code, and a catch-all server answers 200 (or a redirect, or 404) to any path, never 299.
+    /// </summary>
+    internal const int CheckStatus = 299;
+
+    /// <summary>How long a check token is answered: the checker's start, its nodes, and its 30-second poll.</summary>
+    internal static readonly TimeSpan CheckLifetime = TimeSpan.FromMinutes(5);
+
     private readonly TimeProvider _time;
     private readonly object _gate = new();
+    private readonly Dictionary<string, DateTimeOffset> _checks = new(StringComparer.Ordinal);
     private byte[]? _token;
     private string? _url;
     private DateTimeOffset _expires;
@@ -76,6 +89,41 @@ internal sealed class PhoneTest
         }
 
         return new PhoneTestToken(text, _expires, url);
+    }
+
+    /// <summary>
+    /// A token for one outside check. Several nodes ask for it, so it isn't used up; it lapses after
+    /// <see cref="CheckLifetime"/>. A few may be live at once (setup checks a second port right after the first).
+    /// </summary>
+    internal string CreateCheckToken()
+    {
+        var text = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        lock (_gate)
+        {
+            var now = _time.GetUtcNow();
+            foreach (var old in _checks.Where(c => c.Value <= now).Select(c => c.Key).ToList())
+            {
+                _checks.Remove(old);
+            }
+
+            while (_checks.Count >= 4)
+            {
+                _checks.Remove(_checks.MinBy(c => c.Value).Key);
+            }
+
+            _checks[text] = now + CheckLifetime;
+        }
+
+        return text;
+    }
+
+    /// <summary>True when <paramref name="token"/> is a live check token.</summary>
+    internal bool IsCheckToken(string token)
+    {
+        lock (_gate)
+        {
+            return _checks.TryGetValue(token, out var until) && _time.GetUtcNow() < until;
+        }
     }
 
     /// <summary>The live token's link, or null once it is used up or expired.</summary>
@@ -143,8 +191,15 @@ internal sealed class PhoneTest
     {
         var path = ctx.Request.Path.Value ?? string.Empty;
         var get = HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method);
-        var token = path.StartsWith(PhonePrefix, StringComparison.Ordinal) ? path[PhonePrefix.Length..] : null;
         ctx.Response.Headers.CacheControl = "no-store";
+        if (path.StartsWith(CheckPrefix, StringComparison.Ordinal))
+        {
+            var check = path[CheckPrefix.Length..];
+            ctx.Response.StatusCode = get && check.Length == 32 && check.All(char.IsAsciiHexDigitLower) && IsCheckToken(check) ? CheckStatus : StatusCodes.Status404NotFound;
+            return;
+        }
+
+        var token = path.StartsWith(PhonePrefix, StringComparison.Ordinal) ? path[PhonePrefix.Length..] : null;
         // The Host header's port is the outside port the phone asked for: a browser leaves out :443 and sends :10443.
         var port = ctx.Request.Host.Port ?? 443;
         if (!get || token is null || token.Length != 32 || !token.All(char.IsAsciiHexDigitLower) || !Hit(token, remote, fromHome, port))

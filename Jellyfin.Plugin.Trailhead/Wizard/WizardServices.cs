@@ -218,6 +218,24 @@ public sealed class WizardServices : IHostedService, IDisposable
     /// </summary>
     internal SemaphoreSlim RemoveGate { get; } = new(1, 1);
 
+    /// <summary>The health run's move off a port another server answers on. Never while Remove runs.</summary>
+    internal async Task<string> MovePortFromHealthAsync(Health.OutsideResult known)
+    {
+        if (!await RemoveGate.WaitAsync(0).ConfigureAwait(false))
+        {
+            return MovePortOutcomes.Running;
+        }
+
+        try
+        {
+            return await Runner.MovePortAsync(known).ConfigureAwait(false);
+        }
+        finally
+        {
+            RemoveGate.Release();
+        }
+    }
+
     private readonly object _blocksGate = new();
     private (IReadOnlyList<string> Names, DateTimeOffset At)? _blocks;
     private Task? _blocksRefresh;
@@ -340,7 +358,7 @@ public sealed class WizardServices : IHostedService, IDisposable
             else
             {
                 var nics = SystemNetworkView.Instance.Interfaces();
-                if (nics.Where(n => n.Up).SelectMany(n => n.Gateways).FirstOrDefault(g => g.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) is { } gateway)
+                if (LanAddressPicker.HomeRouter(nics) is { } gateway)
                 {
                     using var http = Router.Guide.RouterBanner.CreateClient();
                     found = await Router.Guide.RouterBanner.ReadAsync(http, gateway, ct).ConfigureAwait(false);
@@ -569,12 +587,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                 return stored?.Leaf.NotAfter.ToUniversalTime();
             },
             EdgePort = ports.EdgePort,
-            LanAddress = () =>
-            {
-                var nics = SystemNetworkView.Instance.Interfaces();
-                var gateway = nics.Where(n => n.Up).SelectMany(n => n.Gateways).FirstOrDefault(g => g.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
-                return LanAddressPicker.Pick(gateway, nics);
-            },
+            LanAddress = () => LanAddressPicker.HomeAddress(SystemNetworkView.Instance.Interfaces()),
             Drift = network.CheckDrift,
             JournalDamaged = () => Journal.DamagedFile is not null,
             Time = TimeProvider.System,
@@ -716,7 +729,8 @@ public sealed class WizardServices : IHostedService, IDisposable
         var jellyfinNet = sp.GetService<INetworkManager>();
         var jellyfinConfig = sp.GetService<IConfigurationManager>();
         var live = sp.GetService<IOptions<ForwardedHeadersOptions>>();
-        var checkHost = _checkHost = new CheckHostClient(null, _logger);
+        var phone = sp.GetService<PhoneTest>();
+        var checkHost = _checkHost = new CheckHostClient(null, _logger, checkToken: () => phone?.CreateCheckToken());
         return new SetupRunner(
             new RunnerEnvironment
             {
@@ -753,6 +767,7 @@ public sealed class WizardServices : IHostedService, IDisposable
                 OpenFirewall = (port, also443, ct) => router.Firewall.OpenAsync("edge", port, also443, ct),
                 Outside = new OutsideCheckSwitch(checkHost, () => ConfigGate.Read().OutsideCheckAllowed),
                 Phone = () => health.Phone.State,
+                Ended = (result, ct) => health.Health.RunAsync(ct, known: result),
             },
             _logger);
     }

@@ -181,7 +181,8 @@ public sealed class HealthServices : IDisposable
         var certificates = sp.GetRequiredService<CertificateServices>();
         var router = sp.GetRequiredService<RouterServices>();
         var sync = Sync;
-        _checkHost = new CheckHostClient(null, _logger);
+        var phone = sp.GetService<PhoneTest>();
+        _checkHost = new CheckHostClient(null, _logger, checkToken: () => phone?.CreateCheckToken());
         var outside = new OutsideCheckSwitch(_checkHost, () => ConfigGate.Read().OutsideCheckAllowed);
         return new HealthService(
             new HealthEnvironment
@@ -196,6 +197,7 @@ public sealed class HealthServices : IDisposable
                 Leases = () => router.LastRun,
                 Sync = () => sync.Last,
                 Outside = outside,
+                MovePort = (result, _) => sp.GetService<Wizard.WizardServices>() is { } wizard ? wizard.MovePortFromHealthAsync(result) : Task.FromResult(Wizard.MovePortOutcomes.Failed),
                 Phone = sp.GetService<PhoneTest>(),
                 Watch = sp.GetService<PublicAddressWatch>(),
                 Update = ct => Updates.RunAsync(ct),

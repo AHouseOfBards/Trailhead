@@ -127,6 +127,26 @@ public sealed class EdgeBindTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
     }
 
+    // Jellyfin's Serilog quotes a string value in the message, so the words " and 443" passed as a value came out as
+    // `port 8443" and 443"` in the owner's log. The start line carries numbers only.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_listening_line_carries_its_ports_as_numbers_and_no_words_as_values(bool withExtra)
+    {
+        var ports = FreePorts.Take(2);
+        int? extra = withExtra ? FreePorts.Take(1)[0] : null;
+
+        var edge = await _rig.StartEdgeAsync(_rig.Options(ports, extra));
+
+        var line = Assert.Single(_rig.Log.Values, v => v.Text.StartsWith("Trailhead's listener is on port", StringComparison.Ordinal));
+        var values = line.Values.Where(v => v.Key != "{OriginalFormat}").ToList();
+        Assert.NotEmpty(values);
+        Assert.All(values, v => Assert.IsType<int>(v.Value));
+        Assert.Contains(values, v => Equals(v.Value, edge.Port));
+        Assert.Equal(withExtra, values.Any(v => Equals(v.Value, extra)));
+    }
+
     [Fact]
     public async Task An_extra_port_that_cant_be_bound_is_logged_once_and_the_main_port_still_serves()
     {

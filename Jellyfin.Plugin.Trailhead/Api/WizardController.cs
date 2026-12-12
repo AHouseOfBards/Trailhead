@@ -167,6 +167,27 @@ public class WizardController : ControllerBase
             }
         });
 
+    /// <summary>"Use port {edge}": another server answers on Trailhead's outside port, so it moves to its own.</summary>
+    [HttpPost("setup/move-port")]
+    public Task<IActionResult> MovePort()
+        => Guard(async _ =>
+        {
+            if (!await _wizard.RemoveGate.WaitAsync(0).ConfigureAwait(false))
+            {
+                return Fail(409, ApiCodes.RemoveRunning);
+            }
+
+            try
+            {
+                var outcome = await _wizard.Runner.MovePortAsync().ConfigureAwait(false);
+                return outcome == MovePortOutcomes.Running ? Fail(409, ApiCodes.SetupRunning) : Ok(new { Outcome = outcome });
+            }
+            finally
+            {
+                _wizard.RemoveGate.Release();
+            }
+        });
+
     /// <summary>"Allow Trailhead on this network" on a Windows network marked Public.</summary>
     [HttpPost("firewall/allow-public")]
     public Task<IActionResult> AllowOnPublic()

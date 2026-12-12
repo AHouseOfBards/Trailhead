@@ -116,6 +116,17 @@ internal static class LanAddressPicker
         return virtualOnes.Count == 1 && candidates.Count == 1 ? virtualOnes[0].Address : null;
     }
 
+    /// <summary>
+    /// The home router when nothing better is known: the first of <see cref="Gateways"/>, so a real adapter's gateway
+    /// before a VPN's. The status page used the first up interface's gateway, which was the VPN's, and showed the VPN
+    /// address as the server's while the forward rightly went to the LAN one.
+    /// </summary>
+    internal static IPAddress? HomeRouter(IReadOnlyList<Nic> nics)
+        => Gateways(nics) is { Count: > 0 } found ? found[0].Gateway : null;
+
+    /// <summary>This machine's address on <see cref="HomeRouter"/>'s subnet, picked as the mapper picks it.</summary>
+    internal static IPAddress? HomeAddress(IReadOnlyList<Nic> nics) => Pick(HomeRouter(nics), nics);
+
     /// <summary>The IPv4 gateways the OS knows of, router-facing interfaces first. Where SSDP is asked directly.</summary>
     internal static IReadOnlyList<(IPAddress Local, IPAddress Gateway)> Gateways(IReadOnlyList<Nic> nics)
     {

@@ -376,7 +376,16 @@ public sealed class EdgeService : IHostedService, IDisposable
         _identity.Started(forwarding);
         _running = running;
         _notRunning = string.Empty;
-        _logger.LogInformation("Trailhead's listener is on port {Port}{Extra}; it opens to outside connections once its checks pass", main.Port, extra is null ? string.Empty : " and " + extra.Port);
+        // Two templates, numbers only: Jellyfin's Serilog quotes a string value, and the words " and 443" passed as
+        // one came out as port 8443" and 443".
+        if (extra is null)
+        {
+            _logger.LogInformation("Trailhead's listener is on port {Port}; it opens to outside connections once its checks pass", main.Port);
+        }
+        else
+        {
+            _logger.LogInformation("Trailhead's listener is on ports {Port} and {Extra}; it opens to outside connections once its checks pass", main.Port, extra.Port);
+        }
         running.Loop = Task.Run(() => GateLoopAsync(running, loop.Token));
     }
 
