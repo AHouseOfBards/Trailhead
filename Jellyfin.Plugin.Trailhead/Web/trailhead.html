@@ -8,6 +8,12 @@
         --th-good: #7fe09a;
         --th-bad: #ff9a9a;
         --th-warn: #ffd666;
+        --th-accent: #f97362;
+        /* Trailhead's own two: the brand gradient (design/brand: #f97362 to #9f1d1d), darkened at the light end so
+           white text on a button stays above 4.5:1 all the way across. */
+        --th-fill: linear-gradient(135deg, #c43a2e, #9f1d1d);
+        --th-tint: rgba(249, 115, 98, 0.08);
+        --th-line: rgba(128, 128, 128, 0.28);
     }
     html[data-theme="light"] #trailheadPage,
     html[data-theme="appletv"] #trailheadPage,
@@ -15,8 +21,46 @@
         --th-good: #11601f;
         --th-bad: #a31515;
         --th-warn: #7a4b00;
+        --th-accent: #9f1d1d;
     }
     #trailheadPage .th-status { font-weight: 600; margin: 0 0 1em; }
+
+    /* The header: Trailhead's cairn on its tile, then the name. */
+    #trailheadPage .th-header { display: flex; align-items: center; gap: 0.75em; margin: 0 0 1.25em; }
+    #trailheadPage .th-header h2 { margin: 0; }
+    #trailheadPage .th-tile { flex: none; width: 2.6em; height: 2.6em; border-radius: 0.65em; background: var(--th-fill); display: flex; align-items: center; justify-content: center; }
+    #trailheadPage .th-tile svg { width: 78%; height: 78%; }
+
+    /* Main buttons carry Trailhead's colour; the others stay Jellyfin's. */
+    #trailheadPage .emby-button.button-submit { background: var(--th-fill); color: #fff; }
+    #trailheadPage .emby-button { border-radius: 0.5em; }
+
+    /* The status line is a pill with a stone in front: green, amber or red by how remote access is doing. */
+    #trailheadPage .th-status.th-good, #trailheadPage .th-status.th-warn, #trailheadPage .th-status.th-bad {
+        display: inline-flex; align-items: center; gap: 0.5em; padding: 0.35em 0.9em; border-radius: 999px;
+        background: rgba(128, 128, 128, 0.14);
+    }
+    #trailheadPage .th-status.th-good::before, #trailheadPage .th-status.th-warn::before, #trailheadPage .th-status.th-bad::before {
+        content: ""; width: 0.75em; height: 0.55em; border-radius: 50%; background: currentColor; flex: none;
+    }
+
+    /* The step count is a small tag above each setup step. */
+    #trailheadPage p.th-count.th-muted { display: inline-block; padding: 0.15em 0.65em; border-radius: 999px; border: 1px solid var(--th-accent); color: var(--th-accent); opacity: 1; font-weight: 600; letter-spacing: 0.02em; }
+
+    /* Setup's run list is a trail of stones: done ones filled, the current one ringed, later ones outlined. */
+    #trailheadPage #th-run-list { list-style: none; margin: 0.75em 0 1em; padding: 0; }
+    #trailheadPage #th-run-list li { position: relative; padding: 0.35em 0 0.35em 2em; margin: 0; }
+    #trailheadPage #th-run-list li::before { content: ""; position: absolute; left: 0.2em; top: 0.7em; width: 1em; height: 0.7em; border-radius: 50%; box-sizing: border-box; border: 2px solid var(--th-accent); background: var(--th-accent); }
+    #trailheadPage #th-run-list li:not(:last-child)::after { content: ""; position: absolute; left: 0.65em; top: 1.4em; bottom: -0.35em; border-left: 2px dotted var(--th-line); }
+    #trailheadPage #th-run-list li.th-status { margin: 0; }
+    #trailheadPage #th-run-list li.th-status::before { background: transparent; box-shadow: 0 0 0 3px var(--th-tint); animation: th-pulse 1.6s ease-in-out infinite; }
+    #trailheadPage #th-run-list li.th-muted::before { background: transparent; border-color: rgba(128, 128, 128, 0.6); }
+    /* Numbered steps (Dynu's, the firewall's, the router guide's) get their numbers in small round markers. */
+    #trailheadPage ol.th-steps { list-style: none; counter-reset: th-step; margin-left: 0; }
+    #trailheadPage ol.th-steps > li { counter-increment: th-step; position: relative; padding-left: 2.1em; margin: 0.45em 0; }
+    #trailheadPage ol.th-steps > li::before { content: counter(th-step); position: absolute; left: 0; top: 0.05em; width: 1.5em; height: 1.5em; border-radius: 50%; border: 1px solid var(--th-accent); color: var(--th-accent); font-size: 0.85em; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+    @keyframes th-pulse { 50% { box-shadow: 0 0 0 6px var(--th-tint); } }
+    @media (prefers-reduced-motion: reduce) { #trailheadPage #th-run-list li.th-status::before { animation: none; } }
     #trailheadPage .th-good { color: var(--th-good); }
     #trailheadPage .th-bad { color: var(--th-bad); }
     #trailheadPage .th-warn { color: var(--th-warn); }
@@ -26,7 +70,16 @@
     #trailheadPage .th-steps { margin: 0 0 1em 1.5em; padding: 0; }
     #trailheadPage .th-list { margin: 0.5em 0 1em 1.5em; padding: 0; }
     #trailheadPage .th-list li { margin: 0.25em 0; }
-    #trailheadPage .th-box { border: 1px solid rgba(128, 128, 128, 0.4); border-radius: 4px; padding: 0.75em 1em; margin: 1em 0; }
+    #trailheadPage .th-box { border: 1px solid var(--th-line); border-radius: 12px; padding: 0.85em 1.1em; margin: 1em 0; background: rgba(128, 128, 128, 0.05); }
+    /* Boxes that need the admin get Trailhead's colour down their left side. */
+    #trailheadPage #th-attention, #trailheadPage #th-interrupted, #trailheadPage #th-q-proxy, #trailheadPage #th-q-admin,
+    #trailheadPage #th-q-docker, #trailheadPage #th-firewall, #trailheadPage #th-public { border-left: 4px solid var(--th-accent); }
+    #trailheadPage #th-stopped { border-left: 4px solid var(--th-bad); }
+    /* The address sits in a tinted card of its own. */
+    #trailheadPage #th-address-box { border-radius: 12px; padding: 0.85em 1.1em; margin: 0.5em 0 1em; background: var(--th-tint); border: 1px solid var(--th-line); }
+    #trailheadPage #th-address-box .th-row { margin-bottom: 0; }
+    /* Each step of setup is its own card. */
+    #trailheadPage #th-step-dynu, #trailheadPage #th-step-name, #trailheadPage #th-step-start, #trailheadPage #th-step-run { border: 1px solid var(--th-line); border-radius: 12px; padding: 1em 1.2em; margin: 1em 0; }
     #trailheadPage .th-box h3, #trailheadPage .th-box h4 { margin-top: 0.25em; }
     #trailheadPage .th-code { font-family: monospace, monospace; font-size: 0.95em; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.5em 0; padding: 0.5em; background: rgba(128, 128, 128, 0.15); border-radius: 4px; }
     #trailheadPage .th-qr { display: block; width: 220px; max-width: 100%; height: auto; margin: 0.5em 0; background: #fff; }
@@ -37,7 +90,12 @@
     #trailheadPage .th-count { font-size: 0.85em; margin: 0 0 0.25em; }
     /* The browser's default link blue is hard to read on the dark themes. */
     #trailheadPage a:not(.emby-button) { color: inherit; text-decoration: underline; }
-    #trailheadPage .th-fold > summary { cursor: pointer; margin: 0.25em 0; }
+    #trailheadPage .th-fold > summary { cursor: pointer; margin: 0.25em 0; list-style: none; display: flex; align-items: center; gap: 0.5em; }
+    #trailheadPage .th-fold > summary::-webkit-details-marker { display: none; }
+    /* A small stone that turns as the fold opens, in place of the browser's triangle. */
+    #trailheadPage .th-fold > summary::before { content: ""; flex: none; width: 0.55em; height: 0.55em; border-right: 2px solid var(--th-accent); border-bottom: 2px solid var(--th-accent); transform: rotate(-45deg); transition: transform 0.15s; }
+    #trailheadPage .th-fold[open] > summary::before { transform: rotate(45deg); }
+    #trailheadPage .th-fold > summary:hover { color: var(--th-accent); }
     #trailheadPage .th-fold[open] > summary { margin-bottom: 0.75em; }
     #trailheadPage .th-attention { list-style: none; margin-left: 0; }
     #trailheadPage .th-attention li { margin: 0 0 1em; }
@@ -50,13 +108,21 @@
     #trailheadPage li, #trailheadPage p, #trailheadPage span { overflow-wrap: anywhere; }
     /* One look for every box heading, folds included. */
     #trailheadPage .th-box > h3.sectionTitle, #trailheadPage .th-box h4.sectionTitle, #trailheadPage .th-box > h4, #trailheadPage .th-fold > summary.sectionTitle { font-size: 1.1em; font-weight: 600; margin: 0.25em 0 0.75em; }
-    #trailheadPage .th-message { padding: 0.5em 0.75em; margin: 0.75em 0; background: rgba(128, 128, 128, 0.12); border-left: 3px solid var(--th-good); }
+    #trailheadPage .th-message { padding: 0.6em 0.9em; margin: 0.75em 0; background: rgba(128, 128, 128, 0.12); border-left: 4px solid var(--th-good); border-radius: 0 10px 10px 0; }
     #trailheadPage .th-message.th-bad { border-left-color: var(--th-bad); color: inherit; }
+    /* Box headings start with a small stone in Trailhead's colour. */
+    #trailheadPage .th-box > h4.sectionTitle::before, #trailheadPage .th-box > h3.sectionTitle::before { content: ""; display: inline-block; width: 0.6em; height: 0.42em; border-radius: 50%; background: var(--th-accent); margin-right: 0.5em; vertical-align: middle; }
     #trailheadPage #th-guide { margin-top: 1.5em; }
 </style>
 <div data-role="content">
     <div class="content-primary">
-        <h2 class="sectionTitle" data-i18n="page.title">Trailhead</h2>
+        <div class="th-header">
+            <span class="th-tile" aria-hidden="true">
+                <!-- The cairn from design/brand's trailhead-tile.svg, stones only; the tile's gradient is the span's background. -->
+                <svg viewBox="20 14 80 82" fill="#ffffff" stroke="#b5302a" stroke-width="3"><ellipse cx="60" cy="86" rx="30" ry="10"></ellipse><ellipse cx="57" cy="69" rx="22" ry="9"></ellipse><ellipse cx="63" cy="53" rx="16" ry="8.5"></ellipse><ellipse cx="59" cy="39.5" rx="11" ry="7"></ellipse><ellipse cx="61" cy="28.5" rx="7" ry="5"></ellipse></svg>
+            </span>
+            <h2 class="sectionTitle" data-i18n="page.title">Trailhead</h2>
+        </div>
         <p id="th-loading" role="status" data-i18n="page.loading">Loading</p>
         <p id="th-status" class="th-status" role="status" hidden></p>
 

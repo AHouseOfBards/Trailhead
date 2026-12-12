@@ -249,12 +249,18 @@ function vars(block) {
     return out;
 }
 
-test('the good, bad and warn colours meet 4.5:1 on each theme background', () => {
+test('the good, bad, warn and accent colours meet 4.5:1 on each theme background, and white on the button fill does too', () => {
     const html = s.readText(s.HTML_FILE);
     const dark = vars(/#trailheadPage\s*\{([^}]*)\}/.exec(html)[1]);
     const light = vars(/html\[data-theme="light"\][^{]*\{([^}]*)\}/.exec(html)[1]);
-    assert.deepStrictEqual(Object.keys(dark).sort(), ['th-bad', 'th-good', 'th-warn']);
-    assert.deepStrictEqual(Object.keys(light).sort(), ['th-bad', 'th-good', 'th-warn']);
+    assert.deepStrictEqual(Object.keys(dark).sort(), ['th-accent', 'th-bad', 'th-good', 'th-warn']);
+    assert.deepStrictEqual(Object.keys(light).sort(), ['th-accent', 'th-bad', 'th-good', 'th-warn']);
+    // The main buttons are white text on Trailhead's gradient: every stop of it must hold 4.5:1 with white.
+    const fill = /--th-fill:\s*linear-gradient\(([^)]*)\)/.exec(html);
+    assert.ok(fill, 'no --th-fill gradient');
+    const stops = fill[1].match(/#[0-9a-fA-F]{6}/g) || [];
+    assert.ok(stops.length >= 2, 'the gradient has no colour stops');
+    stops.forEach((stop) => assert.ok(ratio('#ffffff', stop) >= 4.5, 'white on ' + stop + ' is ' + ratio('#ffffff', stop).toFixed(2)));
     // jellyfin-web v12.0 src/themes: dark #101010 (paper #202020), light #f2f2f2 (paper #e8e8e8), appletv #d5e9f2.
     const sets = [
         [dark, ['#101010', '#202020']],
