@@ -197,13 +197,45 @@ test('certificateLines: the count while the name servers answer, the public DNS 
     }
 });
 
-test('endFor: working, works at home with why, proxy kept, and a problem from the health run wins', async () => {
+test('statusState: one state, its reason, at most one fix, and the address only when it works from outside', async () => {
     const mod = await s.loadModule();
-    assert.deepStrictEqual(mod.endFor({ EndState: 'working', Overall: 'ok' }), { key: 'end.working', tone: 'good', reason: '' });
-    assert.deepStrictEqual(mod.endFor({ EndState: 'works_at_home', EndReason: 'not_proven' }), { key: 'end.works_at_home', tone: 'warn', reason: 'home.not_proven' });
-    assert.deepStrictEqual(mod.endFor({ EndState: 'proxy_kept' }), { key: 'end.proxy_kept', tone: 'good', reason: '' });
-    assert.strictEqual(mod.endFor({ EndState: 'working', Overall: 'problem' }).key, 'end.problem');
-    assert.strictEqual(mod.endFor({}).key, 'end.stopped');
+    const router = { ExternalPort: 443, InternalPort: 8443 };
+    const after = { CheckedAt: '2026-12-12T06:03:00Z' };
+    const base = { Address: 'https://x.example.com', EndAt: '2026-12-12T06:02:00Z', Router: router };
+    const st = (status, checks, at) => mod.statusState(Object.assign({}, base, status), checks ? Object.assign({}, after, at || {}, { Checks: checks }) : null);
+
+    const ok = st({ EndState: 'working' });
+    assert.deepStrictEqual([ok.key, ok.tone, ok.reason, ok.fix, ok.address], ['end.working', 'good', null, null, true]);
+
+    const home = st({ EndState: 'works_at_home', EndReason: 'not_proven' });
+    assert.deepStrictEqual([home.key, home.reason.key, home.address], ['end.works_at_home', 'home.not_proven', false]);
+
+    // Another server on the port: works at home only, its reason, and Use port 8443.
+    const taken = st({ EndState: 'working' }, [{ Id: 'outside', State: 'Problem', Code: 'other_server', Facts: { port: '443' } }]);
+    assert.deepStrictEqual([taken.key, taken.reason.key, taken.reason.args.port, taken.fix.kind, taken.fix.args.port, taken.address],
+        ['end.works_at_home', 'problem.outside.other_server', '443', 'move_port', 8443, false]);
+    assert.strictEqual(st({ EndState: 'works_at_home', EndReason: 'port_taken' }).fix.kind, 'move_port');
+
+    // A health report from before setup ended says nothing about the server as it is now.
+    const old = st({ EndState: 'working' }, [{ Id: 'outside', State: 'Problem', Code: 'not_reachable' }], { CheckedAt: '2026-12-12T05:33:00Z' });
+    assert.deepStrictEqual([old.key, old.reason, old.address], ['end.working', null, true]);
+
+    // CheckState is Ok=0, Problem=1, CouldNotTell=2, Off=3: only Problem counts, by name or by number.
+    assert.strictEqual(st({ EndState: 'working' }, [{ Id: 'outside', State: 1, Code: 'not_reachable' }]).key, 'end.works_at_home');
+    assert.strictEqual(st({ EndState: 'working' }, [{ Id: 'outside', State: 2, Code: 'not_checked' }]).key, 'end.working');
+
+    // A problem that doesn't stop outside access keeps the state, says why, and orders before the rest.
+    const drift = st({ EndState: 'working' }, [{ Id: 'settings', State: 'Problem', Code: 'saved_not_in_effect' }, { Id: 'address', State: 'Problem', Code: 'dynu_failed' }]);
+    assert.deepStrictEqual([drift.key, drift.tone, drift.reason.key, drift.fix, drift.others.length], ['end.working', 'warn', 'problem.address.dynu_failed', null, 1]);
+    assert.strictEqual(st({ EndState: 'working' }, [{ Id: 'certificate', State: 'Problem', Code: 'listener_down' }]).fix.kind, 'restart');
+    assert.strictEqual(st({ EndState: 'works_at_home', EndReason: 'router_later' }).fix.kind, 'finish_router');
+    assert.strictEqual(mod.statusState({ EndState: 'proxy_kept' }, null).key, 'end.proxy_kept');
+});
+
+test('statusState given nothing claims nothing: works at home, no address, no fix', async () => {
+    const mod = await s.loadModule();
+    const none = mod.statusState(undefined, undefined);
+    assert.deepStrictEqual([none.key, none.address, none.fix, none.reason], ['end.works_at_home', false, null, null]);
 });
 
 test('findingsFor, ageFor, phoneStatus, phoneRetryKey, routerKey, runSteps, liveLine, svgDataUrl', async () => {

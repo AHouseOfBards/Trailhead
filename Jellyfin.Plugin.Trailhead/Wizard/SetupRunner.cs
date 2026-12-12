@@ -56,6 +56,28 @@ internal static class HomeReasons
     internal const string RouterLater = "router_later";
     internal const string NotProven = "not_proven";
     internal const string NotReachable = "not_reachable";
+
+    /// <summary>Another server answers on the outside port, and Trailhead's own port didn't work either (or couldn't be tried).</summary>
+    internal const string PortTaken = "port_taken";
+}
+
+/// <summary>What "Use Trailhead's own port" did. Codes the page looks up.</summary>
+internal static class MovePortOutcomes
+{
+    /// <summary>The outside port is now Trailhead's own, proven from outside, and the address carries it.</summary>
+    internal const string Moved = "moved";
+
+    /// <summary>Checked again: Trailhead answers on the port it has, so nothing moved.</summary>
+    internal const string NotTaken = "not_taken";
+
+    /// <summary>Another server still has the port, and Trailhead's own port didn't work from outside either.</summary>
+    internal const string Failed = "failed";
+
+    /// <summary>The outside check is off or didn't answer, so there's nothing to go on.</summary>
+    internal const string CouldNotCheck = "could_not_check";
+
+    /// <summary>A run is going; try again when it stops.</summary>
+    internal const string Running = "running";
 }
 
 /// <summary>Notes the router and outside steps leave for the status page, in setup.json.</summary>
@@ -71,6 +93,9 @@ internal static class NoteKeys
 
     /// <summary>The id of the 10443 forward mapped for a phone-test retry, while that retry is open.</summary>
     internal const string IspTrial = "isp_trial";
+
+    /// <summary>The outside port another server on the network answers on, once Trailhead has moved off it.</summary>
+    internal const string PortTaken = "port_taken";
 
     /// <summary>What "Allow Trailhead on this network" did: a <see cref="FirewallOutcome"/> by name.</summary>
     internal const string PublicFirewall = "public_firewall";
@@ -178,6 +203,12 @@ internal sealed class RunnerEnvironment
 
     internal required Func<PhoneTestState?> Phone { get; init; }
 
+    /// <summary>
+    /// A health run once setup has ended, given what setup's own outside check found, so the status page never shows
+    /// a result from before setup. Null: none (tests that don't care). May throw; a failure is logged and setup's end stands.
+    /// </summary>
+    internal Func<OutsideResult, CancellationToken, Task>? Ended { get; init; }
+
     internal TimeProvider Time { get; init; } = TimeProvider.System;
 
     /// <summary>How long the gate may take to open after the restart.</summary>
@@ -217,6 +248,7 @@ internal sealed class SetupRunner : IDisposable
     private string? _question;
     private DateTimeOffset? _certificateStarted;
     private IReadOnlyList<LiveItem>? _live;
+    private OutsideResult? _outside;
 
     internal SetupRunner(RunnerEnvironment env, ILogger logger)
     {
@@ -310,6 +342,41 @@ internal sealed class SetupRunner : IDisposable
     }
 
     private async Task RunAsync()
+    {
+        _outside = null;
+        await RunCoreAsync().ConfigureAwait(false);
+        await EndedAsync().ConfigureAwait(false);
+    }
+
+    // After a run that ended (not one waiting on a question or a restart): a health run with setup's own outside
+    // answer. Without it the page kept the health result from before setup, "not set up" in every line, until the
+    // ten-minute task came round, and that task's first run is an hour after Jellyfin starts.
+    private async Task EndedAsync()
+    {
+        if (_env.Ended is not { } ended)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_state != RunnerStates.Finished)
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            await ended(_outside ?? new OutsideResult(OutsideState.NotChecked, "not_run"), _stopping.Token).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogInformation("Trailhead's health run after setup didn't finish ({Error})", e.GetType().Name);
+        }
+    }
+
+    private async Task RunCoreAsync()
     {
         var ct = _stopping.Token;
         try
@@ -796,10 +863,29 @@ internal sealed class SetupRunner : IDisposable
 
         var host = Hostname();
         var port = ExternalPort();
-        var first = await _env.Outside.CheckAsync(host, port, ct).ConfigureAwait(false);
+        var first = await CheckOutsideAsync(host, port, ct).ConfigureAwait(false);
         if (first.State == OutsideState.Working)
         {
             return Proven();
+        }
+
+        if (first.State == OutsideState.OtherServer)
+        {
+            // Another server has the port (a forward the admin made to another machine wins over ours on some
+            // routers, and the router still reads ours back). Trailhead moves to its own port rather than fight.
+            var moved = await MoveOffTakenPortAsync(host, ct).ConfigureAwait(false);
+            if (moved is null)
+            {
+                return false;
+            }
+
+            if (moved == true)
+            {
+                return Proven();
+            }
+
+            Finish(EndStates.WorksAtHomeOnly, HomeReasons.PortTaken);
+            return false;
         }
 
         // Only when our mapping of 443 reads back right and the outside says 443 is blocked, try one unusual
@@ -812,7 +898,7 @@ internal sealed class SetupRunner : IDisposable
             var tried = map.Forward;
             if (map.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease && tried is not null)
             {
-                var second = await _env.Outside.CheckAsync(host, IspPort, ct).ConfigureAwait(false);
+                var second = await CheckOutsideAsync(host, IspPort, ct).ConfigureAwait(false);
                 if (second.State == OutsideState.Working)
                 {
                     _logger.LogInformation("Trailhead found the internet provider blocks port 443; the address now uses port {Port}.", IspPort);
@@ -1017,13 +1103,160 @@ internal sealed class SetupRunner : IDisposable
         _logger.LogInformation("Trailhead released the port {Port} it tried.", trial.ExternalPort);
     }
 
+    /// <summary>The LAN address Trailhead's active forward goes to, or null without one. Never throws.</summary>
+    internal string? ForwardClient
+    {
+        get
+        {
+            try
+            {
+                return OurForward()?.InternalClient is { Length: > 0 } client ? client : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
     /// <summary>The port the outside reaches now (one source of truth with the health run).</summary>
     internal int OutsidePort => ExternalPort();
 
     internal SetupProgress Progress => _env.Progress;
 
+    // Every outside answer is kept for the health run after setup and logged: 0.9.1 logged nothing, so a "port
+    // open" that was really another server left no trace in the diagnostics.
+    private async Task<OutsideResult> CheckOutsideAsync(string host, int port, CancellationToken ct)
+    {
+        var result = await _env.Outside.CheckAsync(host, port, ct).ConfigureAwait(false);
+        _outside = result;
+        _logger.LogInformation("Trailhead's outside check of port {Port}: {State} ({Reason:l}).", port, result.State, result.Reason ?? "none");
+        return result;
+    }
+
+    /// <summary>
+    /// Another server answers on Trailhead's outside port: forward Trailhead's own Edge port (outside = inside, e.g.
+    /// 8443) and check it from outside. Proven: the old forward goes, the address carries the new port, and a note
+    /// says which port was taken. Not proven: the new forward goes too. Trailhead's old forward goes either way,
+    /// since the check showed it reaches another server. Only Trailhead's own forwards are ever touched.
+    /// True: moved. False: not moved. Null: setup stopped (the published address couldn't be written).
+    /// </summary>
+    private async Task<bool?> MoveOffTakenPortAsync(string host, CancellationToken ct)
+    {
+        var taken = OurForward();
+        if (taken is null || _env.EdgePort() is not { } edgePort || taken.ExternalPort == edgePort)
+        {
+            // A forward the admin made, or Docker's: not Trailhead's to change.
+            _logger.LogInformation("Another server answers on port {Port}, and Trailhead has no forward of its own it could move.", taken?.ExternalPort ?? ExternalPort());
+            return false;
+        }
+
+        var map = await _env.Map(edgePort, edgePort, ct).ConfigureAwait(false);
+        var tried = map.Forward;
+        var proven = false;
+        if (map.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease && tried is not null)
+        {
+            proven = (await CheckOutsideAsync(host, edgePort, ct).ConfigureAwait(false)).State == OutsideState.Working;
+        }
+
+        await _env.Release(taken.Id, ct).ConfigureAwait(false);
+        if (!proven)
+        {
+            if (tried is not null && tried.Id != taken.Id)
+            {
+                await _env.Release(tried.Id, ct).ConfigureAwait(false);
+            }
+
+            _logger.LogInformation("Another server answers on port {Port}, and Trailhead's own port {Edge} didn't work from outside either.", taken.ExternalPort, edgePort);
+            return false;
+        }
+
+        _logger.LogInformation("Another server answers on port {Port}, so Trailhead now uses port {Edge}.", taken.ExternalPort, edgePort);
+        SetNotes(n => n[NoteKeys.PortTaken] = taken.ExternalPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return await PublishPortAsync(ct).ConfigureAwait(false) ? true : null;
+    }
+
+    /// <summary>
+    /// Moves off a port another server answers on, as setup would. From the page ("Use port 8443") it checks the
+    /// port again first. From the health run, <paramref name="known"/> is the answer that run just had: no second
+    /// check, and no health run after it (the caller is one). Never throws.
+    /// </summary>
+    internal async Task<string> MovePortAsync(OutsideResult? known = null)
+    {
+        Task<string> work;
+        lock (_gate)
+        {
+            if (_run is { IsCompleted: false } || _stopping.IsCancellationRequested)
+            {
+                return MovePortOutcomes.Running;
+            }
+
+            work = Task.Run(() => MovePortCoreAsync(known, _stopping.Token));
+            _run = work;
+        }
+
+        try
+        {
+            return await work.ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Trailhead couldn't move to its own port ({Error})", e.GetType().Name);
+            return MovePortOutcomes.Failed;
+        }
+    }
+
+    private async Task<string> MovePortCoreAsync(OutsideResult? known, CancellationToken ct)
+    {
+        _outside = known;
+        var host = Hostname();
+        var now = known ?? await CheckOutsideAsync(host, ExternalPort(), ct).ConfigureAwait(false);
+        string outcome;
+        if (now.State == OutsideState.Working)
+        {
+            outcome = MovePortOutcomes.NotTaken;
+            Proven();
+        }
+        else if (now.State != OutsideState.OtherServer)
+        {
+            return MovePortOutcomes.CouldNotCheck;
+        }
+        else
+        {
+            var moved = await MoveOffTakenPortAsync(host, ct).ConfigureAwait(false);
+            outcome = moved == true ? MovePortOutcomes.Moved : MovePortOutcomes.Failed;
+            if (moved == true)
+            {
+                Proven();
+            }
+            else if (moved == false)
+            {
+                Finish(EndStates.WorksAtHomeOnly, HomeReasons.PortTaken);
+            }
+        }
+
+        if (known is null)
+        {
+            await EndedAsync().ConfigureAwait(false);
+        }
+
+        return outcome;
+    }
+
+    private ForwardRecord? OurForward()
+    {
+        var port = ExternalPort();
+        return _env.Forwards().FirstOrDefault(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == port && f.State == ForwardStates.Active);
+    }
+
     private bool Proven()
     {
+        if (_outside is not { State: OutsideState.Working })
+        {
+            // Proven by the phone test: its pass is the outside answer the health run gets.
+            _outside = new OutsideResult(OutsideState.Working, "phone");
+        }
+
         _env.Progress.MarkDone(SetupStep.OutsideCheck);
         _env.Progress.MarkDone(SetupStep.Done);
         Finish(EndStates.Working, null);

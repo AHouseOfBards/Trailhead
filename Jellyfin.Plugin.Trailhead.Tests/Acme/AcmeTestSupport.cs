@@ -60,6 +60,24 @@ internal sealed class ListLogger : ILogger
         lock (_entries)
         {
             _entries.Add((logLevel, text));
+            if (state is IReadOnlyList<KeyValuePair<string, object?>> values)
+            {
+                _values.Add((text, values.ToList()));
+            }
+        }
+    }
+
+    private readonly List<(string Text, List<KeyValuePair<string, object?>> Values)> _values = new();
+
+    /// <summary>Each entry's structured values (the template under <c>{OriginalFormat}</c>), as Serilog would get them.</summary>
+    internal IReadOnlyList<(string Text, List<KeyValuePair<string, object?>> Values)> Values
+    {
+        get
+        {
+            lock (_entries)
+            {
+                return _values.ToList();
+            }
         }
     }
 }

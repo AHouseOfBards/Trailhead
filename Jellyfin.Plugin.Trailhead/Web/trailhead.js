@@ -59,7 +59,7 @@ export const IDS = Object.freeze([
     'th-stopped', 'th-heading-stopped', 'th-stopped-text', 'th-stopped-detail', 'th-stopped-retry', 'th-stopped-remove',
     'th-status-page', 'th-heading-status', 'th-end', 'th-end-reason', 'th-address-box', 'th-address', 'th-address-copy',
     'th-address-open', 'th-address-qr-show', 'th-address-qr', 'th-checked', 'th-run-checks', 'th-cert',
-    'th-finish-router-box', 'th-finish-router', 'th-problems', 'th-problems-list',
+    'th-end-fix', 'th-end-fix-button', 'th-end-fix-text', 'th-status-details', 'th-router-line', 'th-problems-list', 'th-test-certs',
     'th-phone', 'th-heading-phone', 'th-phone-start', 'th-phone-box', 'th-phone-qr', 'th-phone-url', 'th-phone-copy',
     'th-phone-state', 'th-phone-new', 'th-phone-failed',
     'th-attention', 'th-heading-attention', 'th-attention-list', 'th-public-note', 'th-public-note-ok',
@@ -342,19 +342,60 @@ export function stopKeys(reason) {
     return { key: 'stop.' + (p.code || 'failed'), detail: detail, cgnat: p.code === 'cgnat' };
 }
 
-/** The end state for the status page: its key, tone, and the key saying why when it isn't working. */
-export function endFor(status) {
+// The health checks the status line looks at first, in this order. The first four decide whether outside access works.
+const PROBLEM_ORDER = ['outside', 'certificate', 'listener', 'router', 'address', 'settings'];
+const BREAKS_OUTSIDE = ['outside', 'certificate', 'listener', 'router'];
+
+// Problems Trailhead's own page can fix with one button. Settings changed has its own Put back below.
+const RESTART_FIXES = ['certificate.wrong_name', 'certificate.not_the_stored_one', 'certificate.listener_down', 'certificate.no_handshake', 'settings.saved_not_in_effect'];
+
+/** A health check's state by name. The API sends names; the numbers are HealthReport.cs's CheckState (Problem is 1). */
+export function isProblem(check) {
+    return !!check && (check.State === 'Problem' || check.State === 1);
+}
+
+/**
+ * The status section in one state (T60): a line (works from outside / works at home only), the reason in one
+ * sentence, at most one fix, whether the address shows, and the other problems for the folded details. A health
+ * report from before setup ended is left out: it described a server that wasn't set up yet.
+ * Keys only; reason and problems are { key, args, check } with the page's own problem.* words, never alert.* text.
+ */
+export function statusState(status, health) {
     const s = status || {};
-    const reason = s.EndReason ? 'home.' + s.EndReason : '';
-    if (s.Overall === 'problem') {
-        return { key: 'end.problem', tone: 'bad', reason: s.EndState === 'works_at_home' ? reason : '' };
+    const before = health && s.EndAt && health.CheckedAt && Date.parse(health.CheckedAt) < Date.parse(s.EndAt);
+    const checks = (!health || before) ? [] : (health.Checks || []);
+    const problems = checks.filter(isProblem).sort(function (a, b) {
+        const ia = PROBLEM_ORDER.indexOf(a.Id);
+        const ib = PROBLEM_ORDER.indexOf(b.Id);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    const kept = s.EndState === 'proxy_kept';
+    const works = (s.EndState === 'working' || kept) && !problems.some(function (c) { return BREAKS_OUTSIDE.indexOf(c.Id) !== -1; });
+    const first = problems[0] || null;
+    const edge = (s.Router && s.Router.InternalPort) || 0;
+    let reason = null;
+    if (first) {
+        reason = { key: 'problem.' + first.Id + '.' + first.Code, args: Object.assign({}, first.Facts || {}), check: first };
+    } else if (!works && s.EndReason) {
+        reason = { key: 'home.' + s.EndReason, args: {} };
     }
-    switch (s.EndState) {
-        case 'working': return { key: 'end.working', tone: 'good', reason: '' };
-        case 'proxy_kept': return { key: 'end.proxy_kept', tone: 'good', reason: '' };
-        case 'works_at_home': return { key: 'end.works_at_home', tone: 'warn', reason: reason };
-        default: return { key: 'end.stopped', tone: 'bad', reason: '' };
+    let fix = null;
+    const code = first ? first.Id + '.' + first.Code : '';
+    if (code === 'outside.other_server' || (!first && s.EndReason === 'port_taken')) {
+        fix = edge ? { kind: 'move_port', key: 'fix.movePort', args: { port: edge } } : null;
+    } else if (RESTART_FIXES.indexOf(code) !== -1) {
+        fix = { kind: 'restart', key: 'restart.button', args: {} };
+    } else if (!first && s.EndState === 'works_at_home' && s.EndReason === 'router_later') {
+        fix = { kind: 'finish_router', key: 'statusPage.finishRouter', args: {} };
     }
+    return {
+        key: kept ? 'end.proxy_kept' : (works ? 'end.working' : 'end.works_at_home'),
+        tone: works ? (first ? 'warn' : 'good') : (first ? 'bad' : 'warn'),
+        reason: reason,
+        fix: fix,
+        address: works && !!s.Address,
+        others: problems.slice(1)
+    };
 }
 
 /**
@@ -879,20 +920,24 @@ export function createController(view, env) {
             return;
         }
 
-        const end = endFor(status);
-        const endEl = setText('th-end', t(end.key));
-        endEl.className = 'th-status th-' + end.tone;
+        const view = statusState(status, health);
+        const endEl = setText('th-end', t(view.key));
+        endEl.className = 'th-status th-' + view.tone;
+        // One sentence for why, with the VPN line added only where nothing outside could connect.
+        let why = view.reason ? reasonText(view.reason) : '';
+        const vpnFact = view.reason && view.reason.check && view.reason.check.Id === 'outside' && view.reason.check.Facts && view.reason.check.Facts.vpn === '1';
+        if (why && (vpnFact || (!view.reason.check && vpnHintFor(status, state && state.Check)))) { why += ' ' + t('home.vpn'); }
         const reason = $('th-end-reason');
-        reason.hidden = !(end.reason && has(end.reason));
-        reason.textContent = reason.hidden ? '' : t(end.reason);
-        const vpn = $('th-end-vpn');
-        // Said once: a failed outside check in the problems list carries the same line.
-        const vpnInProblems = ((health && health.Checks) || []).some(function (c) { return c.Id === 'outside' && c.Facts && c.Facts.vpn === '1'; });
-        vpn.hidden = vpnInProblems || !vpnHintFor(status, state && state.Check);
-        vpn.textContent = vpn.hidden ? '' : t('home.vpn');
+        reason.hidden = !why;
+        reason.textContent = why;
+        show('th-end-fix', !!view.fix);
+        if (view.fix) {
+            setText('th-end-fix-text', t(view.fix.key, view.fix.args));
+            $('th-end-fix-button').setAttribute('data-fix', view.fix.kind);
+        }
 
-        show('th-address-box', !!status.Address);
-        if (status.Address) {
+        show('th-address-box', view.address);
+        if (view.address) {
             setText('th-address', status.Address);
             $('th-address-open').setAttribute('href', status.Address);
         }
@@ -902,13 +947,22 @@ export function createController(view, env) {
         checked.className = status.HealthStale && status.LastHealth ? 'th-warn' : '';
         setText('th-cert', status.CertificateExpires ? t('statusPage.certificate', { date: formatTime(status.CertificateExpires) }) : t('statusPage.noCertificate'));
         show('th-test-certs', status.TestCertificates === true);
+        const r = status.Router;
+        show('th-router-line', !!(r && r.ExternalPort && r.InternalPort));
+        if (r && r.ExternalPort && r.InternalPort) {
+            setText('th-router-line', r.ServerAddress
+                ? t('statusPage.router', { external: r.ExternalPort, address: r.ServerAddress, internal: r.InternalPort })
+                : t('statusPage.routerNoAddress', { external: r.ExternalPort, internal: r.InternalPort }));
+        }
+        // The details stay folded unless the admin opened them; a stale run is the one thing worth unfolding for.
+        if (!ui.detailsFoldSet) {
+            $('th-status-details').open = !!(status.HealthStale && status.LastHealth);
+            ui.detailsFoldSet = true;
+        }
+        fillList('th-problems-list', view.others.map(function (c) { return reasonText({ key: 'problem.' + c.Id + '.' + c.Code, args: Object.assign({}, c.Facts || {}), check: c }); }));
 
-        show('th-finish-router-box', status.EndState === 'works_at_home' && status.EndReason === 'router_later');
-
-        const problems = ((health && health.Checks) || []).filter(function (c) { return c.State === 'Problem' || c.State === 2; });
-        show('th-problems', fillList('th-problems-list', problems.map(problemText)) > 0);
-
-        const phoneWanted = status.EndState === 'works_at_home' && status.EndReason !== 'router_later';
+        // Not while another server has the port: the phone would reach that server, and the fix above is the way on.
+        const phoneWanted = status.EndState === 'works_at_home' && status.EndReason !== 'router_later' && status.EndReason !== 'port_taken';
         show('th-phone', phoneWanted || ui.phoneLink);
 
         renderAttention();
@@ -1123,15 +1177,16 @@ export function createController(view, env) {
         if (source) { $('th-guide-source').setAttribute('href', source); }
     }
 
-    function problemText(c) {
-        const args = Object.assign({}, c.Facts || {});
-        if (c.Id === 'listener' && args.reason !== undefined) {
+    // The page's own words for a reason: problem.* for a health check (never the dashboard's alert.* text, which sends
+    // the reader to this very page), home.* for how setup ended.
+    function reasonText(r) {
+        const args = Object.assign({}, r.args || {});
+        if (args.reason !== undefined && r.check && r.check.Id === 'listener') {
             args.reason = tOr('gate.reason.' + args.reason, 'gate.reason.other');
         }
         if (args.expires) { args.expires = formatTime(args.expires); }
-        const text = tOr('alert.' + c.Id + '.' + c.Code, 'alert.other', args);
-        // The address sync saw websites use another address than the router's: often a VPN turned on after setup.
-        return c.Id === 'outside' && args.vpn === '1' ? text + ' ' + t('home.vpn') : text;
+        if (r.check) { return tOr(r.key, 'problem.other', args); }
+        return has(r.key) ? t(r.key, args) : '';
     }
 
     function renderDrift() {
@@ -1451,6 +1506,17 @@ export function createController(view, env) {
     function publicNoteSeen() {
         return act(function () {
             return call('POST', 'status/public-note-seen').then(function () { show('th-public-note', false); });
+        });
+    }
+
+    // Another server answers on Trailhead's outside port: move to Trailhead's own. The server checks again first.
+    function movePort() {
+        return act(function () {
+            return call('POST', 'setup/move-port').then(function (res) {
+                const outcome = (res && res.Outcome) || 'failed';
+                const port = (status && status.Router && status.Router.InternalPort) || '';
+                return reloadStatus().then(function () { notice(tOr('movePort.' + outcome, 'movePort.failed', { port: port })); });
+            });
         });
     }
 
@@ -2057,8 +2123,13 @@ export function createController(view, env) {
         answer({ DockerSubnet: subnet });
     });
     on('th-docker-skip', 'click', function () { answer({ DockerSubnet: '' }); });
-    on('th-finish-router', 'click', function () {
-        act(function () {
+    // The status line's one fix. Which one is on the button (data-fix), set by renderStatus from statusState.
+    on('th-end-fix-button', 'click', function () {
+        const kind = $('th-end-fix-button').getAttribute('data-fix');
+        if (kind === 'restart') { return restartNow(); }
+        if (kind === 'move_port') { return movePort(); }
+        if (kind !== 'finish_router') { return undefined; }
+        return act(function () {
             return call('POST', 'setup/answer', { FinishRouterLater: false }).then(function () {
                 return call('POST', 'setup/run');
             }).then(refresh);

@@ -107,6 +107,28 @@ public sealed class LanAddressTests
         Assert.Equal(2, gateways.Count);
     }
 
+    // The owner's server: NordLynx listed first with a gateway of its own. The status page took the first up
+    // interface's gateway, so the VPN's, and showed the VPN address as the server while the forward went to the LAN one.
+    [Fact]
+    public void With_a_VPN_adapter_listed_first_the_home_router_and_address_are_the_LANs()
+    {
+        var nics = new[]
+        {
+            Nic("NordLynx", "NordLynx Tunnel", "10.5.0.2", 16, "10.5.0.1"),
+            Nic("Ethernet", "Realtek PCIe GbE", "192.168.1.50", 24, "192.168.1.1"),
+        };
+
+        Assert.Equal(IPAddress.Parse("192.168.1.1"), LanAddressPicker.HomeRouter(nics));
+        Assert.Equal(IPAddress.Parse("192.168.1.50"), LanAddressPicker.HomeAddress(nics));
+    }
+
+    [Fact]
+    public void With_no_interfaces_there_is_no_home_router_or_address()
+    {
+        Assert.Null(LanAddressPicker.HomeRouter(Array.Empty<Nic>()));
+        Assert.Null(LanAddressPicker.HomeAddress(Array.Empty<Nic>()));
+    }
+
     [Theory]
     [InlineData("192.168.1.50", "192.168.1.1", 24, true)]
     [InlineData("192.168.2.50", "192.168.1.1", 24, false)]

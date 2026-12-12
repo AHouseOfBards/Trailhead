@@ -120,8 +120,20 @@ internal static class Attention
 
         if (!keep && port != 443)
         {
-            var id = notes.ContainsKey(NoteKeys.IspPort) && notes[NoteKeys.IspPort] != "tried" ? "isp_blocks_443" : "unusual_port";
-            list.Add(new AttentionItem(id, port.ToString(CultureInfo.InvariantCulture), Values: new Dictionary<string, string> { ["port"] = port.ToString(CultureInfo.InvariantCulture) }));
+            var values = new Dictionary<string, string> { ["port"] = port.ToString(CultureInfo.InvariantCulture) };
+            string id;
+            if (notes.GetValueOrDefault(NoteKeys.PortTaken) is { } taken && taken != values["port"])
+            {
+                // Said once, dismissable (T51): another server on the network has the usual port.
+                id = "port_taken";
+                values["taken"] = taken;
+            }
+            else
+            {
+                id = notes.ContainsKey(NoteKeys.IspPort) && notes[NoteKeys.IspPort] != "tried" ? "isp_blocks_443" : "unusual_port";
+            }
+
+            list.Add(new AttentionItem(id, port.ToString(CultureInfo.InvariantCulture), Values: values));
         }
 
         if (notes.GetValueOrDefault(NoteKeys.Router) == nameof(MapOutcome.MappedWithLease))

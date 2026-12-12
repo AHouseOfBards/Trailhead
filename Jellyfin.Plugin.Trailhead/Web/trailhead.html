@@ -271,7 +271,9 @@
             <h3 id="th-heading-status" class="sectionTitle" tabindex="-1" data-i18n="statusPage.heading">Remote access</h3>
             <p id="th-end" class="th-status"></p>
             <p id="th-end-reason" hidden></p>
-            <p id="th-end-vpn" hidden></p>
+            <div id="th-end-fix" class="th-row" hidden>
+                <button id="th-end-fix-button" is="emby-button" type="button" class="raised button-submit emby-button"><span id="th-end-fix-text"></span></button>
+            </div>
 
             <div id="th-address-box" hidden>
                 <p id="th-address" class="th-address"></p>
@@ -283,20 +285,17 @@
                 <img id="th-address-qr" class="th-qr" alt="" hidden />
             </div>
 
-            <div class="th-check-line">
-                <p id="th-checked" role="status"></p>
-                <button id="th-run-checks" is="emby-button" type="button" class="raised emby-button"><span data-i18n="statusPage.runChecks">Run checks now</span></button>
-            </div>
-            <p id="th-cert"></p>
-            <div id="th-test-certs" class="fieldDescription" hidden data-i18n="statusPage.testCertificates">Test certificates: this build uses Let's Encrypt's staging service, so browsers will warn about the address.</div>
-
-            <div id="th-finish-router-box" hidden>
-                <button id="th-finish-router" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="statusPage.finishRouter">Set up the router now</span></button>
-            </div>
-
-            <div id="th-problems" hidden>
+            <details id="th-status-details" class="th-box th-fold">
+                <summary class="sectionTitle" data-i18n="statusPage.details">Details</summary>
                 <ul id="th-problems-list" class="th-list"></ul>
-            </div>
+                <p id="th-cert"></p>
+                <div id="th-test-certs" class="fieldDescription" hidden data-i18n="statusPage.testCertificates">Test certificates: this build uses Let's Encrypt's staging service, so browsers will warn about the address.</div>
+                <p id="th-router-line" hidden></p>
+                <div class="th-check-line">
+                    <p id="th-checked" role="status"></p>
+                    <button id="th-run-checks" is="emby-button" type="button" class="raised emby-button"><span data-i18n="statusPage.runChecks">Run checks now</span></button>
+                </div>
+            </details>
 
             <div id="th-attention" class="th-box" hidden>
                 <h4 id="th-heading-attention" class="sectionTitle" tabindex="-1" data-i18n="attention.heading">Needs attention</h4>
