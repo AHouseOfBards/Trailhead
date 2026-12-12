@@ -253,9 +253,11 @@ public sealed class EdgeProxyTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, cased.StatusCode);
 
-        // Only the self-test's own requests (from the start) ever reached it.
+        // Only the self-test's own requests ever reached it, never the client's. Counted by the client's nonce, not by
+        // a before/after count: the gate's recheck sends its own echo on a timer and once landed between the two
+        // counts, failing CI on Jellyfin 12.4 with nothing wrong.
         Assert.True(before > 0);
-        Assert.Equal(before, _rig.Jellyfin.All.Count(s => s.PathAndQuery.StartsWith("/Trailhead", StringComparison.OrdinalIgnoreCase)));
+        Assert.DoesNotContain(_rig.Jellyfin.All, s => s.PathAndQuery.Contains("abcdefgh12", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
