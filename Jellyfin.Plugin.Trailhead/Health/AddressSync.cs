@@ -20,6 +20,12 @@ internal enum SyncOutcome
     /// <summary>Dynu had another address (or none), and now has this one.</summary>
     Updated,
 
+    /// <summary>
+    /// The router didn't answer, and the address Dynu holds came from it last time, so it was left alone. The lookup
+    /// may be seeing a VPN's exit, and publishing that would point the name where no forward exists.
+    /// </summary>
+    KeptRouterAddress,
+
     /// <summary>None of the lookup services gave a public IPv4 address.</summary>
     NoPublicAddress,
 
@@ -41,9 +47,16 @@ internal enum SyncOutcome
 /// </summary>
 /// <param name="FailingSince">When the first failure in the current run of failures happened; null while it works.</param>
 /// <param name="Permanent">The failure needs the admin (key, name); it is a fault at once, not after the grace window.</param>
-internal sealed record SyncStatus(SyncOutcome Outcome, DateTimeOffset At, DateTimeOffset? FailingSince, bool Permanent)
+/// <param name="FromRouter">The address Dynu holds was last set or confirmed from the router's own WAN address. While
+/// the router is quiet, such an address is kept rather than swapped for the lookup's (see <see cref="SyncOutcome.KeptRouterAddress"/>).</param>
+/// <param name="OutsideDiffers">The router's public WAN and the address websites see were different at the last run
+/// that had both: usually a VPN on this server. The status page then says so beside a failed outside check.</param>
+internal sealed record SyncStatus(SyncOutcome Outcome, DateTimeOffset At, DateTimeOffset? FailingSince, bool Permanent, bool FromRouter = false, bool OutsideDiffers = false)
 {
-    internal bool Failing => Outcome is not (SyncOutcome.NotSetUp or SyncOutcome.Unchanged or SyncOutcome.Updated);
+    internal bool Failing => IsFailure(Outcome);
+
+    internal static bool IsFailure(SyncOutcome outcome)
+        => outcome is not (SyncOutcome.NotSetUp or SyncOutcome.Unchanged or SyncOutcome.Updated or SyncOutcome.KeptRouterAddress);
 
     /// <summary>A failure that has outlasted <see cref="AddressSync.Grace"/>, or one that waiting can't fix.</summary>
     internal bool IsFault(DateTimeOffset now) => Failing && (Permanent || (FailingSince is { } since && now - since >= AddressSync.Grace));
@@ -89,6 +102,12 @@ internal sealed class AddressSync
     /// </summary>
     internal Action<Action<PluginConfiguration>>? UpdateConfig { get; init; }
 
+    /// <summary>
+    /// The router's own WAN address (GetExternalIPAddress), or null when no router answers. Required so no wiring can
+    /// leave it out and quietly go back to publishing whatever the lookup sees.
+    /// </summary>
+    internal required Func<CancellationToken, Task<IPAddress?>> RouterWan { get; init; }
+
     /// <summary>The last sync as saved. Null when there has been none, or the file can't be read.</summary>
     internal SyncStatus? Last
     {
@@ -111,12 +130,16 @@ internal sealed class AddressSync
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var (outcome, permanent) = await SyncAsync(ct).ConfigureAwait(false);
-            var now = _time.GetUtcNow();
             var before = Last;
-            var failing = outcome is not (SyncOutcome.NotSetUp or SyncOutcome.Unchanged or SyncOutcome.Updated);
+            var run = await SyncAsync(before, ct).ConfigureAwait(false);
+            var now = _time.GetUtcNow();
+            var failing = SyncStatus.IsFailure(run.Outcome);
             DateTimeOffset? since = failing ? (before is { Failing: true, FailingSince: { } s } ? s : now) : null;
-            var status = new SyncStatus(outcome, now, since, failing && permanent);
+
+            // A failed run says nothing new about where the record's address came from, so the last answer stands.
+            var fromRouter = failing ? before?.FromRouter == true : run.FromRouter;
+            var differs = run.OutsideDiffers ?? before?.OutsideDiffers == true;
+            var status = new SyncStatus(run.Outcome, now, since, failing && run.Permanent, fromRouter, differs);
             try
             {
                 _state.Save(status);
@@ -135,7 +158,14 @@ internal sealed class AddressSync
         }
     }
 
-    private async Task<(SyncOutcome Outcome, bool Permanent)> SyncAsync(CancellationToken ct)
+    private async Task<SyncRun> SyncAsync(SyncStatus? before, CancellationToken ct)
+    {
+        var run = new SyncRun();
+        (run.Outcome, run.Permanent) = await SyncCoreAsync(before, run, ct).ConfigureAwait(false);
+        return run;
+    }
+
+    private async Task<(SyncOutcome Outcome, bool Permanent)> SyncCoreAsync(SyncStatus? before, SyncRun run, CancellationToken ct)
     {
         PluginConfiguration config;
         try
@@ -169,6 +199,9 @@ internal sealed class AddressSync
             return (SyncOutcome.KeyRejected, true);
         }
 
+        // Both at once: the router's answer decides when it has one, and the lookup is still wanted to see whether
+        // websites see something else (the VPN hint) and for when the router has no public WAN to give.
+        var routerTask = RouterWanAsync(ct);
         PublicAddresses found;
         try
         {
@@ -180,12 +213,33 @@ internal sealed class AddressSync
             found = new PublicAddresses(null, null);
         }
 
+        var wan = await routerTask.ConfigureAwait(false);
+        if (PublishedAddress.IsRouterAddress(wan) && found.V4 is { } seen)
+        {
+            run.OutsideDiffers = !seen.Equals(wan);
+        }
+
+        if (wan is null && before is { FromRouter: true })
+        {
+            // The router is quiet (a missed search, a reboot) and the record holds the address it gave last time.
+            // The lookup's answer may be a VPN's exit, and swapping to it would break a name that works. If the WAN
+            // really moved while the router stayed quiet, the outside check is what notices.
+            if (before.Outcome != SyncOutcome.KeptRouterAddress)
+            {
+                _logger.LogInformation("Trailhead's router didn't answer, so the name keeps the address the router gave last");
+            }
+
+            run.FromRouter = true;
+            return (SyncOutcome.KeptRouterAddress, false);
+        }
+
         // Only V4 is read. V6 is never sent, whatever the lookup found.
-        if (found.V4 is not { } v4)
+        if (PublishedAddress.Choose(wan, found.V4) is not { } v4)
         {
             return (SyncOutcome.NoPublicAddress, false);
         }
 
+        run.FromRouter = v4.Equals(wan);
         _watch.SetOwn(v4);
         using var dynu = _client(key);
         try
@@ -292,6 +346,32 @@ internal sealed class AddressSync
             _logger.LogWarning("Trailhead's name had gone from the Dynu account and someone else has it now");
             return (null, SyncOutcome.NameTaken);
         }
+    }
+
+    // A router that throws is a quiet router: the sync goes on with the lookup, or keeps the router's last address.
+    private async Task<IPAddress?> RouterWanAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await RouterWan(ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogDebug("Trailhead's address check couldn't ask the router ({Error})", e.GetType().Name);
+            return null;
+        }
+    }
+
+    private sealed class SyncRun
+    {
+        internal SyncOutcome Outcome { get; set; }
+
+        internal bool Permanent { get; set; }
+
+        internal bool FromRouter { get; set; }
+
+        /// <summary>Null when this run couldn't compare (no router WAN, or no lookup answer).</summary>
+        internal bool? OutsideDiffers { get; set; }
     }
 
     private void TryUpdate(Action<Action<PluginConfiguration>> update, Action<PluginConfiguration> change)
