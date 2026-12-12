@@ -82,8 +82,8 @@ internal enum LinuxFirewall
     Firewalld,
 }
 
-/// <summary>What decides how a rule is made (§4). Detected once per call; a test builds any combination.</summary>
-/// <param name="Tool">The firewall program's full path in a system folder, or null (S3: never a writable path).</param>
+/// <summary>What decides how a rule is made. Detected once per call; a test builds any combination.</summary>
+/// <param name="Tool">The firewall program's full path in a system folder, or null (never a writable path).</param>
 internal sealed record FirewallEnvironment(HostOs Os, Privilege Privilege, bool InDocker, LinuxFirewall Linux, string? Tool, string ProgramPath);
 
 internal enum FirewallOutcome
@@ -100,7 +100,7 @@ internal enum FirewallOutcome
     /// <summary>Trailhead may not change the firewall: <see cref="FirewallResult.Command"/> is the one command for the admin.</summary>
     Manual,
 
-    /// <summary>In Docker the host side is the compose <c>ports:</c> entry, in <see cref="FirewallResult.Command"/> (T14).</summary>
+    /// <summary>In Docker the host side is the compose <c>ports:</c> entry, in <see cref="FirewallResult.Command"/>.</summary>
     Docker,
 
     /// <summary>Removed (or already gone) and taken off the list.</summary>
@@ -120,7 +120,7 @@ internal static class FirewallKinds
 }
 
 /// <param name="State">"active" once the tool said yes; "pending" just before it is asked; "shown" when the admin was given the command.</param>
-/// <param name="LastPort">The end of a ports.v1 range; 0 for one port (every rule before M6).</param>
+/// <param name="LastPort">The end of a ports.v1 range; 0 for one port (every rule made before port ranges existed).</param>
 internal sealed record FirewallRecord(string Id, string Name, string Kind, int Port, string Protocol, string Program, string State, DateTimeOffset RecordedAt, int LastPort = 0)
 {
     internal PortSpan Span => new(Protocol, Port, LastPort == 0 ? Port : LastPort);
@@ -164,9 +164,9 @@ internal sealed class FirewallFile
 }
 
 /// <summary>
-/// The commands, built as argument lists (T27, §4). Windows: <c>netsh advfirewall firewall</c>, inbound TCP, scoped to
-/// Jellyfin's program and the port, profiles Private and Domain (a Public network is reported, T35, and gets its own
-/// rule only when the admin presses "Allow Trailhead on this network", T47).
+/// The commands, built as argument lists. Windows: <c>netsh advfirewall firewall</c>, inbound TCP, scoped to
+/// Jellyfin's program and the port, profiles Private and Domain (a Public network is reported, and gets its own
+/// rule only when the admin presses "Allow Trailhead on this network").
 /// Linux: ufw (the rule carries the name as its comment) or firewalld (a port has no name there, so the name lives
 /// only in Trailhead's list, and a port that was already open is never recorded as ours).
 /// </summary>
@@ -200,7 +200,7 @@ internal static partial class FirewallCommands
     internal const string PrivateProfiles = "private,domain";
 
     /// <summary>
-    /// T47: the admin pressed "Allow Trailhead on this network" on a network Windows calls Public. A separate rule, so
+    /// the admin pressed "Allow Trailhead on this network" on a network Windows calls Public. A separate rule, so
     /// the usual one never widens by itself and Remove deletes each by its own name.
     /// </summary>
     internal const string PublicProfile = "public";
@@ -301,9 +301,9 @@ internal static partial class FirewallCommands
 }
 
 /// <summary>
-/// Host firewall rules for Trailhead's ports (§4, T27). Every rule it adds is recorded first, named
+/// Host firewall rules for Trailhead's ports. Every rule it adds is recorded first, named
 /// <c>Trailhead &lt;id&gt;</c>, and removed on Remove. A rule the admin made from Trailhead's command is found by that
-/// name and treated the same way. Nothing here ever asks anyone to run a program from a writable path (S3).
+/// name and treated the same way. Nothing here ever asks anyone to run a program from a writable path.
 /// </summary>
 internal sealed class HostFirewall
 {
@@ -432,7 +432,7 @@ internal sealed class HostFirewall
     /// <summary>
     /// A ports.v1 range for another plugin: the same rules as Trailhead's own (recorded first, named, Jellyfin's program
     /// only on Windows, the command when not allowed), for TCP or UDP and a range. Private and Domain only: a Public
-    /// network is never opened for a plugin (T35).
+    /// network is never opened for a plugin.
     /// </summary>
     internal async Task<FirewallResult> OpenSpanAsync(string id, PortSpan span, CancellationToken ct)
     {
@@ -493,9 +493,9 @@ internal sealed class HostFirewall
     }
 
     /// <summary>
-    /// T47: adds Trailhead's rule for the Public profile too, as its own rule <c>Trailhead &lt;id&gt;</c>, for Jellyfin's
+    /// adds Trailhead's rule for the Public profile too, as its own rule <c>Trailhead &lt;id&gt;</c>, for Jellyfin's
     /// program and <paramref name="port"/> only. Windows only, and only when the admin pressed the button: a Public
-    /// network is never opened silently (T35). Not elevated: the one command, recorded as shown.
+    /// network is never opened silently. Not elevated: the one command, recorded as shown.
     /// </summary>
     internal async Task<FirewallResult> OpenOnPublicAsync(string id, int port, CancellationToken ct)
     {

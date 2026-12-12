@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Router.Guide;
 
-/// <summary>RASA's routerguide tests, ported, plus the plugin's own rules (T46, sub-brands).</summary>
+/// <summary>RASA's routerguide tests, ported, plus the plugin's own rules (no automatic-port-opening advice, sub-brands).</summary>
 public class RouterCatalogTests
 {
     private static RouterCatalog Catalog => RouterCatalog.Embedded();
@@ -144,7 +144,7 @@ public class RouterCatalogTests
     [InlineData("TP-LINK Technologies", "Deco M5")]
     public void A_Deco_gets_the_Deco_app_path_not_the_Archer_web_path(string vendor, string model)
     {
-        // 03 §3a: a sub-brand with different screens is matched on its model before its parent's vendor.
+        // A sub-brand with different screens is matched on its model before its parent's vendor.
         var e = Catalog.Match(new RouterIdentity(vendor, model, null, null));
         Assert.Equal("tplink-deco", e.Key);
         Assert.True(e.App);

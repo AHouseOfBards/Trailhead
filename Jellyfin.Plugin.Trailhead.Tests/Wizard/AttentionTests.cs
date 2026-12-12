@@ -17,7 +17,7 @@ public class OtherPluginOpenController : ControllerBase
     public IActionResult Open() => Ok();
 }
 
-/// <summary>The "Needs attention" box's items (T51) and what feeds them.</summary>
+/// <summary>The "Needs attention" box's items and what feeds them.</summary>
 public sealed class AttentionTests
 {
     private static readonly IReadOnlyDictionary<string, string> NoNotes = new Dictionary<string, string>();

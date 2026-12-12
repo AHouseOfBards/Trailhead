@@ -5,7 +5,7 @@ using QRCoder;
 namespace Jellyfin.Plugin.Trailhead.Wizard;
 
 /// <summary>
-/// A QR code as SVG (A7: a proven library, drawn on the server). QRCoder makes the module grid; the SVG is written
+/// A QR code as SVG (a proven library, drawn on the server). QRCoder makes the module grid; the SVG is written
 /// here as one path. QRCoder's own SvgQRCode wasn't used: its net6.0 build pulls System.Drawing.Common in for colours,
 /// which Jellyfin doesn't ship and which only half works off Windows.
 /// </summary>

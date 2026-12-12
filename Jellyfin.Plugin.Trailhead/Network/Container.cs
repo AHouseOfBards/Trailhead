@@ -8,7 +8,7 @@ internal enum ContainerNetwork
     /// <summary>Not in a container.</summary>
     None,
 
-    /// <summary>In a container on a bridge network: SSDP can't reach the router, and the host side is the <c>ports:</c> line (T14).</summary>
+    /// <summary>In a container on a bridge network: SSDP can't reach the router, and the host side is the <c>ports:</c> line.</summary>
     Bridge,
 
     /// <summary>In a container with the host's network: UPnP works as on the host.</summary>

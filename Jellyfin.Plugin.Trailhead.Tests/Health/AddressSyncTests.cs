@@ -118,7 +118,7 @@ public sealed class AddressSyncTests : IAsyncLifetime
         Assert.Equal(SyncOutcome.Unchanged, status.Outcome);
         Assert.Empty(_dynu.Updates);
 
-        // It was asked, by id: GET /v2/dns/{id}, not the list's copy (A3).
+        // It was asked, by id: GET /v2/dns/{id}, not the list's copy.
         Assert.Contains(_dynu.Requests, r => r.Method == "GET" && r.Path == "/v2/dns/" + _id);
     }
 

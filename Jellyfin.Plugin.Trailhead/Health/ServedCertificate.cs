@@ -22,13 +22,13 @@ internal static class CertificateCodes
 internal sealed record ServedCertificateFacts(string Code, DateTimeOffset? NotAfter, string? Thumbprint);
 
 /// <summary>
-/// Reads the certificate Edge is <b>serving</b> (A1), with a TLS handshake over loopback and validation off, rather
+/// Reads the certificate Edge is <b>serving</b>, with a TLS handshake over loopback and validation off, rather
 /// than the one in the store: one check then proves the listener runs on the port the table says, and that a renewal
 /// has really reached it. RASA checked the file and missed a listener serving an old or wrong certificate.
 /// </summary>
 internal static class ServedCertificate
 {
-    /// <summary>The alert starts this long before expiry (03 §3b). Renewal at 30 days left is normal, so 30 would cry wolf.</summary>
+    /// <summary>The alert starts this long before expiry. Renewal at 30 days left is normal, so 30 would cry wolf.</summary>
     internal static readonly TimeSpan AlertBefore = TimeSpan.FromDays(14);
 
     internal static async Task<ServedCertificateFacts> CheckAsync(IPEndPoint? edge, string hostname, string? storedThumbprint, DateTimeOffset now, TimeSpan timeout, CancellationToken ct)

@@ -25,7 +25,7 @@ public sealed class CsrBuilderTests
 
         var oid = SignatureOid(csr.BuildDer(new[] { "home.example.org" }));
 
-        // Boulder refuses RSA-PSS CSRs (badCSR), seen against Pebble in the T-S2 spike.
+        // Boulder refuses RSA-PSS CSRs (badCSR), seen against Pebble.
         Assert.Equal(Sha256WithRsa, oid);
     }
 

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Health;
 
-/// <summary>The escalator's rules (T23, RASA health/escalate) with a fake clock.</summary>
+/// <summary>The escalator's rules (ported from RASA's health/escalate) with a fake clock.</summary>
 public sealed class AlertTests : IDisposable
 {
     private static readonly Fault Cert = new("certificate:expires_soon", "The certificate runs out soon.");

@@ -84,7 +84,7 @@ internal sealed record LastRenewal(RenewalReport Report, DateTimeOffset At);
 /// </summary>
 public sealed class CertificateServices : IDisposable
 {
-    // Staging stand-ins for Let's Encrypt's classic profile and the root old TVs trust (spike T-S2). Production is
+    // Staging stand-ins for Let's Encrypt's classic profile and the root old TVs trust. Production is
     // not reachable from here on purpose; nothing in this class asks AcmeEndpoints for it.
     private const string StagingProfile = "classic";
     private const string StagingRoot = "(STAGING) Pretend Pear X1";
@@ -159,7 +159,7 @@ public sealed class CertificateServices : IDisposable
     }
 
     /// <summary>
-    /// Raised after a renewal stored a new certificate, so Edge can serve it (03 §3b, swap safely). A listener that
+    /// Raised after a renewal stored a new certificate, so Edge can serve it without dropping connections. A listener that
     /// throws is logged and ignored: the certificate is stored either way.
     /// </summary>
     internal event Action? CertificateIssued;

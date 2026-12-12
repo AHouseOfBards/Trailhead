@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Health;
 
-/// <summary>M4's parts through the real <see cref="PluginServiceRegistrator"/>, built the way Jellyfin builds them.</summary>
+/// <summary>The health parts through the real <see cref="PluginServiceRegistrator"/>, built the way Jellyfin builds them.</summary>
 [Collection(RegistryCollection.Name)]
 public sealed class HealthRegistrationTests : IDisposable
 {

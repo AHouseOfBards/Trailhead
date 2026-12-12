@@ -392,7 +392,7 @@ public sealed class HealthServiceTests : IDisposable
     }
 }
 
-/// <summary>The served-certificate check (A1) against a real Edge over loopback TLS.</summary>
+/// <summary>The served-certificate check against a real Edge over loopback TLS.</summary>
 [Collection(RegistryCollection.Name)]
 public sealed class ServedCertificateTests : IAsyncLifetime
 {

@@ -17,7 +17,7 @@ internal static class UpnpCodes
     /// <summary>ConflictInMappingEntry: the port is mapped to another device. Never taken over.</summary>
     internal const int Conflict = 718;
 
-    /// <summary>SamePortValuesRequired: the router can't map outside 443 to inside 8443 (A2).</summary>
+    /// <summary>SamePortValuesRequired: the router can't map outside 443 to inside 8443.</summary>
     internal const int SamePortRequired = 724;
 
     /// <summary>OnlyPermanentLeasesSupported. Read the opposite way by some routers; worth one try with a lease.</summary>

@@ -422,7 +422,7 @@ test('status: a damaged journal is shown with its acknowledge button', async (t)
     assert.ok(!shown(page, 'th-journal'));
 });
 
-// ---------------------------------------------------------------- T47
+// ---------------------------------------------------------------- Public network
 
 const PUBLIC_ITEM = { Id: 'windows_public_network', Fingerprint: '1', Fix: 'allow_public' };
 
@@ -431,7 +431,7 @@ async function clickNode(node) {
     await s.flush();
 }
 
-test('T47/T51: on a Public network the attention item carries the one button; done drops the item', async (t) => {
+test('on a Public network the attention item carries the one button; done drops the item', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
         'GET status': seq([s.ok(statusView({ Attention: [PUBLIC_ITEM] })), s.ok(statusView())]),
@@ -461,7 +461,7 @@ test('Trust my proxy on the status page names the address and sends that one bac
     assert.deepStrictEqual(calls(page, 'POST', 'proxy/trust').map((r) => r.body), [{ Address: '192.168.1.2' }]);
 });
 
-test('T47: not elevated, the page shows the one command to run, with Copy; it never says switch to Private', async (t) => {
+test('not elevated, the page shows the one command to run, with Copy; it never says switch to Private', async (t) => {
     const command = 'netsh advfirewall firewall add rule name="Trailhead edge-public" dir=in action=allow protocol=TCP localport=8443 program="C:\\jf\\jellyfin.exe" profile=public enable=yes';
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
@@ -475,9 +475,9 @@ test('T47: not elevated, the page shows the one command to run, with Copy; it ne
     assert.ok(!/(switch|change|set)[^."]{0,40}\bprivate\b/i.test(all), 'advice to switch the network to Private');
 });
 
-// ---------------------------------------------------------------- T51 and T52
+// ---------------------------------------------------------------- Attention box
 
-test('T51: Dismiss sends the item and its fingerprint, and the item goes', async (t) => {
+test('Dismiss sends the item and its fingerprint, and the item goes', async (t) => {
     const item = { Id: 'double_nat', Fingerprint: '1' };
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
@@ -491,7 +491,7 @@ test('T51: Dismiss sends the item and its fingerprint, and the item goes', async
     assert.ok(!shown(page, 'th-attention'));
 });
 
-test('T51: Close these sends nothing but the press, and says what happened', async (t) => {
+test('Close these sends nothing but the press, and says what happened', async (t) => {
     const item = { Id: 'old_forwards', Fingerprint: 'abc', Fix: 'close_old_forwards', Values: { ports: '8096/TCP, 7359/UDP' } };
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
@@ -506,7 +506,7 @@ test('T51: Close these sends nothing but the press, and says what happened', asy
     assert.strictEqual(text(page, 'th-notice'), en['attention.closed']);
 });
 
-test('T49: a newer Jellyfin is in the box near the top, with the image to pull in Docker and only a GitHub link', async (t) => {
+test('a newer Jellyfin is in the box near the top, with the image to pull in Docker and only a GitHub link', async (t) => {
     const item = { Id: 'jellyfin_update', Fingerprint: '12.5.0', Values: { latest: '12.5.0', running: '12.4.0', image: 'jellyfin/jellyfin:12.5.0', url: 'https://github.com/jellyfin/jellyfin/releases/tag/v12.5.0' } };
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
@@ -521,7 +521,7 @@ test('T49: a newer Jellyfin is in the box near the top, with the image to pull i
     assertNoRawText(page);
 });
 
-test('T52: the public note shows until seen, once', async (t) => {
+test('the public note shows until seen, once', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
         'GET status': s.ok(statusView({ ShowPublicNote: true })),
@@ -533,7 +533,7 @@ test('T52: the public note shows until seen, once', async (t) => {
     assert.ok(!shown(page, 'th-public-note'));
 });
 
-test('T52: the router settings start folded when the router took the forward, open when it has to be added by hand', async (t) => {
+test('the router settings start folded when the router took the forward, open when it has to be added by hand', async (t) => {
     const done = await open(t, routes({ 'GET setup': s.ok(ended('working')) }));
     assert.ok(shown(done, 'th-router'));
     assert.ok(!done.el('th-router').open);
@@ -544,7 +544,7 @@ test('T52: the router settings start folded when the router took the forward, op
     assert.ok(manual.el('th-router').open);
 });
 
-test('T52: a saved setting waiting for a restart gets a Restart button, and only the press restarts', async (t) => {
+test('a saved setting waiting for a restart gets a Restart button, and only the press restarts', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
         'GET status': s.ok(statusView({ Drift: [{ Key: 'network.KnownProxies', State: 'SavedNotInEffect' }] })),
@@ -557,7 +557,7 @@ test('T52: a saved setting waiting for a restart gets a Restart button, and only
     assert.strictEqual(text(page, 'th-notice'), en['restart.started']);
 });
 
-test('T53: the outside check opt-out says what it does and saves on change', async (t) => {
+test('the outside check opt-out says what it does and saves on change', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
         'POST settings/checks': s.ok({ OutsideCheckAllowed: false, UpdateCheckAllowed: true })

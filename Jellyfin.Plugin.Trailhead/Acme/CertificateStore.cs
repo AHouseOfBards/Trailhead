@@ -64,7 +64,7 @@ internal sealed class CertificateStore
 
     /// <summary>
     /// The current certificate, loaded so a TLS server can sign with its key. On Windows SChannel can't use an
-    /// ephemeral key (spike T-S1 point 7), so there the key goes in the user key set the way Jellyfin loads its own
+    /// ephemeral key, so there the key goes in the user key set the way Jellyfin loads its own
     /// certificate (Emby.Server.Implementations/ApplicationHost.cs:672, v12.4); it is removed again when the
     /// certificate object goes. Elsewhere it stays ephemeral, so no key file is made at all.
     /// </summary>
@@ -230,7 +230,7 @@ internal sealed class CertificateStore
         }
 
         // The last certificate in the chain is issued by the root, which the CA leaves out; that is where
-        // "ISRG Root X1" shows up, and why an old device needs the cross-signed chain (T34).
+        // "ISRG Root X1" shows up, and why an old device needs the cross-signed chain.
         var root = top.GetNameInfo(X509NameType.SimpleName, forIssuer: true);
         if (!string.Equals(root, expected.RootCommonName, StringComparison.Ordinal))
         {

@@ -8,7 +8,7 @@
 // It uses ApiClient directly and not window.Campground: Trailhead injects no script, so that runtime can be missing.
 // Text is set with textContent only. The key goes from the field to one request, and the field is cleared after.
 
-// Dynu's pages, checked live (design/trailhead/research/dynu-live-check.md). The first three open in the popup.
+// Dynu's pages, checked live. The first three open in the popup.
 export const DYNU = Object.freeze({
     signUp: 'https://www.dynu.com/en-US/ControlPanel/CreateAccount',
     apiCredentials: 'https://www.dynu.com/en-US/ControlPanel/APICredentials',
@@ -27,7 +27,7 @@ export const RESTART_POLL_MS = 3000;
 export const PHONE_POLL_MS = 3000;
 // After this many restart polls (about three minutes) the page says Jellyfin is slow to come back, and keeps asking.
 export const RESTART_SLOW_POLLS = 60;
-// Once Jellyfin answers again, the run it continues by itself (T29) starts a moment later. Until it has had this many
+// Once Jellyfin answers again, the run it continues by itself starts a moment later. Until it has had this many
 // answers to do so, an idle, unfinished setup is still "restarting" and not "interrupted".
 export const RESUME_GRACE_POLLS = 5;
 
@@ -346,7 +346,7 @@ export function findingsFor(check) {
     if (held) {
         list.push(held.Holder ? { key: 'check.port_held', args: { holder: held.Holder } } : { key: 'check.port_held_unknown', args: {} });
     }
-    // T46: with no router answering, the forward is added by hand. The page never asks anyone to change UPnP.
+    // With no router answering, the forward is added by hand. The page never asks anyone to change UPnP.
     if (c.Router && c.Router !== 'Found' && c.Container !== 'Bridge') { list.push({ key: 'check.no_router', args: {} }); }
     return list;
 }
@@ -754,11 +754,11 @@ export function createController(view, env) {
         } else {
             detail.hidden = true;
         }
-        // CGNAT (T5): nothing further to set up, so the button only checks again.
+        // CGNAT: nothing further to set up, so the button only checks again.
         setText('th-stopped-retry', t(keys.cgnat ? 'stop.checkAgain' : 'setup.continue'));
     }
 
-    // T47: one button on a Windows network marked Public. Not during the run: the rule needs the listener's port.
+    // One button on a Windows network marked Public. Not during the run: the rule needs the listener's port.
     // On the status page the button is the attention item's; this box only carries a command to run by hand.
     function renderPublic(phase) {
         const wanted = phase === 'stopped' && !!state.Check && !!state.Check.CanAllowOnPublic && (state.Done || []).indexOf('Certificate') !== -1;
@@ -836,7 +836,7 @@ export function createController(view, env) {
         return b;
     }
 
-    // T51: one box. A fix button where the page can fix it; Dismiss for the rest, until the fact behind it changes.
+    // One box. A fix button where the page can fix it; Dismiss for the rest, until the fact behind it changes.
     function renderAttention() {
         const items = ((status && status.Attention) || []).filter(function (i) { return has(attentionLine(i).key) || has('attention.' + i.Id); });
         const list = $('th-attention-list');
@@ -883,7 +883,7 @@ export function createController(view, env) {
         show('th-ports-none', grants.length === 0);
     }
 
-    // The router guide (03 §3a): matched from the router's own answer, or picked. Loaded once per pick.
+    // The router guide: matched from the router's own answer, or picked. Loaded once per pick.
     function renderGuide() {
         const pick = ui.guidePick || '';
         if (ui.guideFor !== pick && !ui.guideLoading) {
@@ -1433,7 +1433,7 @@ export function createController(view, env) {
                 show('th-remove-result', true);
                 show('th-remove-go', false);
                 show('th-remove-cancel', false);
-                // Remove restarts Jellyfin straight away (T29), so the page waits for it as setup does.
+                // Remove restarts Jellyfin straight away, so the page waits for it as setup does.
                 ui.restartWait = { polls: 0, sawDown: false, back: false, live: null, removed: true };
                 render();
                 schedule(RESTART_POLL_MS);

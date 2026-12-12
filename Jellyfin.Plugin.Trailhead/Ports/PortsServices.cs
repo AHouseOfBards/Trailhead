@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Trailhead.Ports;
 
-/// <summary>Reads Jellyfin's plugin list for <see cref="PortBroker"/> (T28).</summary>
+/// <summary>Reads Jellyfin's plugin list for <see cref="PortBroker"/>.</summary>
 internal static class PluginOwners
 {
     /// <summary>

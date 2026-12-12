@@ -429,7 +429,7 @@ public sealed class SetupRunnerTests
 
         Assert.Equal(new[] { "192.168.1.0/24" }, rig.Network.Config.ReadFile().LocalNetworkSubnets);
 
-        // T14: from a bridge the router can't be asked; the admin publishes the port.
+        // From a bridge the router can't be asked; the admin publishes the port.
         Assert.Empty(rig.Router.Igd.Calls);
         Assert.Equal("docker", rig.Progress.ReadNotes()[NoteKeys.Router]);
         Assert.Equal(EndStates.Working, snap.Outcome?.State);

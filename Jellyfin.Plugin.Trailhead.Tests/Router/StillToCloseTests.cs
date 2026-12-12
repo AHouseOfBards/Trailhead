@@ -5,8 +5,8 @@ using Xunit;
 namespace Jellyfin.Plugin.Trailhead.Tests.Router;
 
 /// <summary>
-/// Once a release was asked for, a forward is only ever released (security review 1 #4, M6 #5), and an add the router
-/// accepted but won't show is never left on the router without a record (review 1 #6).
+/// Once a release was asked for, a forward is only ever released, and an add the router
+/// accepted but won't show is never left on the router without a record.
 /// </summary>
 public sealed class StillToCloseTests
 {

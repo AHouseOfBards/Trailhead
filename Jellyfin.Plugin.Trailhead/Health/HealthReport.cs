@@ -29,7 +29,7 @@ internal static class CheckIds
 
 /// <summary>
 /// One check. <paramref name="Since"/> is when it went into this state with this code; <paramref name="Alerting"/> is
-/// true once a problem has outlasted its grace window (03 §3b), and only then does it reach the activity log.
+/// true once a problem has outlasted its grace window, and only then does it reach the activity log.
 /// <paramref name="Facts"/> holds codes, dates and setting names: never an address or a secret.
 /// </summary>
 internal sealed record HealthCheck(string Id, CheckState State, string Code, DateTimeOffset? Since, bool Alerting, IReadOnlyDictionary<string, string>? Facts = null);

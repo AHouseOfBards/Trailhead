@@ -27,7 +27,7 @@ internal enum PhoneTestStatus
 }
 
 /// <summary>The phone test as the page sees it. No address, only its family.</summary>
-/// <param name="Port">The outside port the hit asked for (its Host header), so a pass during the 10443 trial (T33) is
+/// <param name="Port">The outside port the hit asked for (its Host header), so a pass during the 10443 trial is
 /// known to have come in on that port and not on 443.</param>
 internal sealed record PhoneTestState(PhoneTestStatus Status, DateTimeOffset? ExpiresAt, DateTimeOffset? HitAt, string? Family, int? Port = null);
 
@@ -35,7 +35,7 @@ internal sealed record PhoneTestState(PhoneTestStatus Status, DateTimeOffset? Ex
 internal sealed record PhoneTestToken(string Token, DateTimeOffset ExpiresAt, string? Url = null);
 
 /// <summary>
-/// The phone test (T9, A7): a one-time token the admin opens on a phone with Wi-Fi off. Edge answers it at
+/// The phone test: a one-time token the admin opens on a phone with Wi-Fi off. Edge answers it at
 /// <c>/.trailhead/phone/{token}</c> on its own listener, not through a Jellyfin route, so Trailhead adds no anonymous
 /// Jellyfin route for it. Only our own random token coming back counts: a connection alone could be an ISP filter or
 /// the router's own page. In memory only, one token at a time, 15 minutes each.

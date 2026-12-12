@@ -24,7 +24,7 @@ TEST_PROJECTS=
 jf=
 [ -n "${JELLYFIN_VERSION:-}" ] && jf="-p:JellyfinVersion=$JELLYFIN_VERSION"
 # A plugin that multi-targets (Bonfire: net9.0 for 10.11, net10.0 for 12.x) must also narrow the frameworks, or a
-# 12.x package is restored for net9.0 and fails with NU1202 (GameTent's shared-ci hit exactly this).
+# 12.x package is restored for net9.0 and fails with NU1202 (another plugin's CI hit exactly this).
 # `-f` doesn't help: restore still covers every framework.
 [ -n "${JELLYFIN_TFM:-}" ] && jf="$jf -p:TargetFrameworks=$JELLYFIN_TFM"
 

@@ -19,7 +19,7 @@ public class RouterGuidesTests
     [Fact]
     public void The_fields_carry_both_ports_and_they_differ()
     {
-        // 03 §3a: external 443 goes to Edge's port. RASA had one Port for both; a guide built that way makes a dead forward.
+        // External 443 goes to Edge's port. RASA had one Port for both; a guide built that way makes a dead forward.
         var g = RouterGuides.Build(Asus, Values(false));
         Assert.Equal("443", Field(g, Fields.ExternalPort));
         Assert.Equal("8443", Field(g, Fields.InternalPort));

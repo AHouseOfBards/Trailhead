@@ -10,7 +10,7 @@ using Xunit;
 namespace Jellyfin.Plugin.Trailhead.Tests.Network;
 
 /// <summary>
-/// A5: each lookup is pinned to one address family. The fake is a dual-stack "what's my IP" service on
+/// Each lookup is pinned to one address family. The fake is a dual-stack "what's my IP" service on
 /// <c>localhost</c> (127.0.0.1 and ::1, one port) that answers with the family the connection came in on, the way
 /// a real one does. An unpinned client asked the IPv4 question gets whichever family it connected over.
 /// </summary>

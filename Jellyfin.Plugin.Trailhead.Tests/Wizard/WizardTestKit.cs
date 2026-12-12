@@ -237,7 +237,7 @@ internal sealed class RunnerRig : IAsyncDisposable
             Log);
     }
 
-    // The gate (§2b): open only once Known proxies holds the forwarding address and a restart has put it in effect.
+    // The gate: open only once Known proxies holds the forwarding address and a restart has put it in effect.
     internal bool GateShut { get; set; }
 
     private bool GateOpen() => !GateShut && Restarted && Network.Config.ReadFile().KnownProxies.Contains("127.0.0.1");
