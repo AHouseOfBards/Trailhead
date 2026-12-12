@@ -47,7 +47,19 @@ public class WizardController : ControllerBase
                 return Task.FromResult(Fail(409, ApiCodes.NotSetUp));
             }
 
-            return Task.FromResult<IActionResult>(Ok(_wizard.Runner.Start()));
+            if (!_wizard.RemoveGate.Wait(0))
+            {
+                return Task.FromResult(Fail(409, ApiCodes.RemoveRunning));
+            }
+
+            try
+            {
+                return Task.FromResult<IActionResult>(Ok(_wizard.Runner.Start()));
+            }
+            finally
+            {
+                _wizard.RemoveGate.Release();
+            }
         });
 
     /// <summary>Answers one of setup's questions. Only the fields sent change.</summary>
@@ -139,8 +151,20 @@ public class WizardController : ControllerBase
     public Task<IActionResult> PhoneFailed()
         => Guard(async _ =>
         {
-            var retry = await _wizard.Runner.PhoneFailedAsync().ConfigureAwait(false);
-            return retry.Outcome == PhoneRetryOutcomes.Running ? Fail(409, ApiCodes.SetupRunning) : Ok(retry);
+            if (!await _wizard.RemoveGate.WaitAsync(0).ConfigureAwait(false))
+            {
+                return Fail(409, ApiCodes.RemoveRunning);
+            }
+
+            try
+            {
+                var retry = await _wizard.Runner.PhoneFailedAsync().ConfigureAwait(false);
+                return retry.Outcome == PhoneRetryOutcomes.Running ? Fail(409, ApiCodes.SetupRunning) : Ok(retry);
+            }
+            finally
+            {
+                _wizard.RemoveGate.Release();
+            }
         });
 
     /// <summary>"Allow Trailhead on this network" on a Windows network marked Public.</summary>
@@ -194,14 +218,26 @@ public class WizardController : ControllerBase
                 return bad!;
             }
 
-            if (_wizard.Runner.IsRunning)
+            if (!await _wizard.RemoveGate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
             {
-                return Fail(409, ApiCodes.SetupRunning);
+                return Fail(409, ApiCodes.RemoveRunning);
             }
 
-            // Not the request's token: Remove half done because the page closed would be worse than either end.
-            var parts = await _wizard.Remover.RunAsync(body.Keep ?? Array.Empty<string>(), body.DeleteCertificate ?? true, restart: true, CancellationToken.None).ConfigureAwait(false);
-            return Ok(new { Parts = parts });
+            try
+            {
+                if (_wizard.Runner.IsRunning)
+                {
+                    return Fail(409, ApiCodes.SetupRunning);
+                }
+
+                // Not the request's token: Remove half done because the page closed would be worse than either end.
+                var parts = await _wizard.Remover.RunAsync(body.Keep ?? Array.Empty<string>(), body.DeleteCertificate ?? true, restart: true, CancellationToken.None).ConfigureAwait(false);
+                return Ok(new { Parts = parts });
+            }
+            finally
+            {
+                _wizard.RemoveGate.Release();
+            }
         });
 
     /// <summary>"Put it back" for one drifted Jellyfin setting. The key is the journal's, e.g. network.KnownProxies.</summary>

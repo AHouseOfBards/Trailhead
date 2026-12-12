@@ -109,6 +109,21 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
+    public async Task When_the_listener_cannot_start_setup_stops_with_its_reason_before_any_setting_or_restart()
+    {
+        await using var rig = await ProvenRig();
+        rig.EdgeFails = true;
+        var before = File.ReadAllText(rig.Network.Config.NetworkFile);
+
+        var snap = await rig.RunThroughAsync();
+
+        Assert.Equal(EndStates.Stopped, snap.Outcome?.State);
+        Assert.Equal(StopReasons.NoEdgePort + ":no_free_port", snap.Outcome?.Reason);
+        Assert.Equal(0, rig.Restart.Count);
+        Assert.Equal(before, File.ReadAllText(rig.Network.Config.NetworkFile));
+    }
+
+    [Fact]
     public async Task Double_NAT_is_not_CGNAT_and_setup_goes_on()
     {
         await using var rig = await ProvenRig();

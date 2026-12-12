@@ -155,8 +155,8 @@ internal sealed class HealthService : IDisposable
 
         var checks = new List<HealthCheck>
         {
-            await CertificateAsync(hostname, now, ct).ConfigureAwait(false),
-            Listener(hostname),
+            config.KeepMyProxy ? ProxyKept(CheckIds.Certificate) : await CertificateAsync(hostname, now, ct).ConfigureAwait(false),
+            config.KeepMyProxy ? ProxyKept(CheckIds.Listener) : Listener(hostname),
             SettingsCheck(hostname),
             RouterCheck(hostname),
             AddressCheck(hostname, now),
@@ -244,6 +244,10 @@ internal sealed class HealthService : IDisposable
         CheckIds.Router or CheckIds.Address => TimeSpan.MaxValue,
         _ => TimeSpan.Zero,
     };
+
+    // With "Keep my proxy" Trailhead's listener stays off on purpose. Checking it reported listener_down, tried a
+    // repair Edge refuses every ten minutes, and raised an alert that never cleared.
+    private static HealthCheck ProxyKept(string id) => new(id, CheckState.Off, "proxy_kept", null, false);
 
     private async Task<HealthCheck> CertificateAsync(string hostname, DateTimeOffset now, CancellationToken ct)
     {

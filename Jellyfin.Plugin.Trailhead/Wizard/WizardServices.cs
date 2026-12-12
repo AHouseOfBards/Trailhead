@@ -198,6 +198,12 @@ public sealed class WizardServices : IHostedService, IDisposable
         return result;
     }
 
+    /// <summary>
+    /// Held while Remove runs, and for the moment setup is started. Without it a double-clicked Remove ran twice, and a
+    /// Start during Remove could map a forward or write a setting that only the journal knew about afterwards.
+    /// </summary>
+    internal SemaphoreSlim RemoveGate { get; } = new(1, 1);
+
     private readonly object _blocksGate = new();
     private (IReadOnlyList<string> Names, DateTimeOffset At)? _blocks;
     private Task? _blocksRefresh;
@@ -654,7 +660,17 @@ public sealed class WizardServices : IHostedService, IDisposable
             if (progress.TakeContinueAfterRestart())
             {
                 _logger.LogInformation("Trailhead is continuing setup after Jellyfin's restart.");
-                Runner.Start();
+                if (RemoveGate.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    try
+                    {
+                        Runner.Start();
+                    }
+                    finally
+                    {
+                        RemoveGate.Release();
+                    }
+                }
             }
         }
         catch (Exception e)
@@ -695,6 +711,8 @@ public sealed class WizardServices : IHostedService, IDisposable
                 HasUsableCertificate = host => Usable(certificates, host),
                 RenewCertificate = certificates.RenewAsync,
                 StartEdge = ct => sp.GetService<EdgeService>()?.EnsureStartedAsync(ct) ?? Task.CompletedTask,
+                EdgeRunning = () => sp.GetService<EdgeService>() is { IsRunning: true },
+                EdgeNotRunning = () => sp.GetService<EdgeService>()?.NotRunningReason,
                 EdgePort = ports.EdgePort,
                 CheckGate = async ct => sp.GetService<EdgeService>() is { IsRunning: true } e ? await e.CheckGateAsync(ct).ConfigureAwait(false) : null,
                 Forwarding = () => jellyfinNet is null || jellyfinConfig is null ? null : ForwardingAddress.Current(jellyfinNet, jellyfinConfig),

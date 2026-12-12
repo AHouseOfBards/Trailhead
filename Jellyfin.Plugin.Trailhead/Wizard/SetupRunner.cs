@@ -142,6 +142,11 @@ internal sealed class RunnerEnvironment
 
     internal required Func<CancellationToken, Task> StartEdge { get; init; }
 
+    /// <summary>Whether Edge is serving after <see cref="StartEdge"/>, and why not. Null: not known (tests that don't care).</summary>
+    internal Func<bool>? EdgeRunning { get; init; }
+
+    internal Func<string?>? EdgeNotRunning { get; init; }
+
     internal required Func<int?> EdgePort { get; init; }
 
     /// <summary>The gate now; null when Edge isn't running.</summary>
@@ -496,6 +501,13 @@ internal sealed class SetupRunner : IDisposable
         {
             // Edge starts with the certificate and still turns outside traffic away: the gate is shut.
             await _env.StartEdge(ct).ConfigureAwait(false);
+            if (!EdgeIsRunning())
+            {
+                // Stopped here, before Jellyfin's settings are written and Jellyfin restarts: going on cost a restart
+                // that cut playback and then three minutes of "checking" that never named the real reason.
+                Stop(StopReasons.NoEdgePort, EdgeReason());
+                return false;
+            }
         }
 
         _env.Progress.MarkDone(SetupStep.Certificate);
@@ -602,6 +614,12 @@ internal sealed class SetupRunner : IDisposable
             {
                 _env.Progress.MarkDone(SetupStep.Gate);
                 return true;
+            }
+
+            if (state is null && !EdgeIsRunning())
+            {
+                Stop(StopReasons.NoEdgePort, EdgeReason());
+                return false;
             }
 
             reason = state?.Reason ?? reason;
@@ -1053,6 +1071,14 @@ internal sealed class SetupRunner : IDisposable
             _state = RunnerStates.Waiting;
             _question = question;
         }
+    }
+
+    private bool EdgeIsRunning() => _env.EdgeRunning?.Invoke() ?? true;
+
+    private string? EdgeReason()
+    {
+        var reason = _env.EdgeNotRunning?.Invoke();
+        return string.IsNullOrEmpty(reason) ? null : reason;
     }
 
     private void Stop(string reason, string? detail = null)
