@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/images/icon.jpg",
     "versions": [
       {
+        "version": "0.9.5.0",
+        "changelog": "Beta. When your router is slow to open Trailhead's own port (8443), Trailhead keeps the forward and checks again at each health check for half an hour, instead of removing it straight away. The page says it's waiting for the router, with Run checks now. Fixes the page error after every button (\"Couldn't reach Jellyfin\"), which came from how the page made its buttons.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/AHouseOfBards/Trailhead/releases/download/v0.9.5/trailhead_0.9.5.0.zip",
+        "checksum": "00000000000000000000000000000000",
+        "timestamp": "2026-12-12T10:24:56Z"
+      },
+      {
         "version": "0.9.4.0",
         "changelog": "Beta. When Trailhead moves to its own port (8443), it now gives the router time to open it and checks up to three times before giving up. \"Use port 8443\" works again after a move that didn't take, and a fault in the page no longer says Jellyfin couldn't be reached.",
         "targetAbi": "12.0.0.0",
