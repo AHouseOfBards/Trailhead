@@ -25,6 +25,11 @@ export const MAX_ALTERNATIVES = 3;
 export const POLL_MS = 2000;
 export const RESTART_POLL_MS = 3000;
 export const PHONE_POLL_MS = 3000;
+// A button's action that takes longer than this gets a "Working on it" line.
+export const WORKING_AFTER_MS = 800;
+// "Use port 8443" runs in the background: asked every few seconds, for up to five minutes.
+export const MOVE_POLL_MS = 3000;
+export const MOVE_GIVE_UP_POLLS = 100;
 // After this many restart polls (about three minutes) the page says Jellyfin is slow to come back, and keeps asking.
 export const RESTART_SLOW_POLLS = 60;
 // Once Jellyfin answers again, the run it continues by itself starts a moment later. Until it has had this many
@@ -1232,10 +1237,18 @@ export function createController(view, env) {
             btn.disabled = true;
             btn.setAttribute('aria-busy', 'true');
         }
+        // A disabled button alone looked like nothing happened (owner's test: "Use port 8443" just sat there). After a
+        // moment a line says it's working, unless the work has already said something itself.
+        const working = win.setTimeout(function () {
+            if ($('th-notice').hidden && $('th-error').hidden) { notice(t('page.working')); }
+        }, WORKING_AFTER_MS);
         return Promise.resolve().then(work).catch(function (err) {
+            if (!$('th-notice').hidden && $('th-notice').textContent === t('page.working')) { show('th-notice', false); }
             fail(err);
             if (onRefused) { onRefused(); }
         }).then(function () {
+            win.clearTimeout(working);
+            if (!$('th-notice').hidden && $('th-notice').textContent === t('page.working')) { show('th-notice', false); }
             ui.acting = false;
             if (btn) {
                 btn.disabled = false;
@@ -1510,14 +1523,37 @@ export function createController(view, env) {
     }
 
     // Another server answers on Trailhead's outside port: move to Trailhead's own. The server checks again first.
+    // The move runs in the background and the page asks how it is going: held as one request it took over a minute,
+    // a proxy in front of Jellyfin cut it, and the page said "Couldn't reach Jellyfin" while the move worked.
     function movePort() {
+        const port = (status && status.Router && status.Router.InternalPort) || '';
         return act(function () {
             return call('POST', 'setup/move-port').then(function (res) {
-                const outcome = (res && res.Outcome) || 'failed';
-                const port = (status && status.Router && status.Router.InternalPort) || '';
-                return reloadStatus().then(function () { notice(tOr('movePort.' + outcome, 'movePort.failed', { port: port })); });
+                if (!res || res.Outcome !== 'started') {
+                    return finishMove((res && res.Outcome) || 'failed', port);
+                }
+                notice(t('movePort.working', { port: port }));
+                return waitForMove(1).then(function (outcome) { return finishMove(outcome, port); });
             });
         });
+    }
+
+    function waitForMove(poll) {
+        return new Promise(function (resolve) { win.setTimeout(resolve, MOVE_POLL_MS); }).then(function () {
+            return call('GET', 'setup/move-port').then(function (state) {
+                if (state && !state.Running) { return state.Outcome || 'failed'; }
+                if (poll >= MOVE_GIVE_UP_POLLS) { return 'still_running'; }
+                return waitForMove(poll + 1);
+            }, function (err) {
+                // One lost poll (Jellyfin busy, a proxy hiccup) isn't the move failing: ask again until the limit.
+                if (poll >= MOVE_GIVE_UP_POLLS) { return Promise.reject(err); }
+                return waitForMove(poll + 1);
+            });
+        });
+    }
+
+    function finishMove(outcome, port) {
+        return reloadStatus().then(function () { notice(tOr('movePort.' + outcome, 'movePort.failed', { port: port })); });
     }
 
     function restartNow() {

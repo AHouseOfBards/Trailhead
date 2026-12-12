@@ -81,6 +81,7 @@
   "page.generic": "Couldn't finish that. Try again. If it keeps failing, download the diagnostics from the status page.",
   "page.cancel": "Cancel",
   "page.copy": "Copy",
+  "page.working": "Working on it…",
   "page.copied": "Copied",
 
   "intro.line1": "Trailhead gets your server a free domain name and a certificate for it, so apps and browsers can reach Jellyfin from outside your home.",
@@ -222,6 +223,8 @@
   "movePort.not_taken": "Trailhead answers on its port again, so nothing changed.",
   "movePort.failed": "Trailhead's own port didn't work from outside either. Check the router, then try again.",
   "movePort.could_not_check": "Trailhead couldn't check from outside, so nothing changed.",
+  "movePort.working": "Moving to port {port} and checking it from outside. This takes a minute or two.",
+  "movePort.still_running": "The move is still going. Reload this page in a few minutes to see how it ended.",
 
   "problem.other": "Something Trailhead checks isn't right. Run the checks again.",
   "problem.certificate.expires_soon": "The certificate runs out on {expires} and hasn't renewed yet. Trailhead keeps trying.",

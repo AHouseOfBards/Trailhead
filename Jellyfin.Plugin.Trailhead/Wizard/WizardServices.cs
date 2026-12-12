@@ -236,6 +236,78 @@ public sealed class WizardServices : IHostedService, IDisposable
         }
     }
 
+    private readonly object _pageMoveGate = new();
+    private bool _pageMoveRunning;
+    private string? _pageMoveOutcome;
+
+    /// <summary>
+    /// "Use port {edge}" from the page, started in the background. The move checks from outside twice and maps a port,
+    /// often more than a minute, and a request held that long was cut by a proxy in front of Jellyfin: the page said
+    /// "Couldn't reach Jellyfin" while the move went on and worked. The page asks <see cref="PageMove"/> instead.
+    /// </summary>
+    internal async Task<string> StartPageMoveAsync()
+    {
+        // A second press (another tab, or a reload mid-move) joins the move under way. Asked after the runner, it was
+        // told setup was running, because the move holds the runner too.
+        if (PageMove.Running)
+        {
+            return MovePortOutcomes.Started;
+        }
+
+        if (Runner.IsRunning)
+        {
+            return MovePortOutcomes.Running;
+        }
+
+        if (!await RemoveGate.WaitAsync(0).ConfigureAwait(false))
+        {
+            return MovePortOutcomes.RemoveRunning;
+        }
+
+        lock (_pageMoveGate)
+        {
+            _pageMoveRunning = true;
+            _pageMoveOutcome = null;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            var outcome = MovePortOutcomes.Failed;
+            try
+            {
+                outcome = await Runner.MovePortAsync().ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                // MovePortAsync doesn't throw; this is for a fault around it, so the page never waits forever.
+                _logger.LogWarning("Trailhead's move to its own port failed unexpectedly ({Error})", e.GetType().Name);
+            }
+            finally
+            {
+                RemoveGate.Release();
+                lock (_pageMoveGate)
+                {
+                    _pageMoveRunning = false;
+                    _pageMoveOutcome = outcome;
+                }
+            }
+        });
+
+        return MovePortOutcomes.Started;
+    }
+
+    /// <summary>The page's move: still going, and the outcome of the last one (null before any).</summary>
+    internal (bool Running, string? Outcome) PageMove
+    {
+        get
+        {
+            lock (_pageMoveGate)
+            {
+                return (_pageMoveRunning, _pageMoveOutcome);
+            }
+        }
+    }
+
     private readonly object _blocksGate = new();
     private (IReadOnlyList<string> Names, DateTimeOffset At)? _blocks;
     private Task? _blocksRefresh;

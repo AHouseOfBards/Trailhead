@@ -29,7 +29,8 @@ except the one listed again under Anonymous routes.
 | `GET` | `/trailhead/phone-test/qr` | admin | The live phone-test link as a QR code (`image/svg+xml`). |
 | `GET` | `/trailhead/address/qr` | admin | The server's domain name as a QR code (`image/svg+xml`). |
 | `POST` | `/trailhead/setup/phone-failed` | admin | "It didn't work from my phone": tries port 10443 once, or releases that try. |
-| `POST` | `/trailhead/setup/move-port` | admin | Another server answers on Trailhead's outside port: checks again, then moves to Trailhead's own port. |
+| `POST` | `/trailhead/setup/move-port` | admin | Another server answers on Trailhead's outside port: starts a move that checks again, then moves to Trailhead's own port. |
+| `GET` | `/trailhead/setup/move-port` | admin | Whether that move is still running, and how the last one ended. |
 | `POST` | `/trailhead/firewall/allow-public` | admin | Adds Trailhead's firewall rule for a Windows network marked Public too. |
 | `POST` | `/trailhead/firewall/retry` | admin | Tries setup's firewall rule again, through the admin prompt. |
 | `POST` | `/trailhead/firewall/remove-blocks` | admin | Removes Windows Firewall rules that block Jellyfin. |
@@ -168,11 +169,15 @@ a new phone-test link and try again), `released` (the try failed too and is gone
 (the forward wasn't made by Trailhead, so there is nothing to try from here), `map_failed` or `not_now`. While setup
 runs it answers 409 `setup_running`.
 
-`POST /trailhead/setup/move-port` answers `{ Outcome }`: `moved` (outside port = Trailhead's own port, proven from
-outside, and the published address carries it), `not_taken` (Trailhead answers on the port it has, so nothing moved),
-`failed` (Trailhead's own port didn't work from outside either; both of its forwards are gone) or `could_not_check`
-(the outside check is off or gave no answer). Only Trailhead's own forwards are touched. The health run does the
-same by itself when its daily outside check finds another server. While setup runs it answers 409 `setup_running`.
+`POST /trailhead/setup/move-port` starts the move and answers at once with `{ Outcome: "started" }`: the move checks
+from outside twice and can take a minute or two, longer than a proxy in front of Jellyfin may hold a request. A press
+while a move runs joins it. `GET /trailhead/setup/move-port` answers `{ Running, Outcome }`; once `Running` is false,
+`Outcome` is how the last move ended: `moved` (outside port = Trailhead's own port, proven from outside, and the
+published address carries it), `not_taken` (Trailhead answers on the port it has, so nothing moved), `failed`
+(Trailhead's own port didn't work from outside either; both of its forwards are gone) or `could_not_check` (the
+outside check is off or gave no answer). Before any move `Outcome` is null. Only Trailhead's own forwards are
+touched. The health run does the same by itself when its daily outside check finds another server. While setup runs
+the POST answers 409 `setup_running`, and while Remove runs 409 `remove_running`.
 
 `POST /trailhead/firewall/allow-public` answers `{ Outcome, Command, Steps }`. When Jellyfin isn't running as
 administrator, the call waits while Windows' admin prompt is up on the server. `Outcome` is `Added`, `Declined` (the

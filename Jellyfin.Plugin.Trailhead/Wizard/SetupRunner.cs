@@ -78,6 +78,12 @@ internal static class MovePortOutcomes
 
     /// <summary>A run is going; try again when it stops.</summary>
     internal const string Running = "running";
+
+    /// <summary>Remove is running.</summary>
+    internal const string RemoveRunning = "remove_running";
+
+    /// <summary>The page's move has started in the background; the page asks how it went.</summary>
+    internal const string Started = "started";
 }
 
 /// <summary>Notes the router and outside steps leave for the status page, in setup.json.</summary>

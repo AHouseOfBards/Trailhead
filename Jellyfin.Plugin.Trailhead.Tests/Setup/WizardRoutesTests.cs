@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using Jellyfin.Plugin.Trailhead.Health;
 using Jellyfin.Plugin.Trailhead.Network;
+using Jellyfin.Plugin.Trailhead.Router;
 using Jellyfin.Plugin.Trailhead.Settings;
 using Jellyfin.Plugin.Trailhead.Tests.Wizard;
 using Jellyfin.Plugin.Trailhead.Wizard;
@@ -69,6 +71,71 @@ public sealed class WizardRoutesTests : ApiTestBase
         {
             _wizard.RemoveGate.Release();
         }
+    }
+
+    // The owner's 0.9.2 test: the move takes a minute or two, the POST was held all that time, and the proxy in front
+    // of Jellyfin cut it, so the page said it couldn't reach Jellyfin although the move worked. The POST now only
+    // starts the move, and the page asks how it went.
+    [Fact]
+    public async Task Use_its_own_port_answers_at_once_and_the_page_can_ask_how_the_move_ended()
+    {
+        Rig.Outside.ByPort[443] = OutsideState.Working;
+        await Rig.RunThroughAsync();
+        Rig.Outside.ByPort[443] = OutsideState.OtherServer;
+        Rig.Outside.ByPort[8443] = OutsideState.Working;
+        using var hold = new ManualResetEventSlim(false);
+        using var checking = new ManualResetEventSlim(false);
+        Rig.Outside.During = () =>
+        {
+            checking.Set();
+            hold.Wait(TimeSpan.FromSeconds(30));
+        };
+
+        using (var start = await JsonAsync(await SendAsync(HttpMethod.Post, "Trailhead/setup/move-port")))
+        {
+            Assert.Equal("started", start.RootElement.GetProperty("Outcome").GetString());
+        }
+
+        Assert.True(checking.Wait(TimeSpan.FromSeconds(10)), "the move never asked the outside check");
+        using (var during = await JsonAsync(await GetAsync("Trailhead/setup/move-port")))
+        {
+            Assert.True(during.RootElement.GetProperty("Running").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, during.RootElement.GetProperty("Outcome").ValueKind);
+        }
+
+        // A second press, from another tab, joins the move under way (the shared gate keeps it to one move).
+        using (var again = await JsonAsync(await SendAsync(HttpMethod.Post, "Trailhead/setup/move-port")))
+        {
+            Assert.Equal("started", again.RootElement.GetProperty("Outcome").GetString());
+        }
+
+
+        hold.Set();
+        string? outcome = null;
+        for (var i = 0; i < 200 && outcome is null; i++)
+        {
+            using var state = await JsonAsync(await GetAsync("Trailhead/setup/move-port"));
+            if (!state.RootElement.GetProperty("Running").GetBoolean())
+            {
+                outcome = state.RootElement.GetProperty("Outcome").GetString();
+            }
+            else
+            {
+                await Task.Delay(50);
+            }
+        }
+
+        Assert.Equal(MovePortOutcomes.Moved, outcome);
+        Assert.Equal(8443, Assert.Single(Rig.Router.Store.Load(), r => r.State == ForwardStates.Active).ExternalPort);
+    }
+
+    [Fact]
+    public async Task Before_any_move_the_page_hears_that_none_is_running()
+    {
+        using var state = await JsonAsync(await GetAsync("Trailhead/setup/move-port"));
+
+        Assert.False(state.RootElement.GetProperty("Running").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, state.RootElement.GetProperty("Outcome").ValueKind);
     }
 
     private FirewallResult? PublicResult { get; set; } = new(FirewallOutcome.Added, "Trailhead edge-public");
