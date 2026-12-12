@@ -472,7 +472,7 @@ test('DynuRefused: Copy writes the name to the clipboard, and selects it when th
     page.win.navigator.clipboard = { writeText: (v) => { written.push(v); return Promise.resolve(); } };
     await page.click('th-copy');
     assert.deepStrictEqual(written, ['alex.freeddns.org']);
-    assert.strictEqual(text(page, 'th-copy'), en['name.copied']);
+    assert.strictEqual(text(page, 'th-copy'), en['page.copied']);
 
     page.win.navigator.clipboard = { writeText: () => Promise.reject(new Error('denied')) };
     await page.click('th-copy');

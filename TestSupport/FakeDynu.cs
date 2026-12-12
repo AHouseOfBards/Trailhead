@@ -392,7 +392,7 @@ internal sealed class FakeDynu : IAsyncDisposable
 
             if (parts.Length == 3 && ctx.Request.Method == "DELETE" && long.TryParse(parts[2], out var gone))
             {
-                // Live Dynu answers 200 with statusCode 200 for a name on the account (research/dynu-live-check.md).
+                // Live Dynu answers 200 with statusCode 200 for a name on the account (checked against live Dynu).
                 // A name not on it gets the same 501 envelope a bad id gets elsewhere.
                 bool had;
                 lock (_gate)

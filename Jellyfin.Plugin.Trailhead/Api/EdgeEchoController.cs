@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyfin.Plugin.Trailhead.Api;
 
 /// <summary>
-/// The second half of Edge's self-test (the gate, T29): tells Edge which client address Jellyfin worked out for a
+/// The second half of Edge's self-test (the gate): tells Edge which client address Jellyfin worked out for a
 /// request Edge forwarded. It is the cheapest way to see that address from outside Jellyfin's pipeline: it runs inside
 /// it, after <c>UseForwardedHeaders</c> (Jellyfin.Server/Startup.cs:184, v12.4), and reads the same
 /// <c>GetNormalizedRemoteIP</c> that sessions and the dashboard use (MediaBrowser.Common/Extensions/HttpContextExtensions.cs:28).

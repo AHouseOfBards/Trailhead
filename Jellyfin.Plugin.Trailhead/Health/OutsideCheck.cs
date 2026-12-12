@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Trailhead.Health;
 
-/// <summary>What a check from outside found (T9, A7). Only <see cref="Working"/> means proven.</summary>
+/// <summary>What a check from outside found. Only <see cref="Working"/> means proven.</summary>
 internal enum OutsideState
 {
     /// <summary>No check ran: it is switched off, or nothing is set up to check.</summary>
@@ -14,7 +14,7 @@ internal enum OutsideState
     /// <summary>Positive proof: our own one-time token came back from outside.</summary>
     Working,
 
-    /// <summary>Something outside connected to the port. Not proof: an ISP filter or the router's own page can accept a connection too (A7).</summary>
+    /// <summary>Something outside connected to the port. Not proof: an ISP filter or the router's own page can accept a connection too.</summary>
     PortOpen,
 
     /// <summary>Every outside node failed to connect.</summary>
@@ -35,14 +35,14 @@ internal interface IOutsideCheck
 }
 
 /// <summary>
-/// The switch in front of the third-party checker (T17, T53). Two things must both be on: the owner's constant and the
+/// The switch in front of the third-party checker. Two things must both be on: the owner's constant and the
 /// admin's own setting (on by default, the opt-out). With either off, the answer is <see cref="OutsideState.NotChecked"/>
 /// and nothing leaves the server: the checker keeps a public report page with the hostname for every check.
 /// </summary>
 internal sealed class OutsideCheckSwitch : IOutsideCheck
 {
     /// <summary>
-    /// On since T53 (owner, 2026-12-11), used gently: setup's outside-check step, "Run checks now", and at most once a
+    /// On by default, used gently: setup's outside-check step, "Run checks now", and at most once a
     /// day from the health task. The owner flips it; nothing else may.
     /// </summary>
     internal const bool CheckHostTermsConfirmed = true;
@@ -101,13 +101,13 @@ internal sealed class OutsideCheckSwitch : IOutsideCheck
 /// with <c>Accept: application/json</c> answers a <c>request_id</c>; <c>GET /check-result/{id}</c> then answers, per
 /// node, <c>null</c> while it is still checking, <c>[{"time":0.03,"address":"…"}]</c> when it connected, or
 /// <c>[{"error":"Connection timed out"}]</c>. A TCP connect can't carry our token, so the best this can say is
-/// <see cref="OutsideState.PortOpen"/>, never <see cref="OutsideState.Working"/> (A7).
+/// <see cref="OutsideState.PortOpen"/>, never <see cref="OutsideState.Working"/>.
 /// </summary>
 internal sealed class CheckHostClient : IOutsideCheck, IDisposable
 {
     internal static readonly Uri DefaultBase = new("https://check-host.net/");
 
-    /// <summary>T53: every request names Trailhead and its version, so the checker's operator can tell who is asking.</summary>
+    /// <summary>Every request names Trailhead and its version, so the checker's operator can tell who is asking.</summary>
     internal static readonly string UserAgent = "Trailhead/" + (typeof(CheckHostClient).Assembly.GetName().Version?.ToString(3) ?? "0.0.0") + " (Jellyfin plugin; +https://github.com/AHouseOfBards/Trailhead)";
 
     private const int MaxBody = 64 * 1024;

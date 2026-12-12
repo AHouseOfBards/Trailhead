@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Trailhead.Wizard;
 
-/// <summary>The parts of Remove, in the order they run (T11).</summary>
+/// <summary>The parts of Remove, in the order they run.</summary>
 internal static class RemoveParts
 {
     internal const string Router = "router";
@@ -37,7 +37,7 @@ internal sealed record RemovePart(string Part, string Outcome, IReadOnlyList<Rem
 
 internal sealed record RemoveItem(string Id, string What, string Outcome, string? Detail = null);
 
-/// <summary>A Jellyfin setting Remove would put back, shown first so the admin can keep any (T11).</summary>
+/// <summary>A Jellyfin setting Remove would put back, shown first so the admin can keep any.</summary>
 internal sealed record SettingToRestore(string Id, string Key, JsonElement? Before, JsonElement? Written, DateTimeOffset At);
 
 /// <summary>What Remove would do, before it does it.</summary>
@@ -81,7 +81,7 @@ internal sealed class RemoveEnvironment
 
     /// <summary>
     /// The DNS lock the address sync holds (<c>trailhead.locks/dns</c>). The Name step takes it, so a sync can't see
-    /// the name gone part way and claim it again (T52) after Remove deleted it.
+    /// the name gone part way and claim it again after Remove deleted it.
     /// </summary>
     internal SemaphoreSlim? DnsLock { get; init; }
 
@@ -93,10 +93,10 @@ internal sealed class RemoveEnvironment
 }
 
 /// <summary>
-/// Remove (T11), and the same undo from the uninstall hook (T24). The order is the safety: the router forwards and
+/// Remove, and the same undo from the uninstall hook. The order is the safety: the router forwards and
 /// firewall rules go first, so outside traffic stops before Jellyfin stops trusting Edge; then Jellyfin's settings
 /// come back from the journal (minus the ones the admin keeps), Edge stops and gives its port back, the Dynu name goes
-/// only if Trailhead made it, the certificate goes if asked, and Jellyfin restarts (T29) to take Known proxies out of
+/// only if Trailhead made it, the certificate goes if asked, and Jellyfin restarts to take Known proxies out of
 /// effect. Every part reports its own result, and a part that fails doesn't stop the ones after it.
 /// </summary>
 internal sealed class Remover
@@ -193,7 +193,7 @@ internal sealed class Remover
 
             if (!deletes)
             {
-                // A name the admin made in Dynu's panel is theirs (T11): never deleted.
+                // A name the admin made in Dynu's panel is theirs: never deleted.
                 return (PartOutcomes.NotOurs, new List<RemoveItem> { new(name, name, PartOutcomes.NotOurs) });
             }
 
@@ -207,7 +207,7 @@ internal sealed class Remover
             }
 
             // Under the address sync's lock, and with the name cleared before it is deleted: a sync part way through
-            // used to find the name gone, see it was Trailhead's, and claim it again (T52) just as Remove forgot it.
+            // used to find the name gone, see it was Trailhead's, and claim it again just as Remove forgot it.
             // A sync that can't be waited out leaves the name for a later Remove rather than racing it.
             var dns = _env.DnsLock;
             if (dns is not null && !await dns.WaitAsync(DnsLockWait, ct).ConfigureAwait(false))

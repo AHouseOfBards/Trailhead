@@ -21,14 +21,14 @@ internal sealed class DiagnosticsInputs
     /// </summary>
     internal required Func<IReadOnlyList<string>> Secrets { get; init; }
 
-    /// <summary>The name and the public addresses: hidden unless the admin ticks the box (A9).</summary>
+    /// <summary>The name and the public addresses: hidden unless the admin ticks the box.</summary>
     internal required Func<IReadOnlyList<string>> Names { get; init; }
 
     internal required Func<string> About { get; init; }
 }
 
 /// <summary>
-/// "Download diagnostics" (A9, RASA's <c>recovery</c> bundle): Trailhead's own log lines (the newest 2 MiB), health,
+/// "Download diagnostics" (from RASA's <c>recovery</c> bundle): Trailhead's own log lines (the newest 2 MiB), health,
 /// settings and the undo journal, as a zip. Secrets are always removed. The hostname and public addresses are hidden
 /// unless <c>showAddresses</c>. Everything passes through the same redaction, the JSON included, because a journal
 /// entry or a published URL can carry the name too.

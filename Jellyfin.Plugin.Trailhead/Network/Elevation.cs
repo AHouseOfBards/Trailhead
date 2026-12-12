@@ -4,7 +4,7 @@ using System.Security.Principal;
 
 namespace Jellyfin.Plugin.Trailhead.Network;
 
-/// <summary>What Jellyfin's process may do, decided from its own token, not the install mode (§4, GameTent #17).</summary>
+/// <summary>What Jellyfin's process may do, decided from its own token, not the install mode.</summary>
 internal sealed record Privilege(bool Elevated, bool NetAdmin, bool BindLowPorts);
 
 internal static class Elevation

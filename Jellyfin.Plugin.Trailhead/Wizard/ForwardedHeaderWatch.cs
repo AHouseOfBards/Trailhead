@@ -11,7 +11,7 @@ namespace Jellyfin.Plugin.Trailhead.Wizard;
 internal sealed record ForwardedSource(IPAddress Source, DateTimeOffset LastSeen, long Count);
 
 /// <summary>
-/// Notices requests that reach Jellyfin with <c>X-Forwarded-For</c>, and from where (T40: forwarded headers from an
+/// Notices requests that reach Jellyfin with <c>X-Forwarded-For</c>, and from where (forwarded headers from an
 /// address that isn't in Known proxies make every remote viewer count as home). Jellyfin's own forwarded-headers
 /// middleware drops an untrusted header without a trace (Jellyfin.Server/Startup.cs:184, v12.4), so the only place to
 /// see one is in front of it.

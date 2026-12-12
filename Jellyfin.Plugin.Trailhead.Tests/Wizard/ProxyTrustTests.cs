@@ -9,7 +9,7 @@ using Xunit;
 namespace Jellyfin.Plugin.Trailhead.Tests.Wizard;
 
 /// <summary>
-/// Trust my proxy (T40): which forwarder the check offers, and that setup trusts only the address the admin confirmed.
+/// Trust my proxy: which forwarder the check offers, and that setup trusts only the address the admin confirmed.
 /// One request with X-Forwarded-For used to be enough to pick the address Jellyfin would trust.
 /// </summary>
 public sealed class ProxyTrustTests

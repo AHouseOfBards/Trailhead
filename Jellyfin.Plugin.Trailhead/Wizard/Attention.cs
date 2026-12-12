@@ -7,7 +7,7 @@ using Jellyfin.Plugin.Trailhead.Router;
 
 namespace Jellyfin.Plugin.Trailhead.Wizard;
 
-/// <summary>The fix buttons the "Needs attention" box can show (T51). Anything else is information only.</summary>
+/// <summary>The fix buttons the "Needs attention" box can show. Anything else is information only.</summary>
 internal static class AttentionFixes
 {
     internal const string TrustProxy = "trust_proxy";
@@ -17,7 +17,7 @@ internal static class AttentionFixes
 }
 
 /// <summary>
-/// One thing the admin should know or do (T51). <paramref name="Fingerprint"/> changes when the thing changes (a newer
+/// One thing the admin should know or do. <paramref name="Fingerprint"/> changes when the thing changes (a newer
 /// release, a different list), so a dismissed item comes back only then. Codes and values; the page has the words.
 /// </summary>
 internal sealed record AttentionItem(string Id, string Fingerprint, string? Fix = null, IReadOnlyDictionary<string, string>? Values = null);
@@ -27,18 +27,18 @@ internal sealed class AttentionFacts
 {
     internal UpdateStatus? Update { get; init; }
 
-    /// <summary>Routes that answer without signing in (03 §3 step 10), as paths.</summary>
+    /// <summary>Routes that answer without signing in as paths.</summary>
     internal IReadOnlyList<string> AnonymousRoutes { get; init; } = Array.Empty<string>();
 
-    /// <summary>T41: Bonfire is installed and says PIN login from anywhere is on. False or unknown: nothing shown.</summary>
+    /// <summary>Bonfire is installed and says PIN login from anywhere is on. False or unknown: nothing shown.</summary>
     internal bool BonfirePinLogin { get; init; }
 
     internal HairpinHint? Hairpin { get; init; }
 
-    /// <summary>The address sync's last outcome (T52's name_taken reaches the admin; the rest are health's).</summary>
+    /// <summary>The address sync's last outcome (a taken name reaches the admin; the rest are health's).</summary>
     internal SyncOutcome? Sync { get; init; }
 
-    /// <summary>Router forwards still to close ("443/TCP"): a release the router didn't finish (security review 1 #4).</summary>
+    /// <summary>Router forwards still to close ("443/TCP"): a release the router didn't finish.</summary>
     internal IReadOnlyList<string> StillToClose { get; init; } = Array.Empty<string>();
 
     /// <summary>The last lease run met a different device than the router a forward was made on, and health doesn't say so.</summary>
@@ -46,9 +46,9 @@ internal sealed class AttentionFacts
 }
 
 /// <summary>
-/// The status page's one "Needs attention" box (T51): what Trailhead can't fix, plus a button where it can. Each item
+/// The status page's one "Needs attention" box: what Trailhead can't fix, plus a button where it can. Each item
 /// can be dismissed and comes back only if its fingerprint changes. Things that break remote access are health's
-/// problems and alerts, not this box; drift keeps its own "Put it back" list (T20).
+/// problems and alerts, not this box; drift keeps its own "Put it back" list.
 /// </summary>
 internal static class Attention
 {
@@ -67,7 +67,7 @@ internal static class Attention
 
             if (check.ProxySigns.Contains(ProxySigns.UntrustedProxy))
             {
-                // The button is Keep my proxy's one change (T40), so it is offered only there; with Trailhead's own
+                // The button is Keep my proxy's one change, so it is offered only there; with Trailhead's own
                 // listener in front, Known proxies is Trailhead's and the admin's proxy is told about, not trusted.
                 // The address goes on the line and the button, so the admin confirms that one address. The button
                 // used to trust whatever sent the last forwarded header, unseen.
@@ -79,7 +79,7 @@ internal static class Attention
                     proxy is null ? null : new Dictionary<string, string> { ["address"] = proxy }));
             }
 
-            // Gone once the admin's "Allow Trailhead on this network" added the rule (T47); a command shown isn't proof.
+            // Gone once the admin's "Allow Trailhead on this network" added the rule; a command shown isn't proof.
             if (!keep && check.WindowsProfile == nameof(NetworkProfile.Public) && notes.GetValueOrDefault(NoteKeys.PublicFirewall) != nameof(FirewallOutcome.Added))
             {
                 list.Add(new AttentionItem("windows_public_network", "1", AttentionFixes.AllowPublic));

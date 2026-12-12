@@ -77,7 +77,7 @@ public sealed class WizardRoutesTests : ApiTestBase
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("no_listener", response.Headers.GetValues("X-Campground-Error").Single());
-        Assert.Equal("Finish setup first. Trailhead's port isn't set up yet.", await response.Content.ReadAsStringAsync());
+        Assert.Equal("Finish setup first.", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

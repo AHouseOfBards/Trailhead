@@ -9,7 +9,7 @@
     <FileVersion>$(Version)</FileVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <!-- Built against the lowest 12.x package so one build loads on every 12.x server (T3: 12.x and later only).
+    <!-- Built against the lowest 12.x package so one build loads on every 12.x server (12.x and later only).
          CI overrides this (-p:JellyfinVersion=12.4.0) to catch API changes in newer releases. -->
     <JellyfinVersion Condition="'$(JellyfinVersion)' == ''">12.0.0</JellyfinVersion>
     <!-- A class library leaves its NuGet dependencies out of bin, so Certes was missing from the folder that ships
@@ -21,14 +21,14 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Jellyfin.Controller" Version="$(JellyfinVersion)" ExcludeAssets="runtime" />
     <PackageReference Include="Jellyfin.Model" Version="$(JellyfinVersion)" ExcludeAssets="runtime" />
-    <!-- Exact pin: 5.0.0-beta.1 is the version the T-S2 spike was tested against. Brings BouncyCastle. -->
+    <!-- Exact pin: 5.0.0-beta.1 is the version it was tested against. Brings BouncyCastle. -->
     <PackageReference Include="Certes" Version="[5.0.0-beta.1]" />
-    <!-- Exact pin: the waiter asks each authoritative nameserver directly (T44), which the system resolver cannot do. -->
+    <!-- Exact pin: the waiter asks each authoritative nameserver directly, which the system resolver cannot do. -->
     <PackageReference Include="DnsClient" Version="[1.8.0]" />
-    <!-- Exact pin: 2.3.0 is the version the T-S1 spike ran inside Jellyfin 12.4 (research/edge-spike.md). Edge uses
+    <!-- Exact pin: 2.3.0 is the version tested inside Jellyfin 12.4. Edge uses
          only IHttpForwarder and HttpTransformer from it. Brings System.IO.Hashing, which Jellyfin doesn't ship. -->
     <PackageReference Include="Yarp.ReverseProxy" Version="[2.3.0]" />
-    <!-- Exact pin, MIT. The phone test's QR code is drawn here as SVG (A7 asks for a proven library), so the page
+    <!-- Exact pin, MIT. The phone test's QR code is drawn here as SVG with a proven library, so the page
          needs no script of its own for it and no outside service ever sees the one-time link. -->
     <PackageReference Include="QRCoder" Version="[1.9.0]" />
     <!-- QRCoder's net6.0 build lists System.Drawing.Common for its bitmap renderers. Trailhead uses only

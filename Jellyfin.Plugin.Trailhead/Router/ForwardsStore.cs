@@ -13,14 +13,14 @@ internal static class ForwardStates
     /// <summary>
     /// Still to close: a release was asked for (Remove, a revoked range, an add that couldn't be confirmed) and the
     /// router didn't finish it. Only ever released, never renewed or added again; a later map of the same port on the
-    /// same router takes the record back (security review 1 #4).
+    /// same router takes the record back.
     /// </summary>
     internal const string Closing = "closing";
 }
 
 /// <summary>
 /// One router forward Trailhead made, or is about to make. Only forwards in this list are ever renewed or deleted
-/// (review S10); a mapping on the router that isn't here is never touched.
+/// (Remove must release every forward); a mapping on the router that isn't here is never touched.
 /// </summary>
 /// <param name="InternalClient">The address the forward was pointed at, written before the router is asked.</param>
 /// <param name="LeaseSeconds">The lease the router granted at the last add (read back), 0 for permanent.</param>

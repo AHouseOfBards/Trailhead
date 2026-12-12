@@ -46,7 +46,7 @@ public class TrailheadController : ControllerBase
             var state = _setup.GetState();
             Wizard.ForwardedHeaderWatch.Shared.Arm();
 
-            // The runner's part (M5). Looked up, not injected: the key and name steps don't need it, and a host that
+            // The runner's part. Looked up, not injected: the key and name steps don't need it, and a host that
             // has no runner still answers them.
             Wizard.RunnerSnapshot? runner = null;
             Settings.SetupPosition? position = null;

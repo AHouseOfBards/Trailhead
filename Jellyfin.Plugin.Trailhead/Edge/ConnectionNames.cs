@@ -14,7 +14,7 @@ namespace Jellyfin.Plugin.Trailhead.Edge;
 /// The header names each HTTP/1.1 request on a connection nominated in its Connection header, read off the wire.
 /// Kestrel keeps only the options it understands (keep-alive, close, upgrade) and drops the rest of the value before
 /// the app sees it: a raw-socket request with <c>Connection: keep-alive, X-Hop</c> reaches the app as
-/// <c>keep-alive</c> (spike T-S1 2b, and EdgeProxyTests over a raw socket). RFC 9110 §7.6.1 says those named headers
+/// <c>keep-alive</c> (EdgeProxyTests checks it over a raw socket). RFC 9110 §7.6.1 says those named headers
 /// must go, so this reads the decrypted request bytes once as they pass, keeps each request's names in order, and
 /// the pipeline takes one entry per request.
 /// </summary>

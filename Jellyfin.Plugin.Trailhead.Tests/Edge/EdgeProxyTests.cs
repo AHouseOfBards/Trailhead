@@ -306,7 +306,7 @@ public sealed class EdgeProxyTests : IAsyncLifetime
     }
 }
 
-/// <summary>Edge's upstream source address when Jellyfin listens on every address (security review 1, #10).</summary>
+/// <summary>Edge's upstream source address when Jellyfin listens on every address.</summary>
 [Collection(RegistryCollection.Name)]
 public sealed class EdgeLoopbackSourceTests
 {

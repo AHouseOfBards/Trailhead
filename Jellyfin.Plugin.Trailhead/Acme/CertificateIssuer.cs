@@ -17,15 +17,15 @@ internal sealed class IssuerOptions
     internal TimeSpan CleanupTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// Certes retries badNonce itself for orders, but not for newAccount, which is where 50% rejection hurt (spike
-    /// T-S2). Tests raise it so a Pebble that rejects half the nonces can't fail a run by bad luck.
+    /// Certes retries badNonce itself for orders, but not for newAccount, which is where 50% rejection hurt.
+    /// Tests raise it so a Pebble that rejects half the nonces can't fail a run by bad luck.
     /// </summary>
     internal int NewAccountAttempts { get; init; } = 5;
 }
 
 /// <summary>
 /// One issuance against a CA, written around the eight things Certes 5.0.0-beta.1 gets wrong or leaves to us
-/// (spike T-S2, acme-pebble-spike.md). Each is marked where it is handled.
+/// (seen against Pebble). Each is marked where it is handled.
 /// </summary>
 internal sealed class CertificateIssuer : ICertificateIssuer
 {

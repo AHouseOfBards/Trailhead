@@ -151,7 +151,7 @@ internal sealed class DynuClient : IDisposable
             return new DynuCreateResult(existing, Created: false);
         }
 
-        // No address: publishing one is the address sync's job, and no AAAA goes out until it has been tested (T12).
+        // No address: publishing one is the address sync's job, and no AAAA goes out until it has been tested.
         var body = new { name, ttl = DomainTtl, ipv4 = false, ipv6 = false };
         using (await SendAsync(HttpMethod.Post, "dns", body, ct).ConfigureAwait(false))
         {
@@ -206,8 +206,8 @@ internal sealed class DynuClient : IDisposable
     }
 
     /// <summary>
-    /// Deletes a whole name from the account (<c>DELETE /v2/dns/{id}</c>, Remove, T11). Live Dynu answered 200 for
-    /// this on 2026-11-16 (research/dynu-live-check.md, "Claim check"). A name already gone counts as deleted, as for
+    /// Deletes a whole name from the account (<c>DELETE /v2/dns/{id}</c>, Remove). Live Dynu answered 200 for
+    /// this on 2026-11-16. A name already gone counts as deleted, as for
     /// a record; an id of 0 or less is refused first for the same reason.
     /// </summary>
     internal async Task DeleteDomainAsync(long domainId, CancellationToken ct)
@@ -224,7 +224,7 @@ internal sealed class DynuClient : IDisposable
     }
 
     /// <summary>
-    /// The name's record as Dynu holds it now (<c>GET /v2/dns/{id}</c>), not a copy kept here (A3). Only the fields
+    /// The name's record as Dynu holds it now (<c>GET /v2/dns/{id}</c>), not a copy kept here. Only the fields
     /// Dynu's schema lets a caller write are kept, so the update can send them back as they were; the per-hostname
     /// token in the same answer is never copied.
     /// </summary>
@@ -262,9 +262,9 @@ internal sealed class DynuClient : IDisposable
     /// Points the name's A record at <paramref name="ipv4"/> (<c>POST /v2/dns/{id}</c>: Dynu's OpenAPI document,
     /// operation <c>dnsIdPost</c>, body <c>DNS.domain</c>). Every other field goes back exactly as
     /// <see cref="GetDomainAsync"/> read it, the AAAA switch and address too, so an AAAA the admin set stays and
-    /// Trailhead never sends an IPv6 address of its own (T12, plan-finish choice 2). The schema doesn't say whether a
+    /// Trailhead never sends an IPv6 address of its own. The schema doesn't say whether a
     /// field left out is kept or reset, which is why nothing is left out.
-    /// UNVERIFIED LIVE: built from Dynu's OpenAPI document and FakeDynu (plan-finish choice 7). Check it against a real
+    /// UNVERIFIED LIVE: built from Dynu's OpenAPI document and FakeDynu. Check it against a real
     /// account before release.
     /// </summary>
     internal async Task UpdateIPv4Async(DynuHeldRecord held, IPAddress ipv4, CancellationToken ct)

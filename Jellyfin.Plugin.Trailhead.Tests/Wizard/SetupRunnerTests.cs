@@ -57,7 +57,7 @@ public sealed class SetupRunnerTests
 
     [Theory]
     [MemberData(nameof(Steps))]
-    public async Task T39_interrupted_after_any_step_and_started_again_ends_exactly_as_an_uninterrupted_run(string stepName)
+    public async Task Interrupted_after_any_step_and_started_again_ends_exactly_as_an_uninterrupted_run(string stepName)
     {
         await using var clean = await ProvenRig();
         await clean.RunThroughAsync();
@@ -429,7 +429,7 @@ public sealed class SetupRunnerTests
 
         Assert.Equal(new[] { "192.168.1.0/24" }, rig.Network.Config.ReadFile().LocalNetworkSubnets);
 
-        // T14: from a bridge the router can't be asked; the admin publishes the port.
+        // From a bridge the router can't be asked; the admin publishes the port.
         Assert.Empty(rig.Router.Igd.Calls);
         Assert.Equal("docker", rig.Progress.ReadNotes()[NoteKeys.Router]);
         Assert.Equal(EndStates.Working, snap.Outcome?.State);

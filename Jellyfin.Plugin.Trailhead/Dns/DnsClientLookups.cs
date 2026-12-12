@@ -6,7 +6,7 @@ using DnsClient.Protocol;
 
 namespace Jellyfin.Plugin.Trailhead.Dns;
 
-/// <summary>The waiter's lookups through DnsClient (T44).</summary>
+/// <summary>The waiter's lookups through DnsClient.</summary>
 internal sealed class DnsClientLookups : IDnsLookups
 {
     private readonly TimeSpan _timeout;

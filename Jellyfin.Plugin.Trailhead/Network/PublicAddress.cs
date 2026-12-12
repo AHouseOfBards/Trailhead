@@ -13,10 +13,10 @@ internal interface IPublicAddressLookup
 }
 
 /// <summary>
-/// Asks plain-text "what's my IP" services, IPv4 and IPv6 separately (A5, from RASA's <c>probe/internet.go</c>). Each
+/// Asks plain-text "what's my IP" services, IPv4 and IPv6 separately (from RASA's <c>probe/internet.go</c>). Each
 /// request is pinned to one address family in <see cref="SocketsHttpHandler.ConnectCallback"/>: on a dual-stack host
 /// an unpinned request may go out over IPv6 and come back with the IPv6 address for the IPv4 question, and the
-/// CGNAT comparison (T32) then compares the router's WAN with the wrong thing. Several services per family, tried in
+/// CGNAT comparison then compares the router's WAN with the wrong thing. Several services per family, tried in
 /// order, because any one can be down or blocked by a DNS filter, and that must not look like "no internet".
 /// </summary>
 internal sealed class PublicAddressLookup : IPublicAddressLookup, IDisposable

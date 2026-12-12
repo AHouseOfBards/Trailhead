@@ -34,7 +34,7 @@ internal static class GateReasons
 internal sealed record GateState(bool IsOpen, string Reason, DateTimeOffset At);
 
 /// <summary>
-/// The first half of the gate (T29, 03 §2b): do Jellyfin's <b>live</b> forwarded-headers options trust the forwarding
+/// The first half of the gate: do Jellyfin's <b>live</b> forwarded-headers options trust the forwarding
 /// address? Not the saved Known proxies: Jellyfin builds the options once at start (Jellyfin.Server/Startup.cs:73,
 /// ApiServiceCollectionExtensions.cs:116, v12.4), so a value saved since isn't in effect until a restart.
 /// </summary>

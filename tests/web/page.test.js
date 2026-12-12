@@ -44,7 +44,7 @@ test('en.json is not empty, and its values are all text', () => {
 });
 
 test('the page names no VPN product: not in en.json, the markup or the script', () => {
-    // Owner's rule: Trailhead doesn't send people to Tailscale or any other VPN, not even behind CGNAT.
+    // A CGNAT stop must not send people to a third-party tool.
     const texts = [s.readText(s.EN_FILE), s.readText(s.HTML_FILE), s.readText(s.JS_FILE)];
     texts.forEach((text) => assert.ok(text.length > 1000));
     texts.forEach((text) => assert.doesNotMatch(text, /tailscale|zerotier|wireguard|\bvpn\b/i));
@@ -152,7 +152,7 @@ test('the steps the page lists are the runner\'s steps, in its order', async () 
     assert.deepStrictEqual(mod.PHONE_STATUSES.slice(), enumMembers('Edge/PhoneTest.cs', 'PhoneTestStatus'));
 });
 
-test('T46: nothing anywhere tells anyone to turn UPnP on', () => {
+test('nothing anywhere tells anyone to turn UPnP on', () => {
     const all = s.readText(s.EN_FILE) + s.readText(s.HTML_FILE) + s.readText(s.JS_FILE);
     assert.ok(all.length > 10000);
     assert.ok(!/(turn|switch|enable|activate)[^."\n]{0,40}upnp/i.test(all), 'advice to turn UPnP on');

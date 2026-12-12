@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.Trailhead;
 
 /// <summary>
-/// The address sync, the outside check and the health run for this Jellyfin's lifetime (M4). Built on first use, never
+/// The address sync, the outside check and the health run for this Jellyfin's lifetime. Built on first use, never
 /// at construction: installing Trailhead reads, makes and sends nothing (do no harm), and a Jellyfin service that
 /// isn't there fails the one part that needs it, when it is first asked for.
 /// </summary>
@@ -95,7 +95,7 @@ public sealed class HealthServices : IDisposable
         }
     }
 
-    /// <summary>The Jellyfin update check (T35, T49). Built on first use; asks nothing until run.</summary>
+    /// <summary>The Jellyfin update check. Built on first use; asks nothing until run.</summary>
     internal UpdateCheck Updates
     {
         get
@@ -164,7 +164,7 @@ public sealed class HealthServices : IDisposable
             Path.Combine(folder, "address.json"),
             watch,
 
-            // One DNS lock in the process (T26), found through the registry like the router's, so an old copy left by an
+            // One DNS lock in the process, found through the registry like the router's, so an old copy left by an
             // in-process restart and the new one never update the record at once.
             (SemaphoreSlim)CampgroundRegistry.Section("trailhead.locks").GetOrAdd("dns", _ => new SemaphoreSlim(1, 1)),
             TimeProvider.System,

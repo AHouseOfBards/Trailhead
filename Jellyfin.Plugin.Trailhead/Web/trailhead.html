@@ -54,8 +54,7 @@
 
         <section id="th-intro" class="th-box" hidden>
             <p data-i18n="intro.line1">Trailhead gets your server a free web address and a certificate for it, so apps and browsers can reach Jellyfin from outside your home.</p>
-            <p data-i18n="intro.line2">To do that it opens one port on your router and changes a few of Jellyfin's network settings.</p>
-            <p data-i18n="intro.line3">Remove undoes all of it.</p>
+            <p data-i18n="intro.line2">To do that it opens one port on your router and changes a few of Jellyfin's network settings. Remove undoes all of it.</p>
         </section>
 
         <div id="th-done-key" class="th-line" hidden>
@@ -131,9 +130,9 @@
                         <input id="th-full-name" is="emby-input" type="text" readonly />
                     </div>
                     <div class="th-row">
-                        <button id="th-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.copy">Copy</span></button>
+                        <button id="th-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
                         <button id="th-add-open" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.openAdd">Add the name on Dynu</span></button>
-                        <button id="th-recheck" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.checkAgain">Check again</span></button>
+                        <button id="th-recheck" is="emby-button" type="button" class="raised emby-button"><span data-i18n="stop.checkAgain">Check again</span></button>
                     </div>
                 </div>
                 <div id="th-panel" hidden>
@@ -199,7 +198,7 @@
         </div>
 
         <section id="th-q-proxy" class="th-box" hidden>
-            <h3 id="th-heading-proxy" class="sectionTitle" tabindex="-1" data-i18n="question.proxy">This server already seems to have a reverse proxy.</h3>
+            <h3 id="th-heading-proxy" class="sectionTitle" tabindex="-1" data-i18n="question.proxy">A reverse proxy is already here.</h3>
             <ul id="th-proxy-signs" class="th-list"></ul>
             <p data-i18n="question.proxy.keepHint">Trailhead leaves your proxy, your router and Jellyfin's network settings alone, and still helps with the name and the certificate.</p>
             <p id="th-proxy-trust-hint" hidden></p>
@@ -224,10 +223,10 @@
                 <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="th-docker-subnet" data-i18n="question.docker_subnet.label">Home network</label>
                     <input id="th-docker-subnet" is="emby-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="18" placeholder="192.168.1.0/24" />
-                    <div class="fieldDescription" data-i18n="question.docker_subnet.hint">Every other address counts as remote. A second home network you use would count as remote too.</div>
+                    <div class="fieldDescription" data-i18n="question.docker_subnet.hint">Every other address counts as remote, including a second home network.</div>
                 </div>
                 <div class="th-row">
-                    <button id="th-docker-save" is="emby-button" type="submit" class="raised button-submit emby-button"><span data-i18n="question.docker_subnet.save">Use this</span></button>
+                    <button id="th-docker-save" is="emby-button" type="submit" class="raised button-submit emby-button"><span data-i18n="question.docker_subnet.save">Save</span></button>
                     <button id="th-docker-skip" is="emby-button" type="button" class="raised emby-button"><span data-i18n="question.docker_subnet.none">Skip</span></button>
                 </div>
             </form>
@@ -288,7 +287,7 @@
             </div>
 
             <div id="th-public-note" class="th-box" hidden>
-                <p data-i18n="statusPage.public">Your name is public now: every certificate is listed in public logs, and scanners find new names within minutes. That's why Trailhead only opens the port once its checks pass.</p>
+                <p data-i18n="statusPage.public">Your name is public: every certificate is listed in public logs, and scanners find new names within minutes.</p>
                 <button id="th-public-note-ok" is="emby-button" type="button" class="raised emby-button"><span data-i18n="question.admin_warning.ok">I've seen this</span></button>
             </div>
 
@@ -325,7 +324,7 @@
             </div>
 
             <div id="th-journal" class="th-box" hidden>
-                <p class="th-bad" data-i18n="journal.damaged">Trailhead's record of what it changed couldn't be read, so Remove may not be able to put everything back. A copy of the damaged file is kept next to it.</p>
+                <p class="th-bad" data-i18n="journal.damaged">Trailhead's undo record couldn't be read, so Remove may not put everything back. A copy of the damaged file is kept next to it.</p>
                 <button id="th-journal-ack" is="emby-button" type="button" class="raised emby-button"><span data-i18n="journal.acknowledge">I've seen this</span></button>
             </div>
 
@@ -354,7 +353,7 @@
                 <p data-i18n="router.docker">Publish the port in your compose file:</p>
                 <pre id="th-docker-ports" class="th-code"></pre>
                 <button id="th-docker-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
-                <p class="th-muted" data-i18n="router.docker.hostNetwork">From inside Docker's own network Trailhead can't ask the router to forward the port, so add the forward on the router by hand. Host networking would let Trailhead ask the router itself, but it also gives the container all of the host's network.</p>
+                <p class="th-muted" data-i18n="router.docker.hostNetwork">Docker's own network hides the router from Trailhead, so add the forward on the router by hand. Host networking lets Trailhead do it, but gives the container the host's whole network.</p>
             </div>
 
             <div id="th-firewall" class="th-box" hidden>
@@ -381,9 +380,9 @@
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label for="th-check-outside">
                         <input id="th-check-outside" is="emby-checkbox" type="checkbox" />
-                        <span data-i18n="checks.outside">Check my address from outside</span>
+                        <span data-i18n="checks.outside">Check my web address from outside</span>
                     </label>
-                    <div class="fieldDescription checkboxFieldDescription" data-i18n="checks.outsideHint">This asks check-host.net to connect to your address. They keep a public record of each check.</div>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="checks.outsideHint">This asks check-host.net to connect to your web address. They keep a public record of each check.</div>
                 </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label for="th-check-update">
@@ -396,11 +395,11 @@
 
             <details id="th-diagnostics" class="th-box th-fold">
                 <summary class="sectionTitle" data-i18n="diagnostics.heading">Diagnostics</summary>
-                <p class="th-muted" data-i18n="diagnostics.hint">A zip of Trailhead's log lines and settings, for when you ask for help. Keys and tokens are always taken out.</p>
+                <p class="th-muted" data-i18n="diagnostics.hint">A zip of Trailhead's log and settings to send when you ask for help. Keys and tokens are always removed.</p>
                 <div class="checkboxContainer">
                     <label for="th-diagnostics-addresses">
                         <input id="th-diagnostics-addresses" is="emby-checkbox" type="checkbox" />
-                        <span data-i18n="diagnostics.addresses">Include my address and name</span>
+                        <span data-i18n="diagnostics.addresses">Include my web address</span>
                     </label>
                 </div>
                 <button id="th-diagnostics-download" is="emby-button" type="button" class="raised emby-button"><span data-i18n="diagnostics.download">Download diagnostics</span></button>

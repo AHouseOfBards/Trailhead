@@ -14,7 +14,7 @@ internal enum NetworkProfile
 }
 
 /// <summary>
-/// Which profile Windows applies to the network an interface is on (T35). The 8443 rule is for Private and Domain
+/// Which profile Windows applies to the network an interface is on. The 8443 rule is for Private and Domain
 /// only, so on a Public network even the LAN can't reach Edge, and the page says so rather than opening Public.
 /// Read through the Network List Manager COM API, which needs no elevation and starts no program
 /// (Get-NetConnectionProfile would mean running PowerShell). Any failure is Unknown.

@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 
 namespace Jellyfin.Plugin.Trailhead.Settings;
 
-/// <summary>The journal keys of the Jellyfin settings Trailhead writes (03 §2b). Nothing else in network.xml is touched.</summary>
+/// <summary>The journal keys of the Jellyfin settings Trailhead writes. Nothing else in network.xml is touched.</summary>
 internal static class NetworkKeys
 {
     internal const string KnownProxies = "network.KnownProxies";
@@ -24,7 +24,7 @@ internal static class NetworkKeys
 
 /// <summary>
 /// What setup wants Jellyfin to know. <paramref name="LocalSubnet"/> is set only for the Docker case, once the admin
-/// has confirmed it (M3 detects it).
+/// has confirmed it.
 /// </summary>
 internal sealed record NetworkPlan(IPAddress ForwardingAddress, string Hostname, int ExternalPort = 443, string? LocalSubnet = null);
 
@@ -159,7 +159,7 @@ internal sealed class JellyfinNetwork
         return results;
     }
 
-    /// <summary>Writes one setting. This is also "Put it back" (T20): the same journalled write, for one key.</summary>
+    /// <summary>Writes one setting. This is also "Put it back": the same journalled write, for one key.</summary>
     internal async Task<SettingResult> ApplyOneAsync(string key, NetworkPlan plan, CancellationToken ct)
     {
         if (!Settings.TryGetValue(key, out var setting))
@@ -184,7 +184,7 @@ internal sealed class JellyfinNetwork
         }
     }
 
-    /// <summary>The Known proxies entries that are the admin's: saved now and not added by Trailhead (T31's check).</summary>
+    /// <summary>The Known proxies entries that are the admin's: saved now and not added by Trailhead.</summary>
     internal IReadOnlyList<string> AdminKnownProxies()
     {
         var ours = Ours(_journal.Find(JournalKinds.JellyfinSetting, NetworkKeys.KnownProxies));
@@ -194,7 +194,7 @@ internal sealed class JellyfinNetwork
     /// <summary>Every saved PublishedServerUriBySubnet entry, whoever wrote it.</summary>
     internal IReadOnlyList<string> PublishedUrls() => ReadSaved().PublishedServerUriBySubnet ?? Array.Empty<string>();
 
-    /// <summary>The <c>external=</c>/<c>all=</c> published URLs that are the admin's, not Trailhead's (T31's check).</summary>
+    /// <summary>The <c>external=</c>/<c>all=</c> published URLs that are the admin's, not Trailhead's.</summary>
     internal IReadOnlyList<string> AdminOutsideUrls()
     {
         var ours = Ours(_journal.Find(JournalKinds.JellyfinSetting, NetworkKeys.PublishedServerUri));
@@ -202,7 +202,7 @@ internal sealed class JellyfinNetwork
     }
 
     /// <summary>
-    /// Compares each journalled setting with what is saved now (T20). Known proxies that are saved but not yet in
+    /// Compares each journalled setting with what is saved now. Known proxies that are saved but not yet in
     /// the live forwarded-headers options read as <see cref="DriftState.SavedNotInEffect"/>: Jellyfin builds those
     /// once at start (Jellyfin.Server/Startup.cs:73, ApiServiceCollectionExtensions.cs:116, v12.4).
     /// </summary>
@@ -254,7 +254,7 @@ internal sealed class JellyfinNetwork
     }
 
     /// <summary>
-    /// Puts the "before" values back (T11) for the chosen entries, or every Jellyfin-setting entry when
+    /// Puts the "before" values back for the chosen entries, or every Jellyfin-setting entry when
     /// <paramref name="ids"/> is null. A value the admin has changed since is left alone unless
     /// <paramref name="force"/>. An entry is dropped only once its value is proven back.
     /// </summary>

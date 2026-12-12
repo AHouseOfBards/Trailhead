@@ -26,7 +26,7 @@ internal enum SyncOutcome
     /// <summary>The saved name isn't on the Dynu account any more.</summary>
     NameGone,
 
-    /// <summary>The name Trailhead made went from the account, and someone else has it now (T52). Claiming it again failed.</summary>
+    /// <summary>The name Trailhead made went from the account, and someone else has it now. Claiming it again failed.</summary>
     NameTaken,
 
     /// <summary>Dynu refused the saved key, or it can't be opened on this server.</summary>
@@ -40,7 +40,7 @@ internal enum SyncOutcome
 /// The last sync, saved beside the health file so the grace window survives a restart. No address in it.
 /// </summary>
 /// <param name="FailingSince">When the first failure in the current run of failures happened; null while it works.</param>
-/// <param name="Permanent">The failure needs the admin (key, name); it is a fault at once, not after the grace window (03 §3b).</param>
+/// <param name="Permanent">The failure needs the admin (key, name); it is a fault at once, not after the grace window.</param>
 internal sealed record SyncStatus(SyncOutcome Outcome, DateTimeOffset At, DateTimeOffset? FailingSince, bool Permanent)
 {
     internal bool Failing => Outcome is not (SyncOutcome.NotSetUp or SyncOutcome.Unchanged or SyncOutcome.Updated);
@@ -50,14 +50,14 @@ internal sealed record SyncStatus(SyncOutcome Outcome, DateTimeOffset At, DateTi
 }
 
 /// <summary>
-/// Keeps the name's A record on this connection's public IPv4 address (03 §2 Tasks; RASA <c>ddns</c>). It compares with
-/// the record <b>Dynu holds</b>, read every run, never a copy kept here (A3): a failed update, or a change in Dynu's web
+/// Keeps the name's A record on this connection's public IPv4 address (from RASA's <c>ddns</c>). It compares with
+/// the record <b>Dynu holds</b>, read every run, never a copy kept here: a failed update, or a change in Dynu's web
 /// panel, would otherwise never be put right. It sends IPv4 only: no AAAA goes out before an outside IPv6 test exists
-/// (T12, plan-finish choice 2), and an AAAA the admin set stays as Dynu has it.
+///, and an AAAA the admin set stays as Dynu has it.
 /// </summary>
 internal sealed class AddressSync
 {
-    /// <summary>A failing sync is a fault only after this long (03 §3b, "address update 1 h").</summary>
+    /// <summary>A failing sync is a fault only after this long.</summary>
     internal static readonly TimeSpan Grace = TimeSpan.FromHours(1);
 
     private readonly Func<PluginConfiguration> _config;
@@ -84,7 +84,7 @@ internal sealed class AddressSync
     }
 
     /// <summary>
-    /// Saves a settings change (the name in doubt before a re-claim, T52). Null: nothing is re-claimed, since the
+    /// Saves a settings change (the name in doubt before a re-claim). Null: nothing is re-claimed, since the
     /// claim couldn't be recorded first.
     /// </summary>
     internal Action<Action<PluginConfiguration>>? UpdateConfig { get; init; }
@@ -180,7 +180,7 @@ internal sealed class AddressSync
             found = new PublicAddresses(null, null);
         }
 
-        // Only V4 is read. V6 is never sent (T12), whatever the lookup found.
+        // Only V4 is read. V6 is never sent, whatever the lookup found.
         if (found.V4 is not { } v4)
         {
             return (SyncOutcome.NoPublicAddress, false);
@@ -193,7 +193,7 @@ internal sealed class AddressSync
             var domain = (await dynu.ListDomainsAsync(ct).ConfigureAwait(false)).FirstOrDefault(d => d.Name.Equals(hostname, StringComparison.OrdinalIgnoreCase));
             if (domain is null)
             {
-                // T52: a name Trailhead made, gone from the account, is claimed again quietly. A name the admin made in
+                // a name Trailhead made, gone from the account, is claimed again quietly. A name the admin made in
                 // Dynu's panel is theirs, and is never made again behind their back.
                 if (!string.Equals(config.NameCreatedByTrailhead?.Trim().TrimEnd('.'), hostname, StringComparison.OrdinalIgnoreCase) || UpdateConfig is not { } update)
                 {

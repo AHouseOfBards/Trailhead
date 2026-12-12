@@ -143,7 +143,7 @@ internal sealed class NameClaimer
 
     // How a Dynu answer maps to a kind. 501 and 505 are Dynu's own codes (they describe the request, so there is no
     // retry). 505 is "that exists already" (someone else's name). 501 is "Argument Exception", which the live account
-    // gave for names nobody owns (research/dynu-live-check.md), so it must never be read as Taken: that would tell a
+    // gave for names nobody owns, so it must never be read as Taken: that would tell a
     // user a free name is gone, and offer them the same thing under other parents that fails the same way.
     private NameClaim Failed(Exception error, string parent, string? name = null, string? label = null)
     {

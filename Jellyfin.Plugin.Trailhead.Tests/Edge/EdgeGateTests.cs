@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Edge;
 
-/// <summary>The gate (T29): Edge forwards nothing for anyone but its own self-test until trust and the self-test pass.</summary>
+/// <summary>The gate: Edge forwards nothing for anyone but its own self-test until trust and the self-test pass.</summary>
 [Collection(RegistryCollection.Name)]
 public sealed class EdgeGateTests : IAsyncLifetime
 {
@@ -115,7 +115,7 @@ public sealed class EdgeGateTests : IAsyncLifetime
     [Fact]
     public async Task Known_proxies_written_while_Jellyfin_runs_dont_open_the_gate_until_a_restart()
     {
-        // Bonfire's test (03 §7 T-S1 item 5). The saved setting says "trusted" from the moment it is written; a gate that
+        // Bonfire's test: the saved setting says "trusted" from the moment it is written; a gate that
         // read it would open here, while Jellyfin still sees Edge's address for every client.
         var rig = await Rig(Array.Empty<string>());
         var saved = new List<string>();

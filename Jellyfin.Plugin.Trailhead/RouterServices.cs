@@ -109,7 +109,7 @@ public sealed class RouterServices : IDisposable
         }
     }
 
-    /// <summary>The public-address lookup the probe uses (per family, pinned, with fallbacks: A5). The address sync shares it.</summary>
+    /// <summary>The public-address lookup the probe uses (per family, pinned, with fallbacks). The address sync shares it.</summary>
     internal IPublicAddressLookup PublicLookup
     {
         get
@@ -226,7 +226,7 @@ public sealed class RouterServices : IDisposable
 
     // One lock for the router in the whole process, found through the Campground registry. Jellyfin 12 restarts in
     // the same process, and a lock held in this object would let an old copy's task and the new copy's wizard both
-    // reach the router at once (T26; FieldGuide, #17).
+    // reach the router at once (FieldGuide hit this).
     private SemaphoreSlim RouterLock()
         => _overrides.RouterLock ?? (SemaphoreSlim)CampgroundRegistry.Section("trailhead.locks").GetOrAdd("router", _ => new SemaphoreSlim(1, 1));
 }

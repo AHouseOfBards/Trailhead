@@ -5,15 +5,15 @@ using Jellyfin.Plugin.Trailhead.Configuration;
 namespace Jellyfin.Plugin.Trailhead.Settings;
 
 /// <summary>
-/// The setup steps, in order (03 §3). The names are stored, not the numbers, so a step can be put between two others
-/// (Check came in M5), but never renamed.
+/// The setup steps, in order. The names are stored, not the numbers, so a step can be put between two others
+/// (Check came later), but never renamed.
 /// </summary>
 internal enum SetupStep
 {
     Key,
     Name,
 
-    /// <summary>Step 1, the network check. It runs after the name because the page asks for the key and the name first (M0).</summary>
+    /// <summary>Step 1, the network check. It runs after the name because the page asks for the key and the name first.</summary>
     Check,
     AdminWarning,
     Certificate,
@@ -25,16 +25,16 @@ internal enum SetupStep
     Done,
 }
 
-/// <summary>Answers the admin gave, so a continued setup doesn't ask again (T39).</summary>
+/// <summary>Answers the admin gave, so a continued setup doesn't ask again.</summary>
 internal sealed class SetupAnswers
 {
-    /// <summary>The home subnet the admin confirmed for Docker (03 §2b), or null when none was asked or given.</summary>
+    /// <summary>The home subnet the admin confirmed for Docker, or null when none was asked or given.</summary>
     public string? DockerSubnet { get; set; }
 
-    /// <summary>The admin chose "Finish the router later" (T38).</summary>
+    /// <summary>The admin chose "Leave the router for later".</summary>
     public bool FinishRouterLater { get; set; }
 
-    /// <summary>What to do about a reverse proxy the check found (T31, T40): <see cref="ProxyChoices"/>, or null when not asked.</summary>
+    /// <summary>What to do about a reverse proxy the check found: <see cref="ProxyChoices"/>, or null when not asked.</summary>
     public string? Proxy { get; set; }
 
     /// <summary>
@@ -43,17 +43,17 @@ internal sealed class SetupAnswers
     /// </summary>
     public string? ProxyAddress { get; set; }
 
-    /// <summary>The admin has seen the "an administrator has no password" warning (T7). It never blocks more than that.</summary>
+    /// <summary>The admin has seen the "an administrator has no password" warning. It never blocks more than that.</summary>
     public bool AdminWarningSeen { get; set; }
 }
 
 /// <summary>The answers to "you already have a reverse proxy".</summary>
 internal static class ProxyChoices
 {
-    /// <summary>Keep my proxy (T31): no Edge, no router change, no Jellyfin network setting.</summary>
+    /// <summary>Keep my proxy: no Edge, no router change, no Jellyfin network setting.</summary>
     internal const string Keep = "keep";
 
-    /// <summary>Keep my proxy, and add its address to Known proxies (T40), with the restart.</summary>
+    /// <summary>Keep my proxy, and add its address to Known proxies, with the restart.</summary>
     internal const string Trust = "trust";
 
     /// <summary>Full Trailhead anyway, every old value journalled.</summary>
@@ -74,7 +74,7 @@ internal sealed class SetupOutcome
     public DateTimeOffset At { get; set; }
 }
 
-/// <summary>Setup's end states (B4: never "done" without proof).</summary>
+/// <summary>Setup's end states (never "done" without proof).</summary>
 internal static class EndStates
 {
     /// <summary>Proven from outside: the outside check's token or the phone test came back.</summary>
@@ -83,7 +83,7 @@ internal static class EndStates
     /// <summary>Set up for home use; outside access isn't proven (router later, or no proof yet).</summary>
     internal const string WorksAtHomeOnly = "works_at_home";
 
-    /// <summary>The admin kept their own reverse proxy (T31). Trailhead's listener, router step and settings stay out.</summary>
+    /// <summary>The admin kept their own reverse proxy. Trailhead's listener, router step and settings stay out.</summary>
     internal const string ProxyKept = "proxy_kept";
 
     /// <summary>Stopped, with a reason; Continue tries the step again.</summary>
@@ -102,7 +102,7 @@ internal sealed class SetupRecord
     public SetupOutcome? Outcome { get; set; }
 
     /// <summary>
-    /// Set with <see cref="SetupProgress.RestartAsked"/>: the runner goes on by itself once Jellyfin is back (T29, T39).
+    /// Set with <see cref="SetupProgress.RestartAsked"/>: the runner goes on by itself once Jellyfin is back.
     /// Cleared when that run starts, so a crash loop can't keep starting it.
     /// </summary>
     public bool ContinueAfterRestart { get; set; }
@@ -131,7 +131,7 @@ internal sealed record SetupPosition(IReadOnlySet<SetupStep> Done, SetupStep Nex
 }
 
 /// <summary>
-/// A small record of how far setup got (T39), so it continues from its last safe point after a closed page, a
+/// A small record of how far setup got, so it continues from its last safe point after a closed page, a
 /// restart or a crash. Each step is idempotent and does its own checking; this only says where to pick up. The record
 /// is <c>…/campground/trailhead/setup.json</c>, made on the first step that's recorded, never at startup.
 /// </summary>

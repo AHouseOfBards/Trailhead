@@ -23,9 +23,9 @@ internal sealed class PortTableDocument
 }
 
 /// <summary>
-/// The one reservation table for ports (03 §3b, T26): <c>…/campground/trailhead/ports.json</c>. Edge's listener, the
+/// The one reservation table for ports: <c>…/campground/trailhead/ports.json</c>. Edge's listener, the
 /// router mapping, the published URL and the status page all read Edge's port from here, so there is one source of
-/// truth (RASA kept it in three places and shipped the wrong one, review B1). Later, <c>ports.v1</c> reservations go
+/// truth (RASA kept it in three places and shipped the wrong one, a bug already shipped once). Later, <c>ports.v1</c> reservations go
 /// in the same table. Made the first time Edge binds, never at install.
 /// </summary>
 internal sealed class PortTable
