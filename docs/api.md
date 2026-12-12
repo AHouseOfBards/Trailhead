@@ -79,8 +79,9 @@ from these:
   waiting at once, across every address, does a new one get `429` with `Retry-After`.
 - Paths under `/.trailhead/` are Trailhead's own and never reach Jellyfin. `GET /.trailhead/phone/{token}` answers a
   short HTML page while the token from `POST /trailhead/phone-test` is live (15 minutes, one at a time); a request
-  from outside the home network uses it up. Everything else there is `404`. Like every other path, it answers `503`
-  until the self-test passes.
+  from outside the home network uses it up. `GET /.trailhead/check/{token}` answers `299 Trailhead` while a token the
+  outside check made is live (5 minutes), so a checker can tell Trailhead from another server. Everything else there
+  is `404`. Like every other path, it answers `503` until the self-test passes.
 
 Trailhead also writes to Jellyfin's activity log when a problem with remote access starts, once a day while it lasts,
 and once when it clears.
@@ -145,8 +146,8 @@ key's account doesn't have the saved name, so the name was cleared.
 `DynuRefused` or `Invalid`. These are answers about the name, not failures. `Alternatives` has up to three other
 endings for a taken name. `Problem` is null, or the rule an invalid name broke. `Message` is the words, translated.
 
-`GET /trailhead/health` and `POST /trailhead/health/run` answer `{ Report, Stale }`. `Report` is null until the
-first run, then `{ CheckedAt, Overall, Checks, PhoneTest, Hairpin, PublicAddressHash }`:
+`GET /trailhead/health` and `POST /trailhead/health/run` answer `{ Report, Stale, Running }`. `Running` is true
+while a run is going on. `Report` is null until the first run, then `{ CheckedAt, Overall, Checks, PhoneTest, Hairpin, PublicAddressHash }`:
 
 - `Overall` is `ok`, `problem`, `unknown` (something couldn't be checked, so it isn't called OK) or `not_set_up`.
 - `Checks` is `[{ Id, State, Code, Since, Alerting, Facts }]` for `certificate`, `listener`, `settings`, `router`,

@@ -348,6 +348,23 @@ test('status: a health run over an hour old is flagged, and Run checks now runs 
     assert.strictEqual(text(page, 'th-checked'), en['statusPage.checkedJustNow']);
 });
 
+test('status: a QR code shown while the address worked goes away when it stops working, and its button starts over', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': seq([s.ok(statusView()), s.ok(statusView({ EndState: 'works_at_home', EndReason: 'router_waiting' }))]),
+        'GET address/qr': s.ok('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+        'POST health/run': s.ok({})
+    }));
+    await page.click('th-address-qr-show');
+    assert.ok(shown(page, 'th-address-qr'));
+    assert.strictEqual(text(page, 'th-address-qr-show'), en['statusPage.hideQr']);
+
+    await page.click('th-run-checks');
+    assert.ok(shown(page, 'th-address-box') && shown(page, 'th-address-note'));
+    assert.ok(!shown(page, 'th-address-qr'), 'a QR code of an address that no longer works');
+    assert.strictEqual(text(page, 'th-address-qr-show'), en['statusPage.showQr']);
+});
+
 test('status: works at home says why; finish the router later offers to do it now', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('works_at_home', 'router_later')),
@@ -356,6 +373,8 @@ test('status: works at home says why; finish the router later offers to do it no
     assert.strictEqual(text(page, 'th-end'), en['end.works_at_home']);
     assert.strictEqual(text(page, 'th-end-reason'), en['home.router_later']);
     assert.ok(shown(page, 'th-end-fix') && !shown(page, 'th-phone'));
+    // The outside port isn't decided until the router is set up, so there's no address to show yet.
+    assert.ok(!shown(page, 'th-address-box'), 'an address shown before its port is known');
     assert.strictEqual(text(page, 'th-end-fix-text'), en['statusPage.finishRouter']);
     await page.click('th-end-fix-button');
     assert.deepStrictEqual(calls(page, 'POST', 'setup/answer').map((r) => r.body), [{ FinishRouterLater: false }]);
@@ -1234,7 +1253,7 @@ test('Windows blocking Jellyfin: one item first, its button removes the block ru
         'POST firewall/remove-blocks': s.ok({ Outcome: 'Removed' })
     }));
     const texts = attentionTexts(page);
-    assert.strictEqual(texts[0].indexOf('Windows is blocking Jellyfin, so nothing outside this PC can reach it.'), 0);
+    assert.strictEqual(texts[0].indexOf('Windows Firewall blocks Jellyfin, so nothing outside this PC can reach it.'), 0);
     assert.ok(texts[0].indexOf('jellyfin.exe') !== -1);
     await clickNode(attentionButton(page, 0, 0));
     assert.strictEqual(calls(page, 'POST', 'firewall/remove-blocks').length, 1);

@@ -28,7 +28,17 @@ internal sealed class CampgroundPresence : IHostedService
     {
         // One line a log reader can't miss: a staging build serves certificates no browser trusts.
         var ca = Acme.LetsEncrypt.ForThisBuild;
-        _logger.LogInformation("Trailhead {Version} gets its certificates from Let's Encrypt {Ca}{Note}.", typeof(CampgroundPresence).Assembly.GetName().Version, ca.Name, ca.IsProduction ? string.Empty : " (test certificates)");
+        // Two fixed sentences, not "{Ca}{Note}": Jellyfin's log quotes every string value, so an empty note printed
+        // as "production""" (owner's diagnostics on 0.9.6).
+        var version = typeof(CampgroundPresence).Assembly.GetName().Version?.ToString(3);
+        if (ca.IsProduction)
+        {
+            _logger.LogInformation("Trailhead {Version} gets its certificates from Let's Encrypt.", version);
+        }
+        else
+        {
+            _logger.LogInformation("Trailhead {Version} gets test certificates from Let's Encrypt's staging service. Browsers won't trust them.", version);
+        }
 
         try
         {

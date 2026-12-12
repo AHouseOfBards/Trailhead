@@ -60,7 +60,7 @@ test('a saved name: one finished line each, the status line, and Change domain n
     assert.ok(!shown(page, 'th-step-dynu') && !shown(page, 'th-step-name'));
     assert.ok(shown(page, 'th-done-key') && shown(page, 'th-done-name'));
     assert.strictEqual(text(page, 'th-done-name-text'), 'Domain name: alex.freeddns.org');
-    assert.strictEqual(text(page, 'th-status'), 'Certificate is up to date. Checked at 2026-11-16T10:00:00Z.');
+    assert.strictEqual(text(page, 'th-status'), 'The certificate is up to date. Checked at 2026-11-16T10:00:00Z.');
 
     await page.click('th-change-name');
     assert.ok(shown(page, 'th-step-name'));

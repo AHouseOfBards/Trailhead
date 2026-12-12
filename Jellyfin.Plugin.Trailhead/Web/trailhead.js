@@ -103,7 +103,7 @@ const QUESTION_SECTIONS = Object.freeze({
 // this covers the sentences the script writes. One sentence for every key, so a raw key never reaches the screen.
 // tests/web/page.test.js checks each of these is the same text as en.json.
 export const FALLBACK = Object.freeze({
-    'page.generic': 'Couldn\'t finish that. Try again. If it keeps failing, download the diagnostics from the status page.'
+    'page.generic': 'Couldn\'t finish that. Try again, or download the diagnostics from the status page if it keeps failing.'
 });
 
 const ERROR_CODES = ['dynu_key_invalid', 'dynu_key_rejected', 'dynu_key_missing', 'dynu_unavailable', 'rate_limited',
@@ -956,13 +956,19 @@ export function createController(view, env) {
 
         // The address is shown even before it works, marked as not yet, or people used the domain name above, which
         // has no port (owner's test). Not while another server answers it: that address reaches the other server.
-        const elsewhere = (!!view.fix && view.fix.kind === 'move_port') || status.EndReason === 'port_taken';
-        const addressShown = view.address || (!!status.Address && !elsewhere);
+        // Nor before the router is set up: the outside port isn't decided yet.
+        const noAddressYet = (!!view.fix && view.fix.kind === 'move_port') || status.EndReason === 'port_taken' || status.EndReason === 'router_later';
+        const addressShown = view.address || (!!status.Address && !noAddressYet);
         show('th-address-box', addressShown);
         show('th-address-note', addressShown && !view.address);
         show('th-address-open', view.address);
         show('th-address-qr-show', view.address);
-        if (!view.address) { show('th-address-qr', false); }
+        if (!view.address && ui.addressQr) {
+            // A QR code of an address that stopped working is taken away, and its button starts over.
+            ui.addressQr = false;
+            show('th-address-qr', false);
+            setText('th-address-qr-show', t('statusPage.showQr'));
+        }
         if (addressShown) {
             setText('th-address', status.Address);
             $('th-address-open').setAttribute('href', status.Address);
