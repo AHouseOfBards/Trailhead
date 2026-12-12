@@ -512,17 +512,22 @@ test('a fault in the page says so, not that Jellyfin could not be reached, and t
     assert.deepStrictEqual(reported.map((e) => e.message), ['boom in the page']);
 });
 
-test('status: waiting for the router says so, offers Run checks now, and hides the address', async (t) => {
+test('status: waiting for the router says so, offers Run checks now, and shows the address with its port, marked as not working yet', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('works_at_home', 'router_waiting')),
-        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'router_waiting', EndAt: '2026-12-12T06:02:00Z' })),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'router_waiting', EndAt: '2026-12-12T06:02:00Z', Address: 'https://' + HOST + ':8443', Router: { ExternalPort: 8443, InternalPort: 8443, ServerAddress: '192.168.1.50', Protocol: 'TCP' } })),
         'GET health': s.ok({ Report: { CheckedAt: '2026-12-12T06:02:30Z', Overall: 'ok', Checks: [{ Id: 'outside', State: 'CouldNotTell', Code: 'router_waiting', Facts: { reason: 'timeout' } }] } }),
         'POST health/run': s.ok({})
     }));
     assert.strictEqual(text(page, 'th-end'), en['end.works_at_home']);
     assert.strictEqual(text(page, 'th-end-reason'), en['home.router_waiting']);
     assert.strictEqual(text(page, 'th-end-fix-text'), en['statusPage.runChecks']);
-    assert.ok(!shown(page, 'th-address-box'));
+    // Owner's test: with no address shown, people used the domain name above, which has no port.
+    assert.ok(shown(page, 'th-address-box'));
+    assert.strictEqual(text(page, 'th-address'), 'https://' + HOST + ':8443');
+    assert.ok(shown(page, 'th-address-note'));
+    assert.strictEqual(text(page, 'th-address-note'), en['statusPage.addressNotYet']);
+    assert.ok(!shown(page, 'th-address-open') && !shown(page, 'th-address-qr-show'), 'Open offered for an address that does not work yet');
     assertNoRawText(page);
 
     await page.click('th-end-fix-button');
@@ -701,7 +706,7 @@ test('status: an action that takes a while says it is working, and the words go 
     assert.strictEqual(text(page, 'th-notice'), en['movePort.moved'].replace('{port}', '8443'));
 });
 
-test('status: a health run from before setup ended is not shown, and the details are folded below', async (t) => {
+test('status: a health run from before setup ended is not shown, and the details are always out, never folded', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
         'GET status': s.ok(statusView({ EndAt: '2026-12-12T06:02:00Z', LastHealth: '2026-12-12T05:33:00Z' })),
@@ -713,7 +718,9 @@ test('status: a health run from before setup ended is not shown, and the details
     assert.strictEqual(text(page, 'th-end'), en['end.working']);
     assert.ok(!shown(page, 'th-end-reason') && !shown(page, 'th-end-fix'));
     assert.ok(shown(page, 'th-address-box'));
-    assert.strictEqual(page.el('th-status-details').open, false);
+    assert.ok(shown(page, 'th-status-details'));
+    // Owner's rule: the details are too important and too often wanted to sit in a fold.
+    assert.ok(/<div id="th-status-details"/.test(s.readText(s.HTML_FILE)), 'the details are in a fold');
     assert.strictEqual(text(page, 'th-router-line'), en['statusPage.router'].replace('{external}', '443').replace('{address}', '192.168.1.50').replace('{internal}', '8443'));
     assert.deepStrictEqual(items(page, 'th-problems-list'), []);
 });

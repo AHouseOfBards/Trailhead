@@ -97,6 +97,22 @@ public sealed class EdgeProxyTests : IAsyncLifetime
         Assert.False(seen.Headers.ContainsKey("Proxy-Connection"));
     }
 
+    // Found through the owner's outside check on 0.9.6: after a request with Connection: close, Edge kept the
+    // connection open until a timeout reset it, and the client lost the answer it hadn't read yet. Any client that
+    // closes (HTTP/1.0 ones, scripts, check-host's nodes) got "connection reset".
+    [Fact]
+    public async Task A_request_with_Connection_close_gets_Jellyfins_answer_and_Edge_closes_the_connection()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // Two answers asked for, one sent: the read goes on until the connection closes.
+        var reply = await RawTls.SendAsync(_rig.Port, "GET /echo?close=1 HTTP/1.1\r\nHost: trailhead-test.example.com\r\nConnection: close\r\n\r\n", responses: 2);
+        var took = clock.Elapsed;
+
+        Assert.StartsWith("HTTP/1.1 200", reply, StringComparison.Ordinal);
+        Assert.Contains("\r\n\r\nok", reply, StringComparison.Ordinal);
+        Assert.True(took < TimeSpan.FromSeconds(4), "Edge didn't close the connection: " + took);
+    }
+
     [Fact]
     public async Task Two_requests_on_one_connection_each_lose_only_the_headers_they_named()
     {

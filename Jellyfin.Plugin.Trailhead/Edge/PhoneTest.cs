@@ -55,6 +55,9 @@ internal sealed class PhoneTest
     /// </summary>
     internal const int CheckStatus = 299;
 
+    /// <summary>The words after <see cref="CheckStatus"/> on the status line, which check-host shows as the node's message.</summary>
+    internal const string CheckReason = "Trailhead";
+
     /// <summary>How long a check token is answered: the checker's start, its nodes, and its 30-second poll.</summary>
     internal static readonly TimeSpan CheckLifetime = TimeSpan.FromMinutes(5);
 
@@ -195,7 +198,17 @@ internal sealed class PhoneTest
         if (path.StartsWith(CheckPrefix, StringComparison.Ordinal))
         {
             var check = path[CheckPrefix.Length..];
-            ctx.Response.StatusCode = get && check.Length == 32 && check.All(char.IsAsciiHexDigitLower) && IsCheckToken(check) ? CheckStatus : StatusCodes.Status404NotFound;
+            var live = get && check.Length == 32 && check.All(char.IsAsciiHexDigitLower) && IsCheckToken(check);
+            ctx.Response.StatusCode = live ? CheckStatus : StatusCodes.Status404NotFound;
+            if (live && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseFeature>() is { } response)
+            {
+                // Kestrel has no words for 299, so the status line was "HTTP/1.1 299 " with nothing after it. On the
+                // owner's 0.9.6 server most check-host nodes asked for a live token said "Connection reset by peer",
+                // while the same nodes read Edge's "404 Not Found" for a dead one; the missing words were the only
+                // difference on the wire, and httpbin's "299 Unknown" reads fine on every node.
+                response.ReasonPhrase = CheckReason;
+            }
+
             return;
         }
 

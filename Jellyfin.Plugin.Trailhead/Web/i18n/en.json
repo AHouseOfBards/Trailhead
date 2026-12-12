@@ -339,6 +339,7 @@
 
   "statusPage.heading": "Remote access",
   "statusPage.open": "Open",
+  "statusPage.addressNotYet": "This is your address. It doesn't work from outside yet.",
   "statusPage.showQr": "Show QR code",
   "statusPage.hideQr": "Hide QR code",
   "statusPage.runChecks": "Run checks now",
