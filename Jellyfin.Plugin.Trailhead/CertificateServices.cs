@@ -281,8 +281,8 @@ public sealed class CertificateServices : IDisposable
             if (!TryName(settings.Hostname, out var name))
             {
                 report = new RenewalReport(RenewalState.NotSetUp, string.IsNullOrWhiteSpace(settings.Hostname)
-                    ? "Trailhead has no web address saved yet, so there is no certificate to renew."
-                    : "The saved web address isn't a valid host name, so there is no certificate to renew.");
+                    ? "Trailhead has no domain name saved yet, so there is no certificate to renew."
+                    : "The saved domain name isn't a valid host name, so there is no certificate to renew.");
                 return null;
             }
 

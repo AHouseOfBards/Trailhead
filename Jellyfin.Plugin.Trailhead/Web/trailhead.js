@@ -48,6 +48,7 @@ export const IDS = Object.freeze([
     'th-full-name', 'th-copy', 'th-add-open', 'th-recheck', 'th-panel', 'th-panel-open', 'th-panel-blocked', 'th-panel-link',
     'th-interrupted', 'th-heading-interrupted', 'th-interrupted-text', 'th-continue-setup', 'th-remove-instead',
     'th-step-start', 'th-heading-start', 'th-router-later', 'th-start',
+    'th-count-dynu', 'th-count-name', 'th-count-start', 'th-count-run', 'th-name-intro',
     'th-step-run', 'th-heading-run', 'th-run-list', 'th-run-now', 'th-run-hint', 'th-cert-progress',
     'th-findings', 'th-findings-list',
     'th-public', 'th-allow-public', 'th-public-result', 'th-public-manual', 'th-public-steps', 'th-public-retry',
@@ -667,6 +668,14 @@ export function createController(view, env) {
         show('th-done-key', vm.keyLine);
         show('th-done-name', !!vm.nameLine);
         if (vm.nameLine) { setText('th-done-name-text', t('name.current', { name: vm.nameLine })); }
+
+        // "Step N of 4" belongs to the first setup only. Changing the key or the name later isn't step 1 or 2 of anything.
+        const firstSetup = !state.Hostname;
+        ['dynu', 'name', 'start', 'run'].forEach(function (id, i) {
+            setText('th-count-' + id, t('setup.stepCount', { n: i + 1, total: 4 }));
+        });
+        show('th-count-dynu', firstSetup);
+        show('th-count-name', firstSetup);
 
         show('th-step-dynu', vm.step === 'dynu');
         show('th-reenter', vm.reenter);
