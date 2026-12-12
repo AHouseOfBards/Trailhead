@@ -13,8 +13,8 @@
         "changelog": "Beta. The first release: a free Dynu address, a Let's Encrypt certificate, the router forward and Jellyfin's network settings, set up from one page in the dashboard. Remove puts everything back.",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/AHouseOfBards/Trailhead/releases/download/v0.9.0/trailhead_0.9.0.0.zip",
-        "checksum": "00000000000000000000000000000000",
-        "timestamp": "1970-01-01T00:00:00Z"
+        "checksum": "c54a91ea36f9ce4fc7b83b17fdad6de0",
+        "timestamp": "2026-12-12T03:19:08Z"
       }
     ]
   }
