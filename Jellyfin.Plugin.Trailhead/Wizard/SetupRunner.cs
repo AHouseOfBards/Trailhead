@@ -63,6 +63,9 @@ internal static class NoteKeys
     internal const string Router = "router";
     internal const string Firewall = "firewall";
     internal const string FirewallCommand = "firewall_command";
+
+    /// <summary>The click-by-click steps for the setup rule, as JSON, when neither Trailhead nor the admin prompt could add it.</summary>
+    internal const string FirewallSteps = "firewall_steps";
     internal const string IspPort = "isp_port";
 
     /// <summary>The id of the 10443 forward mapped for a phone-test retry, while that retry is open.</summary>
@@ -138,6 +141,11 @@ internal sealed class RunnerEnvironment
     internal required Func<CancellationToken, Task<RenewalReport>> RenewCertificate { get; init; }
 
     internal required Func<CancellationToken, Task> StartEdge { get; init; }
+
+    /// <summary>Whether Edge is serving after <see cref="StartEdge"/>, and why not. Null: not known (tests that don't care).</summary>
+    internal Func<bool>? EdgeRunning { get; init; }
+
+    internal Func<string?>? EdgeNotRunning { get; init; }
 
     internal required Func<int?> EdgePort { get; init; }
 
@@ -493,6 +501,13 @@ internal sealed class SetupRunner : IDisposable
         {
             // Edge starts with the certificate and still turns outside traffic away: the gate is shut.
             await _env.StartEdge(ct).ConfigureAwait(false);
+            if (!EdgeIsRunning())
+            {
+                // Stopped here, before Jellyfin's settings are written and Jellyfin restarts: going on cost a restart
+                // that cut playback and then three minutes of "checking" that never named the real reason.
+                Stop(StopReasons.NoEdgePort, EdgeReason());
+                return false;
+            }
         }
 
         _env.Progress.MarkDone(SetupStep.Certificate);
@@ -601,6 +616,12 @@ internal sealed class SetupRunner : IDisposable
                 return true;
             }
 
+            if (state is null && !EdgeIsRunning())
+            {
+                Stop(StopReasons.NoEdgePort, EdgeReason());
+                return false;
+            }
+
             reason = state?.Reason ?? reason;
             if (_env.Time.GetUtcNow() >= deadline)
             {
@@ -649,15 +670,7 @@ internal sealed class SetupRunner : IDisposable
         SetNotes(n =>
         {
             n[NoteKeys.Router] = routerNote;
-            n[NoteKeys.Firewall] = firewall.Outcome.ToString();
-            if (firewall.Command is { } command)
-            {
-                n[NoteKeys.FirewallCommand] = command;
-            }
-            else
-            {
-                n.Remove(NoteKeys.FirewallCommand);
-            }
+            NoteFirewall(n, firewall);
         });
 
         // One source of truth: the published URL carries the port the recorded forward says the outside uses.
@@ -668,6 +681,29 @@ internal sealed class SetupRunner : IDisposable
 
         _env.Progress.MarkDone(SetupStep.Router);
         return true;
+    }
+
+    /// <summary>The setup rule's outcome, and the command or steps the page shows when it isn't in.</summary>
+    internal static void NoteFirewall(Dictionary<string, string> n, FirewallResult firewall)
+    {
+        n[NoteKeys.Firewall] = firewall.Outcome.ToString();
+        if (firewall.Command is { } command)
+        {
+            n[NoteKeys.FirewallCommand] = command;
+        }
+        else
+        {
+            n.Remove(NoteKeys.FirewallCommand);
+        }
+
+        if (firewall.Steps is { } steps && firewall.Outcome is not FirewallOutcome.Added and not FirewallOutcome.AlreadyOpen)
+        {
+            n[NoteKeys.FirewallSteps] = System.Text.Json.JsonSerializer.Serialize(steps);
+        }
+        else
+        {
+            n.Remove(NoteKeys.FirewallSteps);
+        }
     }
 
     private async Task<bool> OutsideAsync(CancellationToken ct)
@@ -1035,6 +1071,14 @@ internal sealed class SetupRunner : IDisposable
             _state = RunnerStates.Waiting;
             _question = question;
         }
+    }
+
+    private bool EdgeIsRunning() => _env.EdgeRunning?.Invoke() ?? true;
+
+    private string? EdgeReason()
+    {
+        var reason = _env.EdgeNotRunning?.Invoke();
+        return string.IsNullOrEmpty(reason) ? null : reason;
     }
 
     private void Stop(string reason, string? detail = null)

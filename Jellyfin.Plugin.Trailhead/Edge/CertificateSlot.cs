@@ -56,12 +56,17 @@ internal sealed class CertificateSlot
     /// <summary>Puts a new certificate in place. False when it is the one already served.</summary>
     internal bool Swap(ServingCertificate next)
     {
-        var old = Interlocked.Exchange(ref _current, next);
-        if (old is not null && old.Thumbprint == next.Thumbprint)
+        // The same certificate loaded again (every reload, health repair and setup step does): the one being served
+        // stays, and the new copy, never handed to a handshake, is disposed. Swapping it in dropped the served copy
+        // undisposed, and on Windows each load leaves a private-key file until its handle is finalised.
+        var current = Current;
+        if (current is not null && current.Thumbprint == next.Thumbprint)
         {
+            next.Leaf.Dispose();
             return false;
         }
 
+        var old = Interlocked.Exchange(ref _current, next);
         Volatile.Write(ref _previous, old);
         return true;
     }

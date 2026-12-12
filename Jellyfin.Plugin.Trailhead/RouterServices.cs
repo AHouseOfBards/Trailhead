@@ -31,11 +31,26 @@ internal sealed class RouterOverrides
 
     internal Func<FirewallEnvironment>? Firewall { get; init; }
 
+    /// <summary>The admin prompt. Production uses UAC or pkexec only when <see cref="Runner"/> is also the real one.</summary>
+    internal IElevatedRunner? Elevated { get; init; }
+
+    /// <summary>
+    /// Edge's port, from the one port table (<see cref="Edge.PortTable"/>). Trailhead's forwards and firewall rules
+    /// follow it; nothing else keeps a copy of it to drift.
+    /// </summary>
+    internal Func<int?>? EdgePort { get; init; }
+
+    /// <summary>Windows' firewall rules. Production reads the firewall API only when <see cref="Runner"/> is also the real one.</summary>
+    internal IWindowsRuleSource? Rules { get; init; }
+
     internal TimeSpan? SearchWindow { get; init; }
 
     /// <summary>Jellyfin's own ports. Production reads them live from Jellyfin (<see cref="Settings.JellyfinOwnPorts"/>).</summary>
     internal Func<Settings.JellyfinPortList>? JellyfinPorts { get; init; }
 }
+
+/// <summary>A lease run that also moved Trailhead's forwards and firewall rules after Edge's port.</summary>
+internal sealed record EdgeFollowResult(IReadOnlyList<ForwardReport> Forwards, IReadOnlyList<FirewallResult> Firewall);
 
 /// <summary>The last lease run and when it finished. In memory only.</summary>
 internal sealed record LastLeaseRun(IReadOnlyList<ForwardReport> Forwards, DateTimeOffset At);
@@ -62,7 +77,7 @@ public sealed class RouterServices : IDisposable
     private bool _disposed;
 
     public RouterServices(IApplicationPaths applicationPaths, ILogger<RouterServices> logger, IServiceProvider services)
-        : this(logger, new RouterOverrides { JellyfinPorts = Settings.JellyfinOwnPorts.FromJellyfin(services) }, applicationPaths)
+        : this(logger, new RouterOverrides { JellyfinPorts = Settings.JellyfinOwnPorts.FromJellyfin(services), EdgePort = () => services.GetService(typeof(Edge.PortTable)) is Edge.PortTable table ? table.EdgePort() : null }, applicationPaths)
     {
     }
 
@@ -144,7 +159,9 @@ public sealed class RouterServices : IDisposable
                     _overrides.Runner ?? SystemProcessRunner.Instance,
                     _overrides.Firewall ?? (() => HostFirewall.Detect(Files, View.Interfaces())),
                     Time,
-                    _logger);
+                    _logger,
+                    _overrides.Elevated ?? (_overrides.Runner is null ? SystemElevatedRunner.Instance : NoPrompt.Instance),
+                    _overrides.Rules ?? (_overrides.Runner is null ? ComWindowsRules.Instance : null));
             }
         }
     }
@@ -153,11 +170,70 @@ public sealed class RouterServices : IDisposable
 
     /// <summary>The lease task's work. Never throws except <see cref="OperationCanceledException"/>.</summary>
     internal async Task<IReadOnlyList<ForwardReport>> RenewAsync(CancellationToken ct)
+        => (await FollowAsync(false, ct).ConfigureAwait(false)).Forwards;
+
+    /// <summary>
+    /// The lease run, with Trailhead's forwards and firewall rules moved to Edge's port when Edge had to take another
+    /// one. <paramref name="mayPrompt"/>: the admin pressed Retry, so the admin prompt may appear for the firewall.
+    /// Never throws except <see cref="OperationCanceledException"/>.
+    /// </summary>
+    internal async Task<EdgeFollowResult> FollowAsync(bool mayPrompt, CancellationToken ct)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopping.Token);
-        var reports = await Mapper.RenewAsync(linked.Token).ConfigureAwait(false);
+        var edgePort = ReadEdgePort();
+        var reports = await Mapper.RenewAsync(linked.Token, edgePort).ConfigureAwait(false);
         Volatile.Write(ref _last, new LastLeaseRun(reports, Time.GetUtcNow()));
-        return reports;
+
+        var firewall = new List<FirewallResult>();
+        if (edgePort is { } port)
+        {
+            foreach (var (id, profiles) in new[] { ("edge", FirewallCommands.PrivateProfiles), ("edge-public", FirewallCommands.PublicProfile) })
+            {
+                try
+                {
+                    if (await Firewall.MoveAsync(id, port, mayPrompt, profiles, linked.Token).ConfigureAwait(false) is { } moved)
+                    {
+                        firewall.Add(moved);
+                    }
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    _logger.LogWarning("Trailhead couldn't move its firewall rule to the listener's port ({Error}).", e.GetType().Name);
+                    firewall.Add(new FirewallResult(FirewallOutcome.Failed, FirewallCommands.RuleName(id)));
+                }
+            }
+        }
+
+        return new EdgeFollowResult(reports, firewall);
+    }
+
+    /// <summary>
+    /// The port Edge had to move to, while one of Trailhead's own forwards or firewall rules still names another (or
+    /// is part way through moving). Null when everything follows Edge, or Edge has no port.
+    /// </summary>
+    internal int? EdgeMovedTo()
+    {
+        if (ReadEdgePort() is not { } port)
+        {
+            return null;
+        }
+
+        var forwards = RecordedForwards().Any(f => f.Owner == RouterMapper.TrailheadOwner && f.State != ForwardStates.Closing && (f.InternalPort != port || f.MovedFrom is not null));
+        var rules = Firewall.Recorded.Any(r => r.Id is "edge" or "edge-public" && (r.Port != port || r.MovingTo != 0));
+        return forwards || rules ? port : null;
+    }
+
+    private int? ReadEdgePort()
+    {
+        try
+        {
+            return _overrides.EdgePort?.Invoke();
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Trailhead couldn't read its listener's port ({Error}).", e.GetType().Name);
+            return null;
+        }
     }
 
     public void Dispose()

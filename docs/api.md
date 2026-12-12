@@ -30,6 +30,8 @@ except the one listed again under Anonymous routes.
 | `GET` | `/trailhead/address/qr` | admin | The server's web address as a QR code (`image/svg+xml`). |
 | `POST` | `/trailhead/setup/phone-failed` | admin | "It didn't work from my phone": tries port 10443 once, or releases that try. |
 | `POST` | `/trailhead/firewall/allow-public` | admin | Adds Trailhead's firewall rule for a Windows network marked Public too. |
+| `POST` | `/trailhead/firewall/retry` | admin | Tries setup's firewall rule again, through the admin prompt. |
+| `POST` | `/trailhead/firewall/remove-blocks` | admin | Removes Windows Firewall rules that block Jellyfin. |
 | `POST` | `/trailhead/setup/run` | admin | Starts setup after the name, or continues it. Answers at once with the runner state. |
 | `POST` | `/trailhead/setup/answer` | admin | Answers one of setup's questions: the proxy choice, the Docker home subnet, "leave the router for later", the admin warning seen. |
 | `GET` | `/trailhead/remove` | admin | What Remove would do: the settings it puts back, the router forwards and firewall rules it deletes, the name. |
@@ -42,6 +44,7 @@ except the one listed again under Anonymous routes.
 | `POST` | `/trailhead/ports/revoke` | admin | Closes one plugin's range and drops its approval. |
 | `POST` | `/trailhead/ports/auto` | admin | Turns "Open ports for Campground plugins without asking" on or off (`{"enabled": true}`). |
 | `POST` | `/trailhead/router/close-old` | admin | "Close these": removes the old router forwards of Jellyfin's own ports (the ports it listens on, read from its settings, 8096 and 8920 by default, plus UDP 1900 and 7359) that the check found pointing at this server, on the router the check saw, and no others. |
+| `POST` | `/trailhead/router/follow-edge` | admin | Retry for "Remote access stopped: Trailhead had to move to port N". Trailhead's own router forwards move to the listener's port on the router they were made on (same outside port, recorded first, read back), and its firewall rules follow, through the admin prompt if needed. Answers `{"router": [...], "firewall": null or {"outcome", "steps", "command"}, "movedTo": n or null}`; `movedTo` is null once everything follows the listener. The lease task does the same every ten minutes, without a prompt. |
 | `POST` | `/trailhead/router/close-left` | admin | "Try again" for router forwards still to close: forwards whose release (Remove, a closed plugin range) the router didn't finish. Releases only those, and only on the router each was made on. Answers `{"results": [...], "left": n}`. The lease task also retries them every ten minutes and never renews them. |
 | `POST` | `/trailhead/proxy/trust` | admin | Trust my proxy, after setup chose Keep my proxy: takes `{ Address }`, the address the page showed, and adds it to Known proxies (journalled). Any other address is `proxy_changed`. |
 | `POST` | `/trailhead/restart` | admin | Restarts Jellyfin, for a saved setting that waits for it. |
@@ -163,9 +166,20 @@ a new phone-test link and try again), `released` (the try failed too and is gone
 (the forward wasn't made by Trailhead, so there is nothing to try from here), `map_failed` or `not_now`. While setup
 runs it answers 409 `setup_running`.
 
-`POST /trailhead/firewall/allow-public` answers `{ Outcome, Command }`. `Outcome` is `Added`, `Manual` (`Command` is
-the one line to run as administrator), `Failed` (with `Command`) or `NothingNeeded` (not Windows). The rule allows
-Jellyfin's program on the listener's port only, and Remove deletes it. 409 `not_set_up` before there is a name, `no_listener` before the listener has a port.
+`POST /trailhead/firewall/allow-public` answers `{ Outcome, Command, Steps }`. When Jellyfin isn't running as
+administrator, the call waits while Windows' admin prompt is up on the server. `Outcome` is `Added`, `Declined` (the
+prompt was turned down or timed out), `Manual` (no prompt could appear, for example Jellyfin runs as a service),
+`Failed` or `NothingNeeded` (not Windows). With `Declined`, `Manual` and `Failed`, `Steps` holds what the page needs
+for click-by-click steps: `{ Kind, Add, Name, Ports, Protocol, Program, Profiles }`. `Command` is only set on Linux,
+for server admins. The rule allows Jellyfin's program on the listener's port only, and Remove deletes it. 409
+`not_set_up` before there is a name, `no_listener` before the listener has a port.
+
+`POST /trailhead/firewall/retry` tries setup's own firewall rule again, the same way, and answers the same shape.
+
+`POST /trailhead/firewall/remove-blocks` removes the enabled Windows Firewall rules that block Jellyfin's program on
+the way in (Windows makes them when someone presses Cancel on its first popup for Jellyfin). It answers
+`{ Outcome, Steps }`: `Removed`, `Declined` or `Manual`. Each rule is recorded before it is removed, and Remove puts it
+back. The status page's `FirewallPrompting` is true while an admin prompt is up.
 
 `GET /trailhead/strings/{lang}` answers one flat object of key to text. `lang` is a language tag such as `en` or
 `pt-br`. One that Trailhead has no table for answers in the closest language it has, or English.
@@ -188,6 +202,7 @@ come with `Retry-After`.
 | `save_failed` | 500 | A setting was written and didn't read back the same. |
 | `not_set_up` | 409 | There is no name yet, so there is nothing to test. |
 | `setup_running` | 409 | Setup is running; the route waits for it to stop. |
+| `remove_running` | 409 | Remove is running; `setup/run`, `setup/phone-failed` and a second `remove` wait for it. |
 | `answer_too_late` | 409 | Jellyfin's settings are already written, so this answer can't change them. Remove is the way back. |
 | `proxy_changed` | 409 | The proxy address the check offers isn't the one sent: the page is out of date. |
 | `not_found` | 404 | Trailhead has no undo record for that setting. |

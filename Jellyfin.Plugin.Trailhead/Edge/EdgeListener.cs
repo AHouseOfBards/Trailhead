@@ -46,7 +46,7 @@ internal sealed class EdgeListener : IAsyncDisposable
                 socket.ExclusiveAddressUse = true;
             }
 
-            socket.Bind(new IPEndPoint(address ?? (socket.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any), port));
+            socket.Bind(new IPEndPoint(Network.BindAddresses.Seen(address ?? Network.BindAddresses.Wildcard(socket.AddressFamily)), port));
             return true;
         }
         catch (SocketException)
@@ -97,14 +97,15 @@ internal sealed class EdgeListener : IAsyncDisposable
                 listen.Use(ConnectionNames.Middleware);
             }
 
-            if (address is null)
+            if (address is null && !Network.BindAddresses.LoopbackOnly)
             {
                 // [::] in dual mode, which takes IPv4 too, or 0.0.0.0 when the system has no IPv6.
+                Network.BindAddresses.Seen(IPAddress.IPv6Any);
                 k.ListenAnyIP(port, Tls);
             }
             else
             {
-                k.Listen(address, port, Tls);
+                k.Listen(Network.BindAddresses.Seen(address ?? IPAddress.Loopback), port, Tls);
             }
         });
 

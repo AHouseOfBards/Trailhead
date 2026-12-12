@@ -48,9 +48,9 @@ export const IDS = Object.freeze([
     'th-full-name', 'th-copy', 'th-add-open', 'th-recheck', 'th-panel', 'th-panel-open', 'th-panel-blocked', 'th-panel-link',
     'th-interrupted', 'th-heading-interrupted', 'th-interrupted-text', 'th-continue-setup', 'th-remove-instead',
     'th-step-start', 'th-heading-start', 'th-router-later', 'th-start',
-    'th-step-run', 'th-heading-run', 'th-run-list', 'th-run-now', 'th-cert-progress',
+    'th-step-run', 'th-heading-run', 'th-run-list', 'th-run-now', 'th-run-hint', 'th-cert-progress',
     'th-findings', 'th-findings-list',
-    'th-public', 'th-allow-public', 'th-public-result', 'th-public-manual', 'th-public-command', 'th-public-copy',
+    'th-public', 'th-allow-public', 'th-public-result', 'th-public-manual', 'th-public-steps', 'th-public-retry',
     'th-q-proxy', 'th-heading-proxy', 'th-proxy-signs', 'th-proxy-trust-hint', 'th-proxy-keep', 'th-proxy-trust', 'th-proxy-full',
     'th-q-admin', 'th-heading-admin', 'th-admin-ok',
     'th-q-docker', 'th-heading-docker', 'th-docker-form', 'th-docker-subnet', 'th-docker-save', 'th-docker-skip',
@@ -62,12 +62,13 @@ export const IDS = Object.freeze([
     'th-phone', 'th-heading-phone', 'th-phone-start', 'th-phone-box', 'th-phone-qr', 'th-phone-url', 'th-phone-copy',
     'th-phone-state', 'th-phone-new', 'th-phone-failed',
     'th-attention', 'th-heading-attention', 'th-attention-list', 'th-public-note', 'th-public-note-ok',
-    'th-drift', 'th-drift-list', 'th-restart-box', 'th-restart-now', 'th-journal', 'th-journal-ack',
-    'th-router', 'th-router-text', 'th-router-values', 'th-router-copy',
-    'th-guide', 'th-guide-matched', 'th-guide-pick', 'th-guide-steps', 'th-guide-fields', 'th-guide-note', 'th-guide-source-box', 'th-guide-source',
+    'th-drift', 'th-drift-list', 'th-restart-box', 'th-restart-line', 'th-restart-now', 'th-journal', 'th-journal-ack',
+    'th-router', 'th-router-text', 'th-router-values', 'th-router-reservation', 'th-router-copy',
+    'th-guide', 'th-guide-matched', 'th-guide-pick', 'th-guide-steps','th-guide-note', 'th-guide-source-box', 'th-guide-source',
     'th-ports', 'th-ports-list', 'th-ports-none', 'th-ports-auto', 'th-check-outside', 'th-check-update',
     'th-diagnostics', 'th-diagnostics-addresses', 'th-diagnostics-download',
-    'th-docker', 'th-docker-ports', 'th-docker-copy', 'th-firewall', 'th-firewall-command', 'th-firewall-copy',
+    'th-docker', 'th-docker-ports', 'th-docker-copy', 'th-firewall', 'th-firewall-text', 'th-firewall-steps', 'th-firewall-admin',
+    'th-firewall-command', 'th-firewall-copy', 'th-firewall-retry',
     'th-remove-open',
     'th-remove', 'th-heading-remove', 'th-remove-list', 'th-remove-settings-box', 'th-remove-settings', 'th-remove-cert-box',
     'th-remove-cert', 'th-remove-name', 'th-remove-restart', 'th-remove-go', 'th-remove-cancel', 'th-remove-result'
@@ -100,7 +101,7 @@ export const FALLBACK = Object.freeze({
 });
 
 const ERROR_CODES = ['dynu_key_invalid', 'dynu_key_rejected', 'dynu_key_missing', 'dynu_unavailable', 'rate_limited',
-    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'answer_too_late', 'proxy_changed', 'not_found', 'no_test_link', 'no_listener', 'internal'];
+    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'remove_running', 'answer_too_late', 'proxy_changed', 'not_found', 'no_test_link', 'no_listener', 'internal'];
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -354,9 +355,26 @@ export function findingsFor(check) {
 export function ageFor(seconds) {
     if (seconds === null || seconds === undefined || seconds < 0) { return { key: 'statusPage.never', args: {} }; }
     if (seconds < 60) { return { key: 'statusPage.checkedJustNow', args: {} }; }
-    if (seconds < 3600) { return { key: 'statusPage.checkedMinutes', args: { count: Math.floor(seconds / 60) } }; }
-    if (seconds < 86400) { return { key: 'statusPage.checkedHours', args: { count: Math.floor(seconds / 3600) } }; }
-    return { key: 'statusPage.checkedDays', args: { count: Math.floor(seconds / 86400) } };
+    // One of each has its own sentence: "1 days ago" read as broken.
+    const unit = seconds < 3600 ? [60, 'statusPage.checkedMinute', 'statusPage.checkedMinutes']
+        : (seconds < 86400 ? [3600, 'statusPage.checkedHour', 'statusPage.checkedHours'] : [86400, 'statusPage.checkedDay', 'statusPage.checkedDays']);
+    const count = Math.floor(seconds / unit[0]);
+    return { key: count === 1 ? unit[1] : unit[2], args: { count: count } };
+}
+
+/**
+ * The click-by-click steps for a firewall rule the admin prompt couldn't add: a list of [key, args]. Windows gets
+ * steps only; nobody is asked to paste a command there.
+ */
+export function firewallSteps(steps) {
+    if (!steps || !steps.Kind) { return []; }
+    const kind = steps.Kind === 'windows' && steps.Add === false ? 'windowsDelete' : steps.Kind;
+    const counts = { windows: 8, windowsDelete: 2, 'windows-blocks': 3, 'windows-blocks-restore': 1, ufw: 2, firewalld: 2 };
+    const n = counts[kind] || 0;
+    const args = { name: steps.Name || '', ports: steps.Ports || '', protocol: steps.Protocol || '', program: steps.Program || '', profiles: steps.Profiles || '' };
+    const lines = [];
+    for (let i = 1; i <= n; i++) { lines.push(['firewall.steps.' + kind + '.' + i, args]); }
+    return lines;
 }
 
 /** The phone test's status by name, whether the server sent the enum as a name or a number. */
@@ -464,7 +482,7 @@ export function createController(view, env) {
     const win = env.win;
     const doc = env.doc;
     const apiClient = env.apiClient;
-    const formatTime = env.formatTime || function (iso) { return new Date(iso).toLocaleString(); };
+    const formatTime = env.formatTime || function (iso) { return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
 
     const ui = {
         changingKey: false,
@@ -496,7 +514,22 @@ export function createController(view, env) {
     let language = 'en';
     let shown = false;
 
-    const $ = function (id) { return view.querySelector('#' + id); };
+    // The two message lines and the public-network box are moved next to the button that caused them. A list that is
+    // rebuilt takes them with it, and then a lookup by id finds nothing: every later action threw, and a success
+    // showed "Couldn't reach Jellyfin". So they are held here, and homeMessages() puts them back before a rebuild.
+    const kept = {};
+    ['th-notice', 'th-error', 'th-public'].forEach(function (id) { kept[id] = view.querySelector('#' + id); });
+    const keptHome = { 'th-notice': 'th-done-name', 'th-error': 'th-notice', 'th-public': 'th-findings' };
+
+    const $ = function (id) { return kept[id] || view.querySelector('#' + id); };
+
+    function homeMessages() {
+        ['th-notice', 'th-error', 'th-public'].forEach(function (id) {
+            const node = kept[id];
+            const home = $(keptHome[id]);
+            if (node && home && home.insertAdjacentElement && node.previousElementSibling !== home) { home.insertAdjacentElement('afterend', node); }
+        });
+    }
 
     // ------------------------------------------------------------ text
 
@@ -551,6 +584,34 @@ export function createController(view, env) {
         const key = errorKey(err && err.code, err && err.status);
         const el = setText('th-error', t(key));
         el.hidden = false;
+        place(el);
+    }
+
+    // A button that is still on screen. offsetParent is null for one inside a hidden box.
+    function onScreen(node) {
+        return !!node && node.isConnected !== false && !node.hidden && node.offsetParent !== null;
+    }
+
+    function within(node, ancestor) {
+        for (let n = node; n; n = n.parentNode) {
+            if (n === ancestor) { return true; }
+        }
+        return false;
+    }
+
+    // A message goes under the row of the button that caused it, not at the top of the page out of sight. When that
+    // button was rebuilt away (Trust, Close these), it goes where the item was: at the top of "Needs attention".
+    function place(node) {
+        const anchor = ui.anchor;
+        if (within(anchor, node)) {
+            // The button is inside the box being placed (Try again in the public-network box): it is already there.
+        } else if (onScreen(anchor) && anchor.parentNode) {
+            const row = anchor.parentNode.className && String(anchor.parentNode.className).indexOf('th-row') !== -1 ? anchor.parentNode : anchor;
+            if (row.insertAdjacentElement) { row.insertAdjacentElement('afterend', node); }
+        } else if (ui.fromAttention && onScreen($('th-attention')) && $('th-heading-attention').insertAdjacentElement) {
+            $('th-heading-attention').insertAdjacentElement('afterend', node);
+        }
+        if (node.scrollIntoView) { node.scrollIntoView({ block: 'nearest' }); }
     }
 
     function clearMessages() {
@@ -558,9 +619,16 @@ export function createController(view, env) {
         show('th-notice', false);
     }
 
-    function notice(text) {
-        const el = setText('th-notice', text);
-        el.hidden = !text;
+    // The steps, when there are any, go under the sentence as a numbered list.
+    function notice(text, steps) {
+        const node = setText('th-notice', text);
+        node.hidden = !text;
+        if (text && steps && steps.length) {
+            const ol = el('ol', undefined, 'th-steps');
+            steps.forEach(function (line) { ol.appendChild(el('li', line)); });
+            node.appendChild(ol);
+        }
+        if (text) { place(node); }
     }
 
     // ------------------------------------------------------------ drawing
@@ -593,7 +661,8 @@ export function createController(view, env) {
         const status = statusFor(state, formatTime);
         const statusEl = setText('th-status', t(status.key, status.args));
         statusEl.className = 'th-status th-' + status.tone;
-        statusEl.hidden = false;
+        // After setup the status page has its own lines; a green "Certificate issued" above a red problem misled.
+        statusEl.hidden = ['dynu', 'name', 'start'].indexOf(currentPhase()) === -1;
 
         show('th-done-key', vm.keyLine);
         show('th-done-name', !!vm.nameLine);
@@ -621,6 +690,7 @@ export function createController(view, env) {
 
     function fillList(id, lines) {
         const list = $(id);
+        homeMessages();
         list.textContent = '';
         lines.forEach(function (line) { list.appendChild(typeof line === 'string' ? el('li', line) : line); });
         return lines.length;
@@ -682,6 +752,12 @@ export function createController(view, env) {
             return el('li', t(key, { step: name }), s.mark === 'now' ? 'th-status' : (s.mark === 'next' ? 'th-muted' : ''));
         }));
         setText('th-run-now', r.Step ? tOr('setup.step.' + r.Step, 'page.generic') : '');
+        // The router step also adds the firewall rule, which may need the admin prompt on the server. Only a Windows
+        // server reports a network profile, so only there does the sentence name Windows.
+        const hint = $('th-run-hint');
+        const windows = !!state.Check && String(state.Check.WindowsProfile || 'Unknown') !== 'Unknown';
+        hint.textContent = r.Step === 'Router' ? t(windows ? 'setup.routerPrompt' : 'setup.routerPromptOther') : '';
+        hint.hidden = !hint.textContent;
         const c = r.Certificate;
         const progress = $('th-cert-progress');
         if (c && r.Step === 'Certificate') {
@@ -808,7 +884,7 @@ export function createController(view, env) {
         if (status.Router && !docker) {
             const key = routerKey(status.RouterOutcome);
             setText('th-router-text', key && has(key) ? t(key, { port: status.Router.ExternalPort }) : t('router.manual'));
-            fillList('th-router-values', routerLines(status.Router).map(function (l) { return t(l.key, l.args); }));
+            drawRouterValues();
             // Folded when the router took the forward; open when the admin has to add it.
             if (!ui.routerFoldSet) {
                 $('th-router').open = !(status.RouterOutcome === 'Mapped' || status.RouterOutcome === 'MappedWithLease' || status.RouterOutcome === 'AlreadyForwarded');
@@ -818,20 +894,62 @@ export function createController(view, env) {
         }
         show('th-docker', docker);
         if (docker) { setText('th-docker-ports', status.DockerPorts); }
-        show('th-firewall', !!status.FirewallCommand);
-        if (status.FirewallCommand) { setText('th-firewall-command', status.FirewallCommand); }
+        renderFirewall(status.FirewallOutcome, status.FirewallSteps, status.FirewallCommand);
 
         $('th-check-outside').checked = status.OutsideCheckAllowed !== false;
         $('th-check-update').checked = status.UpdateCheckAllowed !== false;
         renderPorts();
     }
 
+    // Setup's firewall rule when neither Trailhead nor the admin prompt could add it: why, the steps, Try again, and
+    // on Linux the exact command folded away for server admins.
+    function renderFirewall(outcome, steps, command) {
+        const wanted = (outcome === 'Manual' || outcome === 'Declined' || outcome === 'Failed') && !!(steps || command);
+        show('th-firewall', wanted);
+        if (!wanted) { return; }
+        setText('th-firewall-text', t('firewall.' + outcome));
+        const list = $('th-firewall-steps');
+        homeMessages();
+        list.textContent = '';
+        firewallSteps(steps).forEach(function (s) { list.appendChild(el('li', stepLine(s))); });
+        show('th-firewall-admin', !!command);
+        if (command) { setText('th-firewall-command', command); }
+    }
+
+    // A silent rule answers at once; a prompt waits for someone at the server. Only then is it worth saying.
+    function promptHint() {
+        const timer = win.setTimeout(function () { notice(t('firewall.prompt')); }, 800);
+        return function () { win.clearTimeout(timer); show('th-notice', false); };
+    }
+
+    function retryFirewall() {
+        return act(function () {
+            const done = promptHint();
+            return call('POST', 'firewall/retry').then(function (res) {
+                done();
+                const outcome = (res && res.Outcome) || '';
+                if (status) {
+                    status.FirewallOutcome = outcome;
+                    status.FirewallSteps = res && res.Steps;
+                    status.FirewallCommand = res && res.Command;
+                }
+                renderFirewall(outcome, res && res.Steps, res && res.Command);
+                notice(outcome === 'Added' || outcome === 'AlreadyOpen' ? t('firewall.Added') : '');
+            }, function (err) { done(); return Promise.reject(err); });
+        });
+    }
+
     function button(text, onClick, primary) {
-        const b = el('button', undefined, 'raised emby-button' + (primary ? ' button-submit' : ''));
+        // Created with is: so Jellyfin upgrades it; setting the attribute afterwards never does.
+        const b = doc.createElement('button', { is: 'emby-button' });
+        b.className = 'raised emby-button' + (primary ? ' button-submit' : '');
         b.setAttribute('type', 'button');
         b.setAttribute('is', 'emby-button');
         b.appendChild(el('span', text));
-        b.addEventListener('click', onClick);
+        b.addEventListener('click', function (e) {
+            ui.clicked = b;
+            return onClick(e);
+        });
         return b;
     }
 
@@ -839,6 +957,7 @@ export function createController(view, env) {
     function renderAttention() {
         const items = ((status && status.Attention) || []).filter(function (i) { return has(attentionLine(i).key) || has('attention.' + i.Id); });
         const list = $('th-attention-list');
+        homeMessages();
         list.textContent = '';
         items.forEach(function (item) {
             const line = attentionLine(item);
@@ -870,13 +989,22 @@ export function createController(view, env) {
         $('th-ports-auto').checked = !!ports.AutoApprove;
         const grants = ports.Grants || [];
         const list = $('th-ports-list');
+        homeMessages();
         list.textContent = '';
         grants.forEach(function (g) {
             const line = grantLine(g);
             const li = el('li');
-            li.appendChild(el('span', t(line.key, Object.assign({ reach: t(line.reachKey) }, line.args)) + ' ' + t(line.stateKey) + ' '));
-            li.appendChild(button(t('ports.' + line.action), function () { portAction(line.action, g.Key); }, line.action === 'approve'));
+            li.appendChild(el('p', t(line.key, Object.assign({ reach: t(line.reachKey) }, line.args)) + ' ' + t(line.stateKey)));
+            if (g.Steps) {
+                const ol = el('ol', undefined, 'th-steps');
+                firewallSteps(g.Steps).forEach(function (s) { ol.appendChild(el('li', t(s[0], s[1]))); });
+                li.appendChild(ol);
+            }
+            // Only Linux sends the command, and only for server admins.
             if (g.Command) { li.appendChild(el('pre', g.Command, 'th-code')); }
+            const row = el('div', undefined, 'th-row');
+            row.appendChild(button(t('ports.' + line.action), function () { portAction(line.action, g.Key); }, line.action === 'approve'));
+            li.appendChild(row);
             list.appendChild(li);
         });
         show('th-ports-none', grants.length === 0);
@@ -903,10 +1031,29 @@ export function createController(view, env) {
         drawGuide();
     }
 
+    // The one list of the forward's values. The guide's own field list repeated all of it but the service name, so
+    // that name is added here and the guide refers to this list.
+    function routerValueLines() {
+        const lines = routerLines(status && status.Router).map(function (l) { return t(l.key, l.args); });
+        const guide = ui.guide && ui.guide.Guide;
+        ((guide && guide.Fields) || []).filter(function (f) { return f.Key === 'service' && has('guide.field.service'); }).forEach(function (f) {
+            lines.push(t('guide.field.service') + ': ' + f.Value);
+        });
+        return lines;
+    }
+
+    function drawRouterValues() {
+        fillList('th-router-values', routerValueLines());
+    }
+
     function drawGuide() {
         const res = ui.guide;
         const guide = res && res.Guide;
         show('th-guide', !!guide);
+        drawRouterValues();
+        // The guide's steps already say to reserve the address. Said twice, it read as two jobs.
+        const reserved = !!guide && (guide.Steps || []).some(function (s) { return (s.Key === 'reserve' || s.Key === 'reserveGeneric') && has('guide.step.' + s.Key); });
+        show('th-router-reservation', !reserved);
         if (!guide) { return; }
         const select = $('th-guide-pick');
         const choices = res.Choices || [];
@@ -930,7 +1077,6 @@ export function createController(view, env) {
         matched.hidden = !(res.Matched && !guide.IsGeneric && !ui.guidePick);
         matched.textContent = matched.hidden ? '' : t('guide.matched', { name: guide.Name });
         fillList('th-guide-steps', (guide.Steps || []).filter(function (s) { return has('guide.step.' + s.Key); }).map(function (s) { return t('guide.step.' + s.Key, s.Values || {}); }));
-        fillList('th-guide-fields', (guide.Fields || []).filter(function (f) { return has('guide.field.' + f.Key); }).map(function (f) { return t('guide.field.' + f.Key) + ': ' + f.Value; }));
         const note = $('th-guide-note');
         note.hidden = !guide.Note;
         note.textContent = guide.Note || '';
@@ -950,33 +1096,73 @@ export function createController(view, env) {
 
     function renderDrift() {
         const items = ((status && status.Drift) || []).filter(function (d) { return d.State === 'Changed' || d.State === 'SavedNotInEffect'; });
+        const changed = items.filter(function (d) { return d.State === 'Changed'; });
+        const waiting = items.filter(function (d) { return d.State === 'SavedNotInEffect'; });
         const list = $('th-drift-list');
+        homeMessages();
         list.textContent = '';
-        items.forEach(function (d) {
+        changed.forEach(function (d) {
             const li = el('li');
             const setting = tOr(settingKey(d.Key), 'setting.other');
-            li.appendChild(el('span', t('drift.' + d.State, { setting: setting }) + ' '));
-            if (d.State === 'Changed') {
-                const b = el('button', t('drift.putBack'), 'raised emby-button');
-                b.setAttribute('type', 'button');
-                b.setAttribute('is', 'emby-button');
-                b.addEventListener('click', function () { putBack(d.Key, setting); });
-                li.appendChild(b);
-            }
+            li.appendChild(el('p', t('drift.Changed', { setting: setting })));
+            const row = el('div', undefined, 'th-row');
+            row.appendChild(button(t('drift.putBack'), function () { putBack(d.Key, setting); }));
+            li.appendChild(row);
             list.appendChild(li);
         });
-        // A saved setting waiting for a restart: a button, never a restart on its own.
-        show('th-restart-box', items.some(function (d) { return d.State === 'SavedNotInEffect'; }));
+        // Settings waiting for a restart get one line and one button, never a restart on its own. A per-setting line
+        // above the general one said the same thing twice.
+        const line = waiting.length === 1
+            ? t('drift.SavedNotInEffect', { setting: tOr(settingKey(waiting[0].Key), 'setting.other') })
+            : t('restart.needed');
+        setText('th-restart-line', line);
+        show('th-restart-box', waiting.length > 0);
         show('th-drift', items.length > 0);
     }
 
     // ------------------------------------------------------------ the wizard's calls
 
-    function act(work) {
-        if (ui.acting) { return Promise.resolve(); }
+    function act(work, onRefused) {
+        if (ui.acting) {
+            if (onRefused) { onRefused(); }
+            return Promise.resolve();
+        }
         ui.acting = true;
+        const btn = ui.clicked || null;
+        ui.clicked = null;
+        ui.anchor = btn;
+        ui.fromAttention = within(btn, $('th-attention-list'));
         clearMessages();
-        return Promise.resolve().then(work).catch(function (err) { fail(err); }).then(function () { ui.acting = false; });
+        if (btn) {
+            btn.disabled = true;
+            btn.setAttribute('aria-busy', 'true');
+        }
+        return Promise.resolve().then(work).catch(function (err) {
+            fail(err);
+            if (onRefused) { onRefused(); }
+        }).then(function () {
+            ui.acting = false;
+            if (btn) {
+                btn.disabled = false;
+                if (btn.removeAttribute) { btn.removeAttribute('aria-busy'); }
+            }
+            keepFocus(btn);
+        });
+    }
+
+    // Disabling the button for the call dropped keyboard focus on the page body, and a rebuilt list or a button that
+    // hid itself leaves it there. The button gets it back when it is still on screen. Otherwise it goes to the
+    // message, or else to the heading of the box the button was in. Focus the person moved elsewhere is left alone.
+    function keepFocus(btn) {
+        const active = doc.activeElement;
+        if (!btn || (active && active !== doc.body && active !== btn)) { return; }
+        if (onScreen(btn)) {
+            if (btn.focus) { btn.focus(); }
+            return;
+        }
+        const message = !$('th-error').hidden ? $('th-error') : (!$('th-notice').hidden ? $('th-notice') : null);
+        const target = message || (!$('th-attention').hidden ? $('th-heading-attention') : $('th-heading-status'));
+        if (target && target.focus) { target.focus(); }
     }
 
     function answer(body) {
@@ -1095,8 +1281,16 @@ export function createController(view, env) {
 
     function runChecks() {
         return act(function () {
+            const before = $('th-checked').textContent;
             setText('th-checked', t('statusPage.checking'));
-            return call('POST', 'health/run').then(reloadStatus);
+            // On a failure "Checking" would stay beside the error.
+            // The status reload reports its own failure and leaves no status, so that case is caught here too.
+            return call('POST', 'health/run').then(reloadStatus).then(function () {
+                if (!status) { setText('th-checked', before); }
+            }, function (err) {
+                setText('th-checked', before);
+                return Promise.reject(err);
+            });
         });
     }
 
@@ -1108,9 +1302,36 @@ export function createController(view, env) {
         });
     }
 
+    function stepLine(s) {
+        const args = Object.assign({}, s[1]);
+        if (args.profiles !== undefined) { args.profiles = tOr('firewall.profiles.' + args.profiles, 'page.generic'); }
+        return t(s[0], args);
+    }
+
+    // The prompt on the server was declined or couldn't be shown: say what the steps do, then list them. The steps
+    // delete rules when Add is false, so "add the firewall rule" would send the admin the wrong way.
+    function manualNotice(outcome, steps) {
+        const declined = outcome === 'Declined';
+        const removing = !!steps && steps.Add === false;
+        const key = removing ? (declined ? 'attention.blocksDeclined' : 'attention.blocksManual') : 'firewall.' + (declined ? 'Declined' : 'Manual');
+        notice(t(key), firewallSteps(steps).map(stepLine));
+    }
+
     function fix(kind, item) {
         if (kind === 'allow_public') { return allowPublic(); }
         return act(function () {
+            if (kind === 'remove_blocks') {
+                const done = promptHint();
+                return call('POST', 'firewall/remove-blocks').then(function (res) {
+                    done();
+                    const outcome = (res && res.Outcome) || '';
+                    if (outcome === 'Removed') {
+                        return reloadStatus().then(function () { notice(t('attention.blocksRemoved')); });
+                    }
+                    manualNotice(outcome, res && res.Steps);
+                    return undefined;
+                }, function (err) { done(); return Promise.reject(err); });
+            }
             if (kind === 'trust_proxy') {
                 const address = (item && item.Values && item.Values.address) || '';
                 return call('POST', 'proxy/trust', { Address: address }).then(function () {
@@ -1124,6 +1345,17 @@ export function createController(view, env) {
                     const path = (ui.guide && ui.guide.Guide && ui.guide.Guide.Path) || t('guide.other');
                     return reloadStatus().then(function () { notice(failed ? t('attention.closeFailed', { path: path }) : t('attention.closed')); });
                 });
+            }
+            if (kind === 'follow_edge') {
+                const waited = promptHint();
+                return call('POST', 'router/follow-edge').then(function (res) {
+                    waited();
+                    const fw = res && res.Firewall;
+                    if (fw) {
+                        return reloadStatus().then(function () { manualNotice(fw.Outcome, fw.Steps); });
+                    }
+                    return reloadStatus().then(function () { notice(t(res && res.MovedTo ? 'attention.edgeNotFollowed' : 'attention.edgeFollowed')); });
+                }, function (err) { waited(); return Promise.reject(err); });
             }
             if (kind === 'close_left_forwards') {
                 return call('POST', 'router/close-left').then(function (res) {
@@ -1145,29 +1377,35 @@ export function createController(view, env) {
     function portAction(action, key) {
         return act(function () {
             return call('POST', 'ports/' + action, { Key: key }).then(function (res) {
+                ui.ports = action === 'approve' ? (res && res.Ports) || ui.ports : res || ui.ports;
+                renderPorts();
                 if (action === 'approve' && res && res.Refused) {
                     notice(t('ports.refused', { reason: tOr('ports.status.' + res.Refused, 'page.generic') }));
                 }
-                ui.ports = action === 'approve' ? (res && res.Ports) || ui.ports : res || ui.ports;
-                renderPorts();
             });
         });
     }
 
     function setAutoApprove() {
         const on = !!$('th-ports-auto').checked;
+        // Not saved (another call was running, or this one failed): the box goes back to what the server has.
+        const undo = function () { $('th-ports-auto').checked = !on; };
         return act(function () {
             return call('POST', 'ports/auto', { Enabled: on }).then(function (res) {
                 ui.ports = res || ui.ports;
                 renderPorts();
             });
-        });
+        }, undo);
     }
 
     function setChecks() {
+        const undo = function () {
+            $('th-check-outside').checked = !status || status.OutsideCheckAllowed !== false;
+            $('th-check-update').checked = !status || status.UpdateCheckAllowed !== false;
+        };
         return act(function () {
             return call('POST', 'settings/checks', { OutsideCheckAllowed: !!$('th-check-outside').checked, UpdateCheckAllowed: !!$('th-check-update').checked }).then(reloadStatus);
-        });
+        }, undo);
     }
 
     function publicNoteSeen() {
@@ -1211,22 +1449,32 @@ export function createController(view, env) {
 
     function allowPublic() {
         return act(function () {
+            const done = promptHint();
             return call('POST', 'firewall/allow-public').then(function (res) {
+                done();
                 const outcome = (res && res.Outcome) || '';
                 const result = $('th-public-result');
-                const manual = (outcome === 'Manual' || outcome === 'Failed') && res.Command;
-                show('th-public-manual', !!manual);
-                if (manual) { setText('th-public-command', res.Command); }
-                result.textContent = outcome === 'Added' ? t('public.added') : (outcome === 'Failed' ? t('public.failed') : (outcome === 'NothingNeeded' ? t('public.nothing') : ''));
+                const manual = (outcome === 'Manual' || outcome === 'Declined' || outcome === 'Failed') && !!res.Steps;
+                show('th-public-manual', manual);
+                const list = $('th-public-steps');
+                list.textContent = '';
+                if (manual) {
+                    firewallSteps(res.Steps).forEach(function (s) { list.appendChild(el('li', stepLine(s))); });
+                }
+                result.textContent = outcome === 'Added' ? t('public.added') : (outcome === 'NothingNeeded' ? t('public.nothing') : (manual ? t('firewall.' + outcome) : ''));
                 result.hidden = !result.textContent;
-                // On the status page the box is only there for a command; any other answer goes in the notice line.
+                // On the status page the box is only there for steps; any other answer goes in the notice line.
                 if (currentPhase() === 'status' && !manual && outcome !== 'Added' && result.textContent) { notice(result.textContent); }
-                if (currentPhase() === 'status') { renderPublic('status'); }
+                if (currentPhase() === 'status') {
+                    renderPublic('status');
+                    // The steps go inside the attention item whose button asked for them, not above "Remote access".
+                    if (manual) { place($('th-public')); }
+                }
                 if (outcome === 'Added' && currentPhase() === 'status') {
                     return reloadStatus().then(function () { notice(t('public.added')); });
                 }
                 return undefined;
-            });
+            }, function (err) { done(); return Promise.reject(err); });
         });
     }
 
@@ -1382,7 +1630,7 @@ export function createController(view, env) {
         holder.textContent = '';
         (plan.Settings || []).forEach(function (s) {
             const label = el('label');
-            const box = el('input');
+            const box = doc.createElement('input', { is: 'emby-checkbox' });
             box.setAttribute('type', 'checkbox');
             box.setAttribute('is', 'emby-checkbox');
             box.setAttribute('data-id', s.Id);
@@ -1606,7 +1854,7 @@ export function createController(view, env) {
         const holder = $('th-alt-buttons');
         holder.textContent = '';
         (res.Alternatives || []).slice(0, MAX_ALTERNATIVES).forEach(function (full) {
-            const b = doc.createElement('button');
+            const b = doc.createElement('button', { is: 'emby-button' });
             b.setAttribute('type', 'button');
             b.setAttribute('is', 'emby-button');
             b.className = 'raised emby-button';
@@ -1692,8 +1940,13 @@ export function createController(view, env) {
 
     // ------------------------------------------------------------ wiring
 
+    // The button pressed is remembered for act(): it is disabled while its call runs, and its message goes under it.
     function on(id, name, fn) {
-        $(id).addEventListener(name, fn);
+        const node = $(id);
+        node.addEventListener(name, function (e) {
+            ui.clicked = name === 'click' ? node : null;
+            return fn(e);
+        });
     }
 
     on('th-dynu-create', 'click', function () { openDynu(DYNU.signUp, 'th-dynu-blocked', 'th-dynu-link'); });
@@ -1722,7 +1975,10 @@ export function createController(view, env) {
     // Copy for the status page's values. A browser that won't let the page write the clipboard leaves the text on
     // screen to copy by hand.
     function copyText(text, buttonId) {
-        const done = function () { setText(buttonId, t('page.copied')); };
+        const done = function () {
+            setText(buttonId, t('page.copied'));
+            win.setTimeout(function () { setText(buttonId, t('page.copy')); }, 2000);
+        };
         try {
             if (win.navigator && win.navigator.clipboard && win.navigator.clipboard.writeText) {
                 return win.navigator.clipboard.writeText(text).then(done, function () { return undefined; });
@@ -1734,7 +1990,7 @@ export function createController(view, env) {
     }
 
     function routerCopyText() {
-        const lines = [t('router.values')].concat(routerLines(status && status.Router).map(function (l) { return t(l.key, l.args); }));
+        const lines = [t('router.values')].concat(routerValueLines());
         lines.push(t('router.reservation'));
         return lines.join('\n');
     }
@@ -1771,7 +2027,8 @@ export function createController(view, env) {
     on('th-run-checks', 'click', runChecks);
     on('th-journal-ack', 'click', acknowledgeJournal);
     on('th-allow-public', 'click', allowPublic);
-    on('th-public-copy', 'click', function () { copyText($('th-public-command').textContent, 'th-public-copy'); });
+    on('th-public-retry', 'click', allowPublic);
+    on('th-firewall-retry', 'click', retryFirewall);
     on('th-address-copy', 'click', function () { copyText((status && status.Address) || '', 'th-address-copy'); });
     on('th-address-qr-show', 'click', showAddressQr);
     on('th-router-copy', 'click', function () { copyText(routerCopyText(), 'th-router-copy'); });

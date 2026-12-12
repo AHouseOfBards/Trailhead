@@ -190,7 +190,10 @@ test('findingsFor, ageFor, phoneStatus, phoneRetryKey, routerKey, runSteps, live
     assert.strictEqual(mod.ageFor(null).key, 'statusPage.never');
     assert.strictEqual(mod.ageFor(59).key, 'statusPage.checkedJustNow');
     assert.deepStrictEqual(mod.ageFor(3599), { key: 'statusPage.checkedMinutes', args: { count: 59 } });
-    assert.deepStrictEqual(mod.ageFor(3600), { key: 'statusPage.checkedHours', args: { count: 1 } });
+    assert.deepStrictEqual(mod.ageFor(3600), { key: 'statusPage.checkedHour', args: { count: 1 } });
+    assert.deepStrictEqual(mod.ageFor(7200), { key: 'statusPage.checkedHours', args: { count: 2 } });
+    assert.deepStrictEqual(mod.ageFor(60), { key: 'statusPage.checkedMinute', args: { count: 1 } });
+    assert.deepStrictEqual(mod.ageFor(86400), { key: 'statusPage.checkedDay', args: { count: 1 } });
     assert.deepStrictEqual(mod.ageFor(200000), { key: 'statusPage.checkedDays', args: { count: 2 } });
 
     assert.strictEqual(mod.phoneStatus(3), 'Passed');
