@@ -282,7 +282,7 @@
   "statusPage.certificate": "The certificate runs out on {date}. Trailhead renews it before then.",
   "statusPage.noCertificate": "No certificate yet.",
   "statusPage.finishRouter": "Set up the router now",
-  "statusPage.public": "Your name is public: every certificate is listed in public logs, and scanners find new names within minutes.",
+  "statusPage.public": "Your web address is public: every certificate is listed in public logs, and scanners find new addresses within minutes.",
 
   "phone.heading": "Test from your phone",
   "phone.how": "Turn Wi-Fi off on your phone, then scan this code or open the link. The page here shows the result.",
