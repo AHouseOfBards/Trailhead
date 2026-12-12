@@ -30,6 +30,9 @@ internal sealed class StatusInputs
     /// <summary>What the "Needs attention" box needs besides setup's record. Null: only setup's own items.</summary>
     internal Func<AttentionFacts>? Attention { get; init; }
 
+    /// <summary>An admin prompt for a firewall rule is up on the server's screen right now.</summary>
+    internal Func<bool>? FirewallPrompting { get; init; }
+
     internal TimeProvider Time { get; init; } = TimeProvider.System;
 }
 
@@ -60,7 +63,9 @@ internal sealed record StatusView(
     bool ShowPublicNote = false,
     Health.UpdateStatus? Update = null,
     bool OutsideCheckAllowed = true,
-    bool UpdateCheckAllowed = true)
+    bool UpdateCheckAllowed = true,
+    FirewallSteps? FirewallSteps = null,
+    bool FirewallPrompting = false)
 {
     internal static StatusView From(StatusInputs inputs, SetupRunner runner, ILogger logger)
     {
@@ -139,6 +144,8 @@ internal sealed record StatusView(
             address is not null && !config.PublicNoteSeen,
             attention.Update,
             config.OutsideCheckAllowed,
-            config.UpdateCheckAllowed);
+            config.UpdateCheckAllowed,
+            notes.GetValueOrDefault(NoteKeys.FirewallSteps) is { } steps ? Try(() => System.Text.Json.JsonSerializer.Deserialize<FirewallSteps>(steps)) : null,
+            inputs.FirewallPrompting is { } prompting && Try(prompting));
     }
 }

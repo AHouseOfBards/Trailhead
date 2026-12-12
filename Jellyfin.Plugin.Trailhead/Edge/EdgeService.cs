@@ -248,10 +248,21 @@ public sealed class EdgeService : IHostedService, IDisposable
 
     private async Task StartCoreAsync(CancellationToken ct)
     {
-        if (_running is not null)
+        if (_running is { } current)
         {
-            ReloadCertificate();
-            return;
+            if (MovedForwarding(current) is not { } moved)
+            {
+                ReloadCertificate();
+                return;
+            }
+
+            // Jellyfin now listens at another address (a bind address whose LAN address DHCP changed). The proxy and
+            // the self-test were built for the old one, so the gate said forwarding_changed until Jellyfin restarted.
+            // Edge is rebuilt on its own port instead; Jellyfin's port is never touched.
+            _logger.LogInformation("Jellyfin's address for Trailhead's listener changed to {Address}, so the listener is starting again", moved);
+            _running = null;
+            _identity.Stopped();
+            await current.DisposeAsync().ConfigureAwait(false);
         }
 
         var env = _environment();
@@ -457,6 +468,12 @@ public sealed class EdgeService : IHostedService, IDisposable
 
         if (forwardingNow is null || !forwardingNow.Equals(running.Forwarding))
         {
+            if (forwardingNow is not null)
+            {
+                // A new address Edge can use: rebuilt outside this loop, since stopping the old copy waits for it.
+                RestartForNewForwarding(running);
+            }
+
             return new GateState(false, GateReasons.ForwardingChanged, now);
         }
 
@@ -511,6 +528,34 @@ public sealed class EdgeService : IHostedService, IDisposable
     }
 
     private void OnCertificateIssued() => _ = Task.Run(() => EnsureStartedAsync(CancellationToken.None));
+
+    /// <summary>The rebuild a changed forwarding address kicked off, for tests to wait on.</summary>
+    internal Task RestartTask => Volatile.Read(ref _restartTask) ?? Task.CompletedTask;
+
+    private Task? _restartTask;
+
+    private void RestartForNewForwarding(Running running)
+    {
+        if (running.AskRestartOnce())
+        {
+            Volatile.Write(ref _restartTask, Task.Run(() => EnsureStartedAsync(CancellationToken.None)));
+        }
+    }
+
+    // The address Jellyfin gives now, when it is a real one and not the one Edge was built for. Null (unknown, or an
+    // error) keeps Edge as it is, closed: stopping it over a blip would only add a restart.
+    private IPAddress? MovedForwarding(Running running)
+    {
+        try
+        {
+            var now = _environment().Forwarding();
+            return now is not null && !now.Equals(running.Forwarding) ? now : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Remove's stop: closes Edge for the rest of this start and gives its port back. A start after this (a
@@ -655,6 +700,11 @@ public sealed class EdgeService : IHostedService, IDisposable
         internal EdgeEnvironment Environment { get; }
 
         internal Task? Loop { get; set; }
+
+        private int _restartAsked;
+
+        /// <summary>True the first time only: a rebuild for a new forwarding address is asked for once per copy.</summary>
+        internal bool AskRestartOnce() => Interlocked.Exchange(ref _restartAsked, 1) == 0;
 
         public async ValueTask DisposeAsync()
         {

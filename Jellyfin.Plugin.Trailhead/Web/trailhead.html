@@ -28,10 +28,11 @@
     #trailheadPage .th-list li { margin: 0.25em 0; }
     #trailheadPage .th-box { border: 1px solid rgba(128, 128, 128, 0.4); border-radius: 4px; padding: 0.75em 1em; margin: 1em 0; }
     #trailheadPage .th-box h3, #trailheadPage .th-box h4 { margin-top: 0.25em; }
-    #trailheadPage .th-code { font-family: monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.5em 0; padding: 0.5em; background: rgba(128, 128, 128, 0.15); border-radius: 4px; }
+    #trailheadPage .th-code { font-family: monospace, monospace; font-size: 0.95em; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.5em 0; padding: 0.5em; background: rgba(128, 128, 128, 0.15); border-radius: 4px; }
     #trailheadPage .th-qr { display: block; width: 220px; max-width: 100%; height: auto; margin: 0.5em 0; background: #fff; }
     #trailheadPage .th-address { font-size: 1.2em; font-weight: 600; overflow-wrap: anywhere; margin: 0; }
-    #trailheadPage .th-check-line { display: flex; align-items: center; gap: 0.5em; margin: 0.5em 0; }
+    #trailheadPage .th-check-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em; margin: 0.5em 0; }
+    #trailheadPage .th-check-line .emby-button { white-space: nowrap; flex: none; }
     #trailheadPage .th-muted { opacity: 0.8; }
     /* The browser's default link blue is hard to read on the dark themes. */
     #trailheadPage a:not(.emby-button) { color: inherit; text-decoration: underline; }
@@ -40,11 +41,17 @@
     #trailheadPage .th-attention { list-style: none; margin-left: 0; }
     #trailheadPage .th-attention li { margin: 0 0 1em; }
     #trailheadPage .th-attention .th-row { margin: 0.5em 0 0; }
-    #trailheadPage h4:focus { outline: none; }
-    #trailheadPage h4:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+    /* A heading gets focus so keyboard users land in the right place. A full-width box read as a text field. */
+    #trailheadPage h3:focus, #trailheadPage h4:focus { outline: none; }
+    #trailheadPage h3:focus-visible, #trailheadPage h4:focus-visible { outline: none; text-decoration: underline; text-underline-offset: 4px; }
     #trailheadPage [hidden] { display: none !important; }
-    #trailheadPage h3:focus { outline: none; }
-    #trailheadPage h3:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+    /* Generated lines can hold a long path or host name; without this the whole page scrolls sideways on a phone. */
+    #trailheadPage li, #trailheadPage p, #trailheadPage span { overflow-wrap: anywhere; }
+    /* One look for every box heading, folds included. */
+    #trailheadPage .th-box > h3.sectionTitle, #trailheadPage .th-box h4.sectionTitle, #trailheadPage .th-box > h4, #trailheadPage .th-fold > summary.sectionTitle { font-size: 1.1em; font-weight: 600; margin: 0.25em 0 0.75em; }
+    #trailheadPage .th-message { padding: 0.5em 0.75em; margin: 0.75em 0; background: rgba(128, 128, 128, 0.12); border-left: 3px solid var(--th-good); }
+    #trailheadPage .th-message.th-bad { border-left-color: var(--th-bad); color: inherit; }
+    #trailheadPage #th-guide { margin-top: 1.5em; }
 </style>
 <div data-role="content">
     <div class="content-primary">
@@ -63,11 +70,11 @@
         </div>
         <div id="th-done-name" class="th-line" hidden>
             <p id="th-done-name-text"></p>
-            <button id="th-change-name" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.change">Change name</span></button>
+            <button id="th-change-name" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.change">Change web address</span></button>
         </div>
 
-        <p id="th-notice" role="status" hidden></p>
-        <p id="th-error" class="th-bad" role="alert" hidden></p>
+        <div id="th-notice" class="th-message" role="status" tabindex="-1" hidden></div>
+        <p id="th-error" class="th-message th-bad" role="alert" tabindex="-1" hidden></p>
 
         <section id="th-step-dynu" hidden>
             <h3 id="th-heading-dynu" class="sectionTitle" tabindex="-1" data-i18n="dynuKey.heading">Dynu account</h3>
@@ -100,8 +107,8 @@
         </section>
 
         <section id="th-step-name" hidden>
-            <h3 id="th-heading-name" class="sectionTitle" tabindex="-1" data-i18n="name.heading">Name</h3>
-            <p id="th-rename-note" hidden data-i18n="name.renameNote">The old name stays on your Dynu account.</p>
+            <h3 id="th-heading-name" class="sectionTitle" tabindex="-1" data-i18n="name.heading">Your address</h3>
+            <p id="th-rename-note" hidden data-i18n="name.renameNote">The old web address stays on your Dynu account.</p>
             <form id="th-name-form" autocomplete="off">
                 <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="th-label" data-i18n="name.labelLabel">Name</label>
@@ -174,16 +181,17 @@
             <h3 id="th-heading-run" class="sectionTitle" tabindex="-1" data-i18n="setup.runHeading">Setting up</h3>
             <ol id="th-run-list" class="th-list"></ol>
             <p id="th-run-now" role="status"></p>
+            <p id="th-run-hint" class="th-muted" role="status" hidden></p>
             <p id="th-cert-progress" class="th-muted" role="status" hidden></p>
         </section>
 
         <section id="th-findings" class="th-box" hidden>
-            <h3 class="sectionTitle" data-i18n="check.heading">What the check found</h3>
+            <h4 class="sectionTitle" data-i18n="check.heading">What the check found</h4>
             <ul id="th-findings-list" class="th-list"></ul>
         </section>
 
         <div id="th-public" class="th-box" hidden>
-            <h4 data-i18n="public.heading">Windows firewall</h4>
+            <h4 class="sectionTitle" data-i18n="public.heading">Windows firewall</h4>
             <p data-i18n="public.text">Windows treats this network as public, so its firewall blocks Trailhead's port, even from your home devices.</p>
             <p class="th-muted" data-i18n="public.what">This adds one firewall rule for public networks too, for Jellyfin and Trailhead's one port only. Remove deletes it.</p>
             <div class="th-row">
@@ -191,9 +199,10 @@
             </div>
             <p id="th-public-result" role="status" hidden></p>
             <div id="th-public-manual" hidden>
-                <p data-i18n="public.command">Trailhead can't change the firewall itself. Run this once in a command prompt opened as administrator:</p>
-                <pre id="th-public-command" class="th-code"></pre>
-                <button id="th-public-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+                <ol id="th-public-steps" class="th-steps"></ol>
+                <div class="th-row">
+                    <button id="th-public-retry" is="emby-button" type="button" class="raised emby-button button-submit"><span data-i18n="firewall.tryAgain">Try again</span></button>
+                </div>
             </div>
         </div>
 
@@ -318,7 +327,7 @@
                 <h4 class="sectionTitle" data-i18n="drift.heading">Changed since setup</h4>
                 <ul id="th-drift-list" class="th-list"></ul>
                 <div id="th-restart-box" hidden>
-                    <p data-i18n="restart.needed">Some settings wait for Jellyfin to restart.</p>
+                    <p id="th-restart-line">Some settings wait for Jellyfin to restart.</p>
                     <button id="th-restart-now" is="emby-button" type="button" class="raised emby-button"><span data-i18n="restart.button">Restart Jellyfin</span></button>
                 </div>
             </div>
@@ -332,7 +341,7 @@
                 <summary class="sectionTitle" data-i18n="router.values">Your router settings</summary>
                 <p id="th-router-text"></p>
                 <ul id="th-router-values" class="th-list"></ul>
-                <p data-i18n="router.reservation">Give this server a fixed address on your router (a DHCP reservation), so the forward keeps working.</p>
+                <p id="th-router-reservation" data-i18n="router.reservation">Give this server a fixed address on your router (a DHCP reservation), so the forward keeps working.</p>
                 <p class="th-muted" data-i18n="router.keep">Keep these for when the router is replaced or reset.</p>
                 <button id="th-router-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
                 <div id="th-guide" hidden>
@@ -343,7 +352,6 @@
                         <select id="th-guide-pick" is="emby-select"></select>
                     </div>
                     <ol id="th-guide-steps" class="th-list"></ol>
-                    <ul id="th-guide-fields" class="th-list"></ul>
                     <p id="th-guide-note" class="th-muted" hidden></p>
                     <p id="th-guide-source-box" class="th-muted" hidden><a id="th-guide-source" target="_blank" rel="noopener noreferrer" data-i18n="guide.source">Where these steps come from</a></p>
                 </div>
@@ -357,9 +365,19 @@
             </div>
 
             <div id="th-firewall" class="th-box" hidden>
-                <p data-i18n="firewall.Manual">Run this once as administrator to let the port in:</p>
-                <pre id="th-firewall-command" class="th-code"></pre>
-                <button id="th-firewall-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+                <p id="th-firewall-text" role="status"></p>
+                <ol id="th-firewall-steps" class="th-steps"></ol>
+                <details id="th-firewall-admin" class="th-fold" hidden>
+                    <summary class="sectionTitle" data-i18n="firewall.forAdmins">For server admins</summary>
+                    <p data-i18n="firewall.command">Run this once as root:</p>
+                    <pre id="th-firewall-command" class="th-code"></pre>
+                    <div class="th-row">
+                        <button id="th-firewall-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
+                    </div>
+                </details>
+                <div class="th-row">
+                    <button id="th-firewall-retry" is="emby-button" type="button" class="raised emby-button button-submit"><span data-i18n="firewall.tryAgain">Try again</span></button>
+                </div>
             </div>
 
             <details id="th-ports" class="th-box th-fold">

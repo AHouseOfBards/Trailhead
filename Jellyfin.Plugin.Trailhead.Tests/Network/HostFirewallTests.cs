@@ -83,7 +83,7 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
-    public async Task Not_elevated_shows_the_one_Public_command_and_runs_nothing_but_show()
+    public async Task Not_elevated_without_a_desktop_gives_the_Public_steps_and_no_command_and_runs_nothing_but_show()
     {
         _runner.Answer = NotFound;
         var firewall = Make(Windows(false));
@@ -91,9 +91,8 @@ public sealed class HostFirewallTests : IDisposable
         var result = await firewall.OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
 
         Assert.Equal(FirewallOutcome.Manual, result.Outcome);
-        Assert.Equal(
-            "netsh advfirewall firewall add rule name=\"Trailhead edge-public\" dir=in action=allow protocol=TCP localport=8443 program=\"" + Program + "\" profile=public enable=yes",
-            result.Command);
+        Assert.Null(result.Command);
+        Assert.Equal(new FirewallSteps("windows", true, "Trailhead edge-public", "8443", "TCP", Program, "public"), result.Steps);
         Assert.All(_runner.Ran, c => Assert.Contains("show", c.Args));
         Assert.Equal("shown", Assert.Single(firewall.Recorded).State);
     }
@@ -107,7 +106,8 @@ public sealed class HostFirewallTests : IDisposable
         var result = await firewall.OpenOnPublicAsync("edge-public", 8443, CancellationToken.None);
 
         Assert.Equal(FirewallOutcome.Failed, result.Outcome);
-        Assert.Contains("profile=public ", result.Command);
+        Assert.Null(result.Command);
+        Assert.Equal("public", result.Steps?.Profiles);
         Assert.Empty(firewall.Recorded);
     }
 
@@ -162,7 +162,7 @@ public sealed class HostFirewallTests : IDisposable
     }
 
     [Fact]
-    public async Task Not_elevated_Windows_runs_nothing_but_show_and_returns_the_one_command()
+    public async Task Not_elevated_Windows_without_a_desktop_runs_nothing_but_show_and_returns_steps_not_a_command()
     {
         _runner.Answer = NotFound;
         var firewall = Make(Windows(false));
@@ -170,9 +170,8 @@ public sealed class HostFirewallTests : IDisposable
         var result = await firewall.OpenAsync("8443", 8443, true, CancellationToken.None);
 
         Assert.Equal(FirewallOutcome.Manual, result.Outcome);
-        Assert.Equal(
-            "netsh advfirewall firewall add rule name=\"Trailhead 8443\" dir=in action=allow protocol=TCP localport=8443 program=\"" + Program + "\" profile=private,domain enable=yes",
-            result.Command);
+        Assert.Null(result.Command);
+        Assert.Equal(new FirewallSteps("windows", true, "Trailhead 8443", "8443", "TCP", Program, "private,domain"), result.Steps);
         Assert.All(_runner.Ran, c => Assert.Contains("show", c.Args));
         Assert.Equal("shown", Assert.Single(firewall.Recorded).State);
     }
@@ -203,7 +202,8 @@ public sealed class HostFirewallTests : IDisposable
         var result = await firewall.OpenAsync("8443", 8443, true, CancellationToken.None);
 
         Assert.Equal(FirewallOutcome.Failed, result.Outcome);
-        Assert.NotNull(result.Command);
+        Assert.Null(result.Command);
+        Assert.NotNull(result.Steps);
         Assert.Empty(firewall.Recorded);
     }
 
@@ -228,7 +228,8 @@ public sealed class HostFirewallTests : IDisposable
         var result = await firewall.CloseAsync("8443", CancellationToken.None);
 
         Assert.Equal(FirewallOutcome.Manual, result.Outcome);
-        Assert.StartsWith("netsh advfirewall firewall delete rule name=\"Trailhead 8443\"", result.Command);
+        Assert.Null(result.Command);
+        Assert.Equal((false, "Trailhead 8443"), (result.Steps!.Add, result.Steps.Name));
         Assert.Single(firewall.Recorded);
         Assert.DoesNotContain(_runner.Ran, c => c.Args.Contains("delete"));
     }
@@ -241,7 +242,9 @@ public sealed class HostFirewallTests : IDisposable
         var result = await firewall.OpenAsync("8443", 8443, true, CancellationToken.None);
 
         Assert.Equal(FirewallOutcome.Added, result.Outcome);
-        var run = Assert.Single(_runner.Ran);
+        Assert.Equal(2, _runner.Ran.Count);
+        Assert.Equal(new[] { "status" }, _runner.Ran[0].Args);
+        var run = _runner.Ran[1];
         Assert.Equal("/usr/sbin/ufw", run.File);
         Assert.Equal(new[] { "allow", "8443/tcp", "comment", "Trailhead 8443" }, run.Args);
     }
@@ -451,7 +454,7 @@ public sealed class HostFirewallTests : IDisposable
     {
         var ufw = Make(Linux(LinuxFirewall.Ufw, true, "/usr/sbin/ufw"));
         await ufw.OpenSpanAsync("gametent-udp-50000-50002", Game, CancellationToken.None);
-        Assert.Equal(new[] { "allow", "50000:50002/udp", "comment", "Trailhead gametent-udp-50000-50002" }, Assert.Single(_runner.Ran).Args);
+        Assert.Equal(new[] { "allow", "50000:50002/udp", "comment", "Trailhead gametent-udp-50000-50002" }, _runner.Ran.Last().Args);
         _runner.Ran.Clear();
         await ufw.CloseAsync("gametent-udp-50000-50002", CancellationToken.None);
         Assert.Equal(new[] { "delete", "allow", "50000:50002/udp" }, Assert.Single(_runner.Ran).Args);

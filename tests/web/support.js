@@ -29,25 +29,42 @@ function loadEnglish() {
 
 // ---------------------------------------------------------------- fake DOM
 
+// The element the browser says has focus. Disabling the focused element drops focus to the body, as a browser does.
+const focus = { active: null };
+// Elements from the markup have no parent in this flat fake; they count as connected under this root.
+const FLAT_ROOT = { isConnected: true, children: [] };
+
 class FakeElement {
     constructor(tag, attrs) {
         this.tag = tag;
         this.attrs = Object.assign({}, attrs || {});
         this.hidden = Object.prototype.hasOwnProperty.call(this.attrs, 'hidden');
         this.children = [];
+        this.parentNode = null;
         this.listeners = {};
         this.value = '';
-        this.disabled = false;
+        this._disabled = false;
         this.className = this.attrs.class || '';
         this._text = '';
         this.selected = false;
         this.focused = 0;
     }
 
+    get disabled() { return this._disabled; }
+
+    set disabled(v) {
+        this._disabled = !!v;
+        if (v && focus.active === this) { focus.active = null; }
+    }
+
+    // False once an ancestor was emptied: that is how a rebuilt list takes its old contents out of the page.
+    get isConnected() { return this.parentNode ? this.parentNode.isConnected : !this._detached; }
+
     get textContent() { return this._text; }
 
     set textContent(v) {
         this._text = String(v);
+        this.children.forEach((c) => { c.parentNode = null; c._detached = true; });
         this.children = [];
     }
 
@@ -55,13 +72,37 @@ class FakeElement {
 
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
 
-    appendChild(c) { this.children.push(c); return c; }
+    removeAttribute(k) { delete this.attrs[k]; }
+
+    takeOut() {
+        if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter((c) => c !== this); }
+        this.parentNode = null;
+        this._detached = false;
+    }
+
+    appendChild(c) {
+        c.takeOut();
+        c.parentNode = this;
+        this.children.push(c);
+        return c;
+    }
+
+    // Only 'afterend'. An element from the markup has no parent here, so it only records where the page put the message.
+    insertAdjacentElement(where, el) {
+        if (where !== 'afterend') { throw new Error('the fake only does afterend'); }
+        el.takeOut();
+        el.placedAfter = this;
+        const parent = this.parentNode || FLAT_ROOT;
+        el.parentNode = parent;
+        if (parent !== FLAT_ROOT) { parent.children.splice(parent.children.indexOf(this) + 1, 0, el); }
+        return el;
+    }
 
     addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
 
     removeEventListener(name, fn) { this.listeners[name] = (this.listeners[name] || []).filter((f) => f !== fn); }
 
-    focus() { this.focused++; this.ownerFocus = true; }
+    focus() { this.focused++; this.ownerFocus = true; focus.active = this; }
 
     select() { this.selected = true; }
 
@@ -110,7 +151,9 @@ function buildView() {
     const view = {
         querySelector(sel) {
             if (sel.charAt(0) !== '#') { throw new Error('the fake only does #id: ' + sel); }
-            return byId[sel.slice(1)] || null;
+            const found = byId[sel.slice(1)] || null;
+            // A real querySelector doesn't find an element that has left the page.
+            return found && found.isConnected ? found : null;
         },
         querySelectorAll(sel) {
             if (sel !== '[data-i18n]') { throw new Error('the fake only does [data-i18n]: ' + sel); }
@@ -241,7 +284,9 @@ async function startPage(routes, options) {
         real[k] = console[k];
         console[k] = function () { consoleCalls.push([k].concat(Array.from(arguments).map(String))); };
     });
-    const doc = { createElement: (tag) => new FakeElement(tag) };
+    focus.active = null;
+    const body = new FakeElement('body');
+    const doc = { body, createElement: (tag) => new FakeElement(tag), get activeElement() { return focus.active || body; } };
     const controller = mod.createController(dom.view, {
         win, doc, apiClient: api,
         language: o.language || { userId: 'user1', storage: { getItem: () => '' }, htmlLang: 'en-US', dataCulture: '', navigatorLanguage: 'en-US' },
@@ -250,10 +295,13 @@ async function startPage(routes, options) {
     const page = {
         mod, dom, win, api, controller, consoleCalls,
         el: (id) => dom.byId[id],
+        // Whatever has keyboard focus: an element, or the body once focus was dropped.
+        active: () => doc.activeElement,
         async show() { dom.view.dispatch('viewshow'); await flush(); },
         // What the admin does: a click goes through win.inClick so a test can see window.open ran inside it.
         async click(id) {
             win.inClick = true;
+            dom.byId[id].focus();
             try { dom.byId[id].dispatch('click'); } finally { win.inClick = false; }
             await flush();
         },

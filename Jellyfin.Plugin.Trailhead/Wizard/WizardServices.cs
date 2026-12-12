@@ -171,6 +171,103 @@ public sealed class WizardServices : IHostedService, IDisposable
         return result;
     }
 
+    /// <summary>"Try again" for setup's own firewall rule: the admin prompt again, or the steps again. Null before the listener has a port.</summary>
+    internal async Task<FirewallResult?> RetryFirewallAsync(CancellationToken ct)
+    {
+        var sp = _services!;
+        if (sp.GetRequiredService<PortTable>().EdgePort() is not { } port)
+        {
+            return null;
+        }
+
+        var low = Runner.Progress.Read()?.Check?.BindLowPorts == true;
+        var firewall = sp.GetRequiredService<RouterServices>().Firewall;
+
+        // A rule on Edge's old port is found by its name and would count as in place; it is moved instead.
+        var result = await firewall.MoveAsync("edge", port, true, FirewallCommands.PrivateProfiles, ct).ConfigureAwait(false)
+            ?? await firewall.OpenAsync("edge", port, low, ct).ConfigureAwait(false);
+        Runner.Progress.ChangeNotes(n => SetupRunner.NoteFirewall(n, result));
+        return result;
+    }
+
+    /// <summary>
+    /// Retry for "Remote access stopped: Trailhead had to move to port N": the router forward and the firewall rule
+    /// follow Edge's port now, with the admin prompt if the firewall needs it.
+    /// </summary>
+    internal Task<EdgeFollowResult> FollowEdgeAsync(CancellationToken ct)
+        => _services!.GetRequiredService<RouterServices>().FollowAsync(true, ct);
+
+    /// <summary>Edge's port while something of Trailhead's still names another; null when all follow it.</summary>
+    internal int? EdgeMovedTo() => _services!.GetRequiredService<RouterServices>().EdgeMovedTo();
+
+    /// <summary>The "Windows is blocking Jellyfin" fix.</summary>
+    internal async Task<FirewallResult> RemoveBlocksAsync(CancellationToken ct)
+    {
+        var result = await _services!.GetRequiredService<RouterServices>().Firewall.RemoveBlocksAsync(ct).ConfigureAwait(false);
+        lock (_blocksGate)
+        {
+            _blocks = null;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Held while Remove runs, and for the moment setup is started. Without it a double-clicked Remove ran twice, and a
+    /// Start during Remove could map a forward or write a setting that only the journal knew about afterwards.
+    /// </summary>
+    internal SemaphoreSlim RemoveGate { get; } = new(1, 1);
+
+    private readonly object _blocksGate = new();
+    private (IReadOnlyList<string> Names, DateTimeOffset At)? _blocks;
+    private Task? _blocksRefresh;
+
+    /// <summary>
+    /// The block rules' names for the attention box. netsh's full list takes a moment, so it is read at most every
+    /// five minutes, in the background; only the first read waits for it, and only briefly.
+    /// </summary>
+    private IReadOnlyList<string> BlockNames(HostFirewall firewall)
+    {
+        Task? wait = null;
+        lock (_blocksGate)
+        {
+            if (_blocks is { } known && DateTimeOffset.UtcNow - known.At < TimeSpan.FromMinutes(5))
+            {
+                return known.Names;
+            }
+
+            if (_blocksRefresh is null || _blocksRefresh.IsCompleted)
+            {
+                _blocksRefresh = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var found = await firewall.BlockRulesAsync(CancellationToken.None).ConfigureAwait(false);
+                        lock (_blocksGate)
+                        {
+                            _blocks = (found.Select(b => b.Name).ToList(), DateTimeOffset.UtcNow);
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        _logger.LogInformation("Trailhead couldn't read Windows Firewall's rules ({Error}).", e.GetType().Name);
+                    }
+                });
+            }
+
+            if (_blocks is null)
+            {
+                wait = _blocksRefresh;
+            }
+        }
+
+        wait?.Wait(TimeSpan.FromSeconds(5));
+        lock (_blocksGate)
+        {
+            return _blocks?.Names ?? Array.Empty<string>();
+        }
+    }
+
     internal Journal Journal => _journal ?? _services!.GetRequiredService<Journal>();
 
     private (DateTimeOffset At, Router.Guide.RouterBannerResult? Banner)? _banner;
@@ -471,8 +568,11 @@ public sealed class WizardServices : IHostedService, IDisposable
             Drift = network.CheckDrift,
             JournalDamaged = () => Journal.DamagedFile is not null,
             Time = TimeProvider.System,
+            FirewallPrompting = () => router.Firewall.Prompting,
             Attention = () => new AttentionFacts
             {
+                WindowsBlocks = BlockNames(router.Firewall),
+                EdgeMovedTo = router.EdgeMovedTo(),
                 Update = health.Updates.Status(),
                 AnonymousRoutes = AnonymousRoutesNow(sp),
                 BonfirePinLogin = bonfirePinLogin,
@@ -575,7 +675,17 @@ public sealed class WizardServices : IHostedService, IDisposable
             if (progress.TakeContinueAfterRestart())
             {
                 _logger.LogInformation("Trailhead is continuing setup after Jellyfin's restart.");
-                Runner.Start();
+                if (RemoveGate.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    try
+                    {
+                        Runner.Start();
+                    }
+                    finally
+                    {
+                        RemoveGate.Release();
+                    }
+                }
             }
         }
         catch (Exception e)
@@ -616,6 +726,8 @@ public sealed class WizardServices : IHostedService, IDisposable
                 HasUsableCertificate = host => Usable(certificates, host),
                 RenewCertificate = certificates.RenewAsync,
                 StartEdge = ct => sp.GetService<EdgeService>()?.EnsureStartedAsync(ct) ?? Task.CompletedTask,
+                EdgeRunning = () => sp.GetService<EdgeService>() is { IsRunning: true },
+                EdgeNotRunning = () => sp.GetService<EdgeService>()?.NotRunningReason,
                 EdgePort = ports.EdgePort,
                 CheckGate = async ct => sp.GetService<EdgeService>() is { IsRunning: true } e ? await e.CheckGateAsync(ct).ConfigureAwait(false) : null,
                 Forwarding = () => jellyfinNet is null || jellyfinConfig is null ? null : ForwardingAddress.Current(jellyfinNet, jellyfinConfig),

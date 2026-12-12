@@ -229,8 +229,18 @@ internal static class EdgeCerts
         using var withKey = certs[0].CopyWithPrivateKey(key);
 
         // The same round trip the store's LoadForServing does, so SChannel gets a key it can use.
-        var leaf = X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pfx, "x"), "x", OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet);
+        var leaf = X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pfx, "x"), "x", OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.Exportable : X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable);
         return new StoredCertificate(leaf, new[] { leaf }.Concat(certs.Skip(1)).ToList());
+    }
+
+    /// <summary>
+    /// A fresh copy, as the real store's LoadServing reads one from disk on every call. Handing Edge the same object
+    /// twice let the slot dispose the leaf it was still serving (it disposes a repeat load), which production never does.
+    /// </summary>
+    internal static StoredCertificate Reload(StoredCertificate stored)
+    {
+        var leaf = X509CertificateLoader.LoadPkcs12(stored.Leaf.Export(X509ContentType.Pfx, "x"), "x", OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.Exportable : X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable);
+        return new StoredCertificate(leaf, new[] { leaf }.Concat(stored.Chain.Skip(1)).ToList());
     }
 
     /// <summary>Takes the tests' intermediates back out of the user's CA store (Windows only).</summary>
@@ -386,7 +396,7 @@ internal sealed class EdgeRig : IAsyncDisposable
             Forwarding = () => Forwarding,
             Live = () => (Live ?? (() => Jellyfin.Options))(),
             Version = () => FakeJellyfin.Version,
-            Certificate = () => Certificate,
+            Certificate = () => Certificate is { } stored ? EdgeCerts.Reload(stored) : null,
             HasCertificate = () => Certificate is not null,
         };
         return IsHome is { } home ? new EdgeEnvironment

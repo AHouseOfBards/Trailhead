@@ -124,6 +124,9 @@ internal sealed class FakeIgd : IAsyncDisposable
     /// <summary>Runs when an AddPortMapping arrives, before it is handled: what the caller had written down by then.</summary>
     internal Action? OnAdd { get; set; }
 
+    /// <summary>Runs when a DeletePortMapping arrives, before it is handled.</summary>
+    internal Action? OnDelete { get; set; }
+
     /// <summary>The clock leases count down on. Tests move it.</summary>
     internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
 
@@ -483,6 +486,7 @@ internal sealed class FakeIgd : IAsyncDisposable
                 case "DeletePortMapping":
                 {
                     var key = (int.Parse(a["NewExternalPort"], System.Globalization.CultureInfo.InvariantCulture), a["NewProtocol"]);
+                    OnDelete?.Invoke();
                     if (DeleteRefusedWith is { } refused)
                     {
                         return (refused, null);

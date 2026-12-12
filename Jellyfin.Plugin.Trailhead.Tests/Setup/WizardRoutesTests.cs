@@ -20,7 +20,7 @@ public sealed class WizardRoutesTests : ApiTestBase
     {
         _rig = RunnerRig.StartAsync().GetAwaiter().GetResult();
         Own(_rig);
-        return new WizardServices(
+        return _wizard = new WizardServices(
             Log,
             () => _rig.Runner,
             () => throw new InvalidOperationException("No remover in these tests."),
@@ -43,7 +43,33 @@ public sealed class WizardRoutesTests : ApiTestBase
             });
     }
 
+    private WizardServices? _wizard;
+
     private int AllowOnPublicCalls { get; set; }
+
+    [Fact]
+    public async Task While_Remove_runs_setup_cannot_start_and_a_second_Remove_is_refused()
+    {
+        ConfigGate.Update(c =>
+        {
+            c.Hostname = RunnerRig.Host;
+            c.DynuKey = "sealed";
+        });
+        Assert.True(_wizard!.RemoveGate.Wait(0));
+        try
+        {
+            using var run = await SendAsync(HttpMethod.Post, "Trailhead/setup/run");
+            using var remove = await SendAsync(HttpMethod.Post, "Trailhead/remove", body: "{}");
+
+            Assert.Equal((HttpStatusCode.Conflict, "remove_running"), (run.StatusCode, run.Headers.GetValues("X-Campground-Error").Single()));
+            Assert.Equal((HttpStatusCode.Conflict, "remove_running"), (remove.StatusCode, remove.Headers.GetValues("X-Campground-Error").Single()));
+            Assert.False(Rig.Runner.IsRunning);
+        }
+        finally
+        {
+            _wizard.RemoveGate.Release();
+        }
+    }
 
     private FirewallResult? PublicResult { get; set; } = new(FirewallOutcome.Added, "Trailhead edge-public");
 
