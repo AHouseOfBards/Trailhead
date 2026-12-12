@@ -31,6 +31,9 @@ internal sealed class RouterOverrides
 
     internal Func<FirewallEnvironment>? Firewall { get; init; }
 
+    /// <summary>The admin prompt. Production uses UAC or pkexec only when <see cref="Runner"/> is also the real one.</summary>
+    internal IElevatedRunner? Elevated { get; init; }
+
     internal TimeSpan? SearchWindow { get; init; }
 
     /// <summary>Jellyfin's own ports. Production reads them live from Jellyfin (<see cref="Settings.JellyfinOwnPorts"/>).</summary>
@@ -144,7 +147,8 @@ public sealed class RouterServices : IDisposable
                     _overrides.Runner ?? SystemProcessRunner.Instance,
                     _overrides.Firewall ?? (() => HostFirewall.Detect(Files, View.Interfaces())),
                     Time,
-                    _logger);
+                    _logger,
+                    _overrides.Elevated ?? (_overrides.Runner is null ? SystemElevatedRunner.Instance : NoPrompt.Instance));
             }
         }
     }
