@@ -154,6 +154,18 @@ internal sealed class HealthService : IDisposable
         return run.WaitAsync(ct);
     }
 
+    /// <summary>True while a run is going, so a page loaded mid-run says it's checking and doesn't offer another.</summary>
+    internal bool IsRunning
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _running is { IsCompleted: false };
+            }
+        }
+    }
+
     public void Dispose() => _stopping.Cancel();
 
     /// <summary>The saved name, or empty.</summary>

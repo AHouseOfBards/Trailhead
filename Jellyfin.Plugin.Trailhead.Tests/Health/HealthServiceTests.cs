@@ -30,6 +30,28 @@ public sealed class HealthServiceTests : IDisposable
         Assert.Empty(_rig.Sink.All);
     }
 
+    // The owner's audit of 0.9.5: a page loaded during a run offered Run checks now again and didn't say it was checking.
+    [Fact]
+    public async Task A_run_going_on_says_so_until_it_ends()
+    {
+        using var hold = new ManualResetEventSlim(false);
+        using var inside = new ManualResetEventSlim(false);
+        _rig.Outside.During = () =>
+        {
+            inside.Set();
+            hold.Wait(TimeSpan.FromSeconds(30));
+        };
+        Assert.False(_rig.Service.IsRunning);
+
+        var run = _rig.Service.RunAsync(CancellationToken.None, askOutside: true);
+        Assert.True(inside.Wait(TimeSpan.FromSeconds(10)), "the run never asked outside");
+        Assert.True(_rig.Service.IsRunning);
+
+        hold.Set();
+        await run;
+        Assert.False(_rig.Service.IsRunning);
+    }
+
     [Fact]
     public async Task With_the_outside_check_off_the_answer_is_unknown_never_ok()
     {

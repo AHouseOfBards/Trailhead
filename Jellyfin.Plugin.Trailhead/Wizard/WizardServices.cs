@@ -171,6 +171,11 @@ public sealed class WizardServices : IHostedService, IDisposable
         return result;
     }
 
+    /// <summary>True while an admin prompt is up on the server; a second press would stack another behind it.</summary>
+    internal bool FirewallPrompting => _statusFactory?.Invoke().FirewallPrompting is { } prompting
+        ? prompting()
+        : _services?.GetService<RouterServices>()?.Firewall.Prompting == true;
+
     /// <summary>"Try again" for setup's own firewall rule: the admin prompt again, or the steps again. Null before the listener has a port.</summary>
     internal async Task<FirewallResult?> RetryFirewallAsync(CancellationToken ct)
     {
@@ -241,9 +246,9 @@ public sealed class WizardServices : IHostedService, IDisposable
     private string? _pageMoveOutcome;
 
     /// <summary>
-    /// "Use port {edge}" from the page, started in the background. The move checks from outside twice and maps a port,
-    /// often more than a minute, and a request held that long was cut by a proxy in front of Jellyfin: the page said
-    /// "Couldn't reach Jellyfin" while the move went on and worked. The page asks <see cref="PageMove"/> instead.
+    /// "Use port {edge}" from the page, started in the background. The move checks from outside up to four times and
+    /// maps a port, a few minutes at worst, too long to hold one request with nothing on screen. The page asks
+    /// <see cref="PageMove"/> instead.
     /// </summary>
     internal async Task<string> StartPageMoveAsync()
     {
@@ -296,14 +301,30 @@ public sealed class WizardServices : IHostedService, IDisposable
         return MovePortOutcomes.Started;
     }
 
-    /// <summary>The page's move: still going, and the outcome of the last one (null before any).</summary>
+    /// <summary>
+    /// A move off a taken port, the page's or the health run's: still going, and how the last one ended (null before
+    /// any). The health run's counts too: pressed during it, the page was told setup was running.
+    /// </summary>
     internal (bool Running, string? Outcome) PageMove
     {
         get
         {
+            bool running;
+            string? outcome;
             lock (_pageMoveGate)
             {
-                return (_pageMoveRunning, _pageMoveOutcome);
+                running = _pageMoveRunning;
+                outcome = _pageMoveOutcome;
+            }
+
+            try
+            {
+                var runner = Runner;
+                return (running || runner.MoveRunning, runner.LastMoveOutcome ?? outcome);
+            }
+            catch (Exception)
+            {
+                return (running, outcome);
             }
         }
     }

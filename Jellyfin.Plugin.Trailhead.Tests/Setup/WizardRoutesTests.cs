@@ -37,6 +37,7 @@ public sealed class WizardRoutesTests : ApiTestBase
                 LanAddress = () => IPAddress.Parse("192.168.1.50"),
                 Drift = _rig.Network.Network.CheckDrift,
                 JournalDamaged = () => false,
+                FirewallPrompting = () => Prompting,
             },
             _ =>
             {
@@ -48,6 +49,35 @@ public sealed class WizardRoutesTests : ApiTestBase
     private WizardServices? _wizard;
 
     private int AllowOnPublicCalls { get; set; }
+
+    private bool Prompting { get; set; }
+
+    // The owner's audit of 0.9.5: a reload while the admin prompt was up offered its button again, and a press stacked
+    // a second prompt behind the first.
+    [Theory]
+    [InlineData("Trailhead/firewall/allow-public")]
+    [InlineData("Trailhead/firewall/retry")]
+    [InlineData("Trailhead/firewall/remove-blocks")]
+    public async Task While_an_admin_prompt_is_open_a_firewall_press_waits_for_it_rather_than_open_a_second(string route)
+    {
+        Rig.Profile = NetworkProfile.Public;
+        Rig.Progress.SaveCheck(new CheckFacts { WindowsProfile = nameof(NetworkProfile.Public), CanAllowOnPublic = true });
+        Prompting = true;
+
+        using var response = await SendAsync(HttpMethod.Post, route);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("prompt_open", Code(response));
+        Assert.Equal("The admin prompt is already open on the server. Answer it there first.", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, AllowOnPublicCalls);
+        using var status = await JsonAsync(await GetAsync("Trailhead/status"));
+        Assert.True(status.RootElement.GetProperty("FirewallPrompting").GetBoolean());
+
+        Prompting = false;
+        using var again = await SendAsync(HttpMethod.Post, "Trailhead/firewall/allow-public");
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal(1, AllowOnPublicCalls);
+    }
 
     [Fact]
     public async Task While_Remove_runs_setup_cannot_start_and_a_second_Remove_is_refused()
@@ -127,6 +157,43 @@ public sealed class WizardRoutesTests : ApiTestBase
 
         Assert.Equal(MovePortOutcomes.Moved, outcome);
         Assert.Equal(8443, Assert.Single(Rig.Router.Store.Load(), r => r.State == ForwardStates.Active).ExternalPort);
+    }
+
+    // The owner's test on 0.9.5: a reload mid-move offered the button again. The health run's move counts too: pressed
+    // during it, the page was told setup was running.
+    [Fact]
+    public async Task A_move_the_health_run_started_shows_as_running_and_a_press_joins_it()
+    {
+        Rig.Outside.ByPort[443] = OutsideState.Working;
+        await Rig.RunThroughAsync();
+        Rig.Outside.ByPort[443] = OutsideState.OtherServer;
+        Rig.Outside.ByPort[8443] = OutsideState.Working;
+        using var hold = new ManualResetEventSlim(false);
+        using var checking = new ManualResetEventSlim(false);
+        Rig.Outside.During = () =>
+        {
+            checking.Set();
+            hold.Wait(TimeSpan.FromSeconds(30));
+        };
+
+        var healthMove = _wizard!.MovePortFromHealthAsync(new OutsideResult(OutsideState.OtherServer, "http_404"));
+        Assert.True(checking.Wait(TimeSpan.FromSeconds(10)), "the health run's move never checked");
+
+        using (var during = await JsonAsync(await GetAsync("Trailhead/setup/move-port")))
+        {
+            Assert.True(during.RootElement.GetProperty("Running").GetBoolean());
+        }
+
+        using (var press = await JsonAsync(await SendAsync(HttpMethod.Post, "Trailhead/setup/move-port")))
+        {
+            Assert.Equal("started", press.RootElement.GetProperty("Outcome").GetString());
+        }
+
+        hold.Set();
+        Assert.Equal(MovePortOutcomes.Moved, await healthMove);
+        using var after = await JsonAsync(await GetAsync("Trailhead/setup/move-port"));
+        Assert.False(after.RootElement.GetProperty("Running").GetBoolean());
+        Assert.Equal(MovePortOutcomes.Moved, after.RootElement.GetProperty("Outcome").GetString());
     }
 
     [Fact]

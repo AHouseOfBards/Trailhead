@@ -197,6 +197,11 @@ public class WizardController : ControllerBase
     public Task<IActionResult> AllowOnPublic()
         => Guard(async _ =>
         {
+            if (_wizard.FirewallPrompting)
+            {
+                return Fail(409, ApiCodes.PromptOpen);
+            }
+
             var result = await _wizard.AllowOnPublicAsync(CancellationToken.None).ConfigureAwait(false);
             return result is null
                 ? Fail(409, string.IsNullOrWhiteSpace(ConfigGate.Read().Hostname) ? ApiCodes.NotSetUp : ApiCodes.NoListener)
@@ -211,6 +216,11 @@ public class WizardController : ControllerBase
     public Task<IActionResult> RetryFirewall()
         => Guard(async _ =>
         {
+            if (_wizard.FirewallPrompting)
+            {
+                return Fail(409, ApiCodes.PromptOpen);
+            }
+
             var result = await _wizard.RetryFirewallAsync(CancellationToken.None).ConfigureAwait(false);
             return result is null
                 ? Fail(409, string.IsNullOrWhiteSpace(ConfigGate.Read().Hostname) ? ApiCodes.NotSetUp : ApiCodes.NoListener)
@@ -222,6 +232,11 @@ public class WizardController : ControllerBase
     public Task<IActionResult> RemoveBlocks()
         => Guard(async _ =>
         {
+            if (_wizard.FirewallPrompting)
+            {
+                return Fail(409, ApiCodes.PromptOpen);
+            }
+
             var result = await _wizard.RemoveBlocksAsync(CancellationToken.None).ConfigureAwait(false);
             return Ok(new { Outcome = result.Outcome.ToString(), result.Steps });
         });

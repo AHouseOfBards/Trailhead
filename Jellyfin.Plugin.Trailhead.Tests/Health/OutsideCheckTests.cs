@@ -24,9 +24,13 @@ internal sealed class CountingCheck : IOutsideCheck
 
     internal OutsideResult Answer { get; set; } = new(OutsideState.PortOpen, "connected");
 
+    /// <summary>Runs inside the check, to hold a run open.</summary>
+    internal Action? During { get; set; }
+
     public Task<OutsideResult> CheckAsync(string host, int port, CancellationToken ct)
     {
         Interlocked.Increment(ref Calls);
+        During?.Invoke();
         return Task.FromResult(Answer);
     }
 }
@@ -240,9 +244,9 @@ public sealed class OutsideCheckTests
 
     private static readonly string Token = new('a', 32);
 
-    private static async Task<OutsideResult> AgainstFakeAsync(FakeCheckHost fake, int port = 443, Func<string?>? token = null)
+    private static async Task<OutsideResult> AgainstFakeAsync(FakeCheckHost fake, int port = 443, Func<string?>? token = null, ListLogger? log = null)
     {
-        using var client = new CheckHostClient(new HttpClient(), new ListLogger(), baseUrl: fake.BaseUrl, pollEvery: TimeSpan.FromMilliseconds(5), pollFor: TimeSpan.FromMilliseconds(400), checkToken: token ?? (() => Token));
+        using var client = new CheckHostClient(new HttpClient(), log ?? new ListLogger(),baseUrl: fake.BaseUrl, pollEvery: TimeSpan.FromMilliseconds(5), pollFor: TimeSpan.FromMilliseconds(400), checkToken: token ?? (() => Token));
         return await client.CheckAsync("trailhead-test.example.com", port, CancellationToken.None);
     }
 
@@ -285,6 +289,50 @@ public sealed class OutsideCheckTests
 
         Assert.Equal(OutsideState.OtherServer, result.State);
         Assert.Equal("http_" + code, result.Reason);
+    }
+
+    // Read live on 2026-12-12: de1 sent its status codes as numbers (302, 404), the other nodes as strings. Until 0.9.6
+    // a number was read as no code at all, so Trailhead's own 299 from such a node counted as a timeout.
+    [Theory]
+    [InlineData(299, "Working", "trailhead")]
+    [InlineData(404, "OtherServer", "http_404")]
+    [InlineData(302, "OtherServer", "http_302")]
+    public async Task A_status_code_sent_as_a_number_counts_the_same_as_one_sent_as_a_string(int code, string state, string reason)
+    {
+        await using var fake = await FakeCheckHost.StartAsync();
+        fake.Results.Add("{\"de1.node.check-host.net\":[[0,0.3,\"Whatever\"," + code + ",\"203.0.113.7\"]],\"b\":[[0,10,\"Connection timed out\",null,\"203.0.113.7\"]]}");
+
+        var result = await AgainstFakeAsync(fake);
+
+        Assert.Equal((state, reason), (result.State.ToString(), result.Reason));
+    }
+
+    [Fact]
+    public async Task An_answer_that_isnt_Trailheads_logs_what_each_node_saw_and_never_the_address()
+    {
+        await using var fake = await FakeCheckHost.StartAsync();
+        fake.Results.Add("{\"de1.node.check-host.net\":[[0,10,\"Connection timed out\",null,\"203.0.113.7\"]],\"fr2.node.check-host.net\":[[0,0.2,\"Not Found\",\"404\",\"203.0.113.7\"]]}");
+        var log = new ListLogger();
+
+        await AgainstFakeAsync(fake, 8443, log: log);
+
+        var line = Assert.Single(log.Entries.Select(e => e.Text), m => m.Contains("outside check", StringComparison.Ordinal));
+        Assert.Contains("8443", line, StringComparison.Ordinal);
+        Assert.Contains("806dfb", line, StringComparison.Ordinal);
+        Assert.Contains("de1: Connection timed out", line, StringComparison.Ordinal);
+        Assert.Contains("fr2: 404", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("203.0.113.7", log.All, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Trailheads_answer_logs_nothing()
+    {
+        await using var fake = await FakeCheckHost.StartAsync();
+        fake.Results.Add("{\"a\":[[1,0.4,\"Unknown\",\"299\",\"203.0.113.7\"]]}");
+        var log = new ListLogger();
+
+        Assert.Equal(OutsideState.Working, (await AgainstFakeAsync(fake, log: log)).State);
+        Assert.DoesNotContain(log.Entries, e => e.Text.Contains("outside check", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -41,6 +41,21 @@ public sealed class ExtrasRoutesTests : ApiTestBase
 
     private CountingRestart Restarts { get; } = new();
 
+    private bool Prompting { get; set; }
+
+    // Following Edge's port can open the admin prompt for the firewall rule; a second press stacked a second prompt.
+    [Fact]
+    public async Task While_an_admin_prompt_is_open_follow_edge_waits_for_it()
+    {
+        Prompting = true;
+
+        using var response = await SendAsync(HttpMethod.Post, "Trailhead/router/follow-edge");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("prompt_open", Code(response));
+        Assert.Empty(Rig.Router.Igd.Calls);
+    }
+
     internal override WizardServices? MakeWizard()
     {
         _rig = RunnerRig.StartAsync().GetAwaiter().GetResult();
@@ -60,6 +75,7 @@ public sealed class ExtrasRoutesTests : ApiTestBase
                 LanAddress = () => IPAddress.Parse("192.168.1.50"),
                 Drift = _rig.Network.Network.CheckDrift,
                 JournalDamaged = () => false,
+                FirewallPrompting = () => Prompting,
             },
             _ => Task.FromResult<Jellyfin.Plugin.Trailhead.Network.FirewallResult?>(null))
         {

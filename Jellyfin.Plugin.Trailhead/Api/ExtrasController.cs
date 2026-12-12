@@ -127,6 +127,11 @@ public class ExtrasController : ControllerBase
                 return Fail(409, ApiCodes.SetupRunning);
             }
 
+            if (_wizard.FirewallPrompting)
+            {
+                return Fail(409, ApiCodes.PromptOpen);
+            }
+
             // Not the request's token: a forward deleted and not yet added again is the worse end.
             var result = await _wizard.FollowEdgeAsync(CancellationToken.None).ConfigureAwait(false);
             var firewall = result.Firewall.FirstOrDefault(f => f.Outcome is not (Network.FirewallOutcome.Added or Network.FirewallOutcome.NothingNeeded or Network.FirewallOutcome.AlreadyOpen));

@@ -130,6 +130,7 @@
 
   "error.setup_running": "Setup is running. Wait for it to stop, then try again.",
   "error.remove_running": "Remove is running. Wait for it to finish, then try again.",
+  "error.prompt_open": "The admin prompt is already open on the server. Answer it there first.",
   "error.answer_too_late": "Jellyfin's settings are already written. Use Remove to change this.",
   "error.proxy_changed": "The proxy's address changed. Reload this page and check the new address.",
   "error.no_test_link": "There's no test link right now. Make a new one.",
