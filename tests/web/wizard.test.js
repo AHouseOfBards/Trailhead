@@ -121,7 +121,7 @@ test('after the name: the intro and the start step; Start sends the router choic
 
 test('the intro says what Trailhead does, and goes once setup has ended', async (t) => {
     const intro = s.readText(s.HTML_FILE).match(/<section id="th-intro"[\s\S]*?<\/section>/)[0];
-    ['web address', 'certificate', 'one port', 'network settings', 'Remove undoes all of it'].forEach((w) => assert.ok(intro.indexOf(w) !== -1, w));
+    ['domain name', 'certificate', 'one port', 'network settings', 'Remove undoes all of it'].forEach((w) => assert.ok(intro.indexOf(w) !== -1, w));
     const page = await open(t, routes({ 'GET setup': s.ok(ended('working')) }));
     assert.ok(!shown(page, 'th-intro'));
 });
@@ -590,7 +590,7 @@ test('the outside check opt-out says what it does and saves on change', async (t
         'POST settings/checks': s.ok({ OutsideCheckAllowed: false, UpdateCheckAllowed: true })
     }));
     assert.ok(page.el('th-check-outside').checked, 'on by default');
-    assert.strictEqual(en['checks.outsideHint'], 'This asks check-host.net to connect to your web address. They keep a public record of each check.');
+    assert.strictEqual(en['checks.outsideHint'], 'This asks check-host.net to connect to your domain name. They keep a public record of each check.');
     page.el('th-check-outside').checked = false;
     page.el('th-check-outside').dispatch('change');
     await s.flush();
@@ -1073,11 +1073,11 @@ test('an old last check says once what happened and what to do', async (t) => {
     assert.ok(/Scheduled Tasks/.test(text(page, 'th-checked')));
 });
 
-test('the status page says web address, not name, for the address', async (t) => {
-    ['name.current', 'name.change', 'status.nameReady', 'attention.name_taken', 'alert.address.name_gone'].forEach((k) => assert.ok(/web address/i.test(en[k]), k));
+test('the status page says domain name, not name, for the address', async (t) => {
+    ['name.current', 'name.change', 'status.nameReady', 'attention.name_taken', 'alert.address.name_gone'].forEach((k) => assert.ok(/domain name/i.test(en[k]), k));
     assert.ok(!/^Name:/.test(en['name.current']));
     const html = s.readText(s.HTML_FILE);
-    assert.ok(html.indexOf('>Change web address<') !== -1 && html.indexOf('>Change name<') === -1);
+    assert.ok(html.indexOf('>Change domain name<') !== -1 && html.indexOf('>Change name<') === -1);
 });
 
 test('the router panel lists the forward once, and gives the fixed-address advice once', async (t) => {

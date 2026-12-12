@@ -39,7 +39,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         base.OnUninstalling();
     }
 
-    public override string Description => "Remote access for Jellyfin: a web address, a certificate, the router and Jellyfin's own settings, in one guided setup.";
+    public override string Description => "Remote access for Jellyfin: a domain name, a certificate, the router and Jellyfin's own settings, in one guided setup.";
 
     /// <summary>
     /// The setup page and its script. jellyfin-web fetches the script as <c>configurationpage?name=trailhead.js</c>

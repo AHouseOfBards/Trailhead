@@ -20,7 +20,7 @@ public sealed class AddressSyncTask : IScheduledTask
         _logger = logger;
     }
 
-    public string Name => "Keep the web address up to date";
+    public string Name => "Keep the domain name up to date";
 
     public string Key => "TrailheadAddressSync";
 
@@ -84,7 +84,7 @@ public sealed class HealthTask : IScheduledTask
 
     public string Key => "TrailheadHealth";
 
-    public string Description => "Checks the certificate Trailhead serves, its listener, Jellyfin's network settings, the router forward and the web address, and notes problems in the activity log.";
+    public string Description => "Checks the certificate Trailhead serves, its listener, Jellyfin's network settings, the router forward and the domain name, and notes problems in the activity log.";
 
     public string Category => "Trailhead";
 

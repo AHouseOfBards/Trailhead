@@ -53,24 +53,57 @@ test('a saved key and no name: the name step with the finished key as one line a
     assert.strictEqual(page.el('th-parent').value, 'freeddns.org');
 });
 
-test('a saved name: one finished line each, the status line, and Change web address with the note about the old name', async (t) => {
+test('a saved name: one finished line each, the status line, and Change domain name with the note about the old name', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(s.setupState({ DynuKey: 'Saved', Hostname: 'alex.freeddns.org', Renewal: { State: 'Ran', Outcome: 'UpToDate', At: '2026-11-16T10:00:00Z' } }))
     }));
     assert.ok(!shown(page, 'th-step-dynu') && !shown(page, 'th-step-name'));
     assert.ok(shown(page, 'th-done-key') && shown(page, 'th-done-name'));
-    assert.strictEqual(text(page, 'th-done-name-text'), 'Web address: alex.freeddns.org');
+    assert.strictEqual(text(page, 'th-done-name-text'), 'Domain name: alex.freeddns.org');
     assert.strictEqual(text(page, 'th-status'), 'Certificate is up to date. Checked at 2026-11-16T10:00:00Z.');
 
     await page.click('th-change-name');
     assert.ok(shown(page, 'th-step-name'));
     assert.ok(shown(page, 'th-rename-note'));
-    assert.strictEqual(text(page, 'th-heading-name'), 'Your address');
+    assert.strictEqual(text(page, 'th-heading-name'), 'Your domain name');
     assert.ok(shown(page, 'th-name-cancel'));
 
     await page.click('th-name-cancel');
     assert.ok(!shown(page, 'th-step-name'));
     assert.ok(shown(page, 'th-done-name'));
+});
+
+test('step 2 is called "Your domain name" and says in one line what the name is for', async (t) => {
+    const page = await open(t, routes({ 'GET setup': s.ok(s.setupState({ DynuKey: 'Saved' })) }));
+    assert.strictEqual(text(page, 'th-heading-name'), 'Your domain name');
+    assert.strictEqual(text(page, 'th-name-intro'), 'The name you use to reach your server on the web.');
+    assert.ok(shown(page, 'th-name-intro'));
+});
+
+test('each setup step has its own "Step N of 4" line above the heading', async (t) => {
+    const first = await open(t, routes());
+    assert.strictEqual(text(first, 'th-count-dynu'), 'Step 1 of 4');
+    assert.ok(shown(first, 'th-count-dynu'));
+    assert.ok(first.el('th-count-dynu').className.indexOf('th-muted') !== -1);
+
+    const second = await open(t, routes({ 'GET setup': s.ok(s.setupState({ DynuKey: 'Saved' })) }));
+    assert.strictEqual(text(second, 'th-count-name'), 'Step 2 of 4');
+    assert.ok(shown(second, 'th-count-name'));
+
+    const third = await open(t, routes({ 'GET setup': s.ok(s.setupState({ DynuKey: 'Saved', Hostname: 'alex.freeddns.org' })) }));
+    assert.strictEqual(text(third, 'th-count-start'), 'Step 3 of 4');
+    assert.strictEqual(text(third, 'th-count-run'), 'Step 4 of 4');
+});
+
+test('changing the key or the name after setup is not "step 1 of 4"', async (t) => {
+    const page = await open(t, routes({ 'GET setup': s.ok(s.setupState({ DynuKey: 'Saved', Hostname: 'alex.freeddns.org' })) }));
+    await page.click('th-change-key');
+    assert.ok(shown(page, 'th-step-dynu'));
+    assert.ok(!shown(page, 'th-count-dynu'));
+    await page.click('th-key-cancel');
+    await page.click('th-change-name');
+    assert.ok(shown(page, 'th-step-name'));
+    assert.ok(!shown(page, 'th-count-name'));
 });
 
 test('Change key goes back to the Dynu step and Cancel returns', async (t) => {
@@ -386,8 +419,8 @@ test('Claimed: the page shows the name and the status line', async (t) => {
     const page = await claimWith(t, s.ok({ Kind: 'Claimed', Name: 'alex.freeddns.org', Problem: null, Message: 'x', Alternatives: [], Setup: SETUP_NAMED }));
     assert.deepStrictEqual(posts(page, 'name/claim')[0].body, { Label: 'alex', Parent: 'freeddns.org' });
     assert.ok(!shown(page, 'th-step-name'));
-    assert.strictEqual(text(page, 'th-done-name-text'), 'Web address: alex.freeddns.org');
-    assert.strictEqual(text(page, 'th-status'), 'Your web address is alex.freeddns.org.');
+    assert.strictEqual(text(page, 'th-done-name-text'), 'Domain name: alex.freeddns.org');
+    assert.strictEqual(text(page, 'th-status'), 'Your domain name is alex.freeddns.org.');
     assert.strictEqual(text(page, 'th-notice'), en['name.kind.claimed']);
 });
 

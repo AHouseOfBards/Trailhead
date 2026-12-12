@@ -110,7 +110,7 @@ public sealed class RenewalRegistrationTests : IDisposable
         var elsewhere = await services.RenewAsync(CancellationToken.None);
 
         Assert.Equal(RenewalState.NotSetUp, none.State);
-        Assert.Contains("no web address", none.Message);
+        Assert.Contains("no domain name", none.Message);
         Assert.Equal(RenewalState.NotSetUp, noKey.State);
         Assert.Contains("no Dynu key", noKey.Message);
         Assert.Equal(RenewalState.NotSetUp, elsewhere.State);
