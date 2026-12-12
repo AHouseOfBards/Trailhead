@@ -48,7 +48,7 @@ export const IDS = Object.freeze([
     'th-full-name', 'th-copy', 'th-add-open', 'th-recheck', 'th-panel', 'th-panel-open', 'th-panel-blocked', 'th-panel-link',
     'th-interrupted', 'th-heading-interrupted', 'th-interrupted-text', 'th-continue-setup', 'th-remove-instead',
     'th-step-start', 'th-heading-start', 'th-router-later', 'th-start',
-    'th-step-run', 'th-heading-run', 'th-run-list', 'th-run-now', 'th-cert-progress',
+    'th-step-run', 'th-heading-run', 'th-run-list', 'th-run-now', 'th-run-hint', 'th-cert-progress',
     'th-findings', 'th-findings-list',
     'th-public', 'th-allow-public', 'th-public-result', 'th-public-manual', 'th-public-steps', 'th-public-retry',
     'th-q-proxy', 'th-heading-proxy', 'th-proxy-signs', 'th-proxy-trust-hint', 'th-proxy-keep', 'th-proxy-trust', 'th-proxy-full',
@@ -62,9 +62,9 @@ export const IDS = Object.freeze([
     'th-phone', 'th-heading-phone', 'th-phone-start', 'th-phone-box', 'th-phone-qr', 'th-phone-url', 'th-phone-copy',
     'th-phone-state', 'th-phone-new', 'th-phone-failed',
     'th-attention', 'th-heading-attention', 'th-attention-list', 'th-public-note', 'th-public-note-ok',
-    'th-drift', 'th-drift-list', 'th-restart-box', 'th-restart-now', 'th-journal', 'th-journal-ack',
-    'th-router', 'th-router-text', 'th-router-values', 'th-router-copy',
-    'th-guide', 'th-guide-matched', 'th-guide-pick', 'th-guide-steps', 'th-guide-fields', 'th-guide-note', 'th-guide-source-box', 'th-guide-source',
+    'th-drift', 'th-drift-list', 'th-restart-box', 'th-restart-line', 'th-restart-now', 'th-journal', 'th-journal-ack',
+    'th-router', 'th-router-text', 'th-router-values', 'th-router-reservation', 'th-router-copy',
+    'th-guide', 'th-guide-matched', 'th-guide-pick', 'th-guide-steps','th-guide-note', 'th-guide-source-box', 'th-guide-source',
     'th-ports', 'th-ports-list', 'th-ports-none', 'th-ports-auto', 'th-check-outside', 'th-check-update',
     'th-diagnostics', 'th-diagnostics-addresses', 'th-diagnostics-download',
     'th-docker', 'th-docker-ports', 'th-docker-copy', 'th-firewall', 'th-firewall-text', 'th-firewall-steps', 'th-firewall-admin',
@@ -514,7 +514,22 @@ export function createController(view, env) {
     let language = 'en';
     let shown = false;
 
-    const $ = function (id) { return view.querySelector('#' + id); };
+    // The two message lines and the public-network box are moved next to the button that caused them. A list that is
+    // rebuilt takes them with it, and then a lookup by id finds nothing: every later action threw, and a success
+    // showed "Couldn't reach Jellyfin". So they are held here, and homeMessages() puts them back before a rebuild.
+    const kept = {};
+    ['th-notice', 'th-error', 'th-public'].forEach(function (id) { kept[id] = view.querySelector('#' + id); });
+    const keptHome = { 'th-notice': 'th-done-name', 'th-error': 'th-notice', 'th-public': 'th-findings' };
+
+    const $ = function (id) { return kept[id] || view.querySelector('#' + id); };
+
+    function homeMessages() {
+        ['th-notice', 'th-error', 'th-public'].forEach(function (id) {
+            const node = kept[id];
+            const home = $(keptHome[id]);
+            if (node && home && home.insertAdjacentElement && node.previousElementSibling !== home) { home.insertAdjacentElement('afterend', node); }
+        });
+    }
 
     // ------------------------------------------------------------ text
 
@@ -572,15 +587,31 @@ export function createController(view, env) {
         place(el);
     }
 
-    // A message goes under the row of the button that caused it, not at the top of the page out of sight.
-    function place(el) {
-        const anchor = ui.anchor;
-        if (!anchor || !anchor.isConnected || anchor.hidden || !anchor.parentNode) {
-            if (el.scrollIntoView) { el.scrollIntoView({ block: 'nearest' }); }
-            return;
+    // A button that is still on screen. offsetParent is null for one inside a hidden box.
+    function onScreen(node) {
+        return !!node && node.isConnected !== false && !node.hidden && node.offsetParent !== null;
+    }
+
+    function within(node, ancestor) {
+        for (let n = node; n; n = n.parentNode) {
+            if (n === ancestor) { return true; }
         }
-        const row = anchor.parentNode.className && String(anchor.parentNode.className).indexOf('th-row') !== -1 ? anchor.parentNode : anchor;
-        if (row.insertAdjacentElement) { row.insertAdjacentElement('afterend', el); }
+        return false;
+    }
+
+    // A message goes under the row of the button that caused it, not at the top of the page out of sight. When that
+    // button was rebuilt away (Trust, Close these), it goes where the item was: at the top of "Needs attention".
+    function place(node) {
+        const anchor = ui.anchor;
+        if (within(anchor, node)) {
+            // The button is inside the box being placed (Try again in the public-network box): it is already there.
+        } else if (onScreen(anchor) && anchor.parentNode) {
+            const row = anchor.parentNode.className && String(anchor.parentNode.className).indexOf('th-row') !== -1 ? anchor.parentNode : anchor;
+            if (row.insertAdjacentElement) { row.insertAdjacentElement('afterend', node); }
+        } else if (ui.fromAttention && onScreen($('th-attention')) && $('th-heading-attention').insertAdjacentElement) {
+            $('th-heading-attention').insertAdjacentElement('afterend', node);
+        }
+        if (node.scrollIntoView) { node.scrollIntoView({ block: 'nearest' }); }
     }
 
     function clearMessages() {
@@ -588,10 +619,16 @@ export function createController(view, env) {
         show('th-notice', false);
     }
 
-    function notice(text) {
-        const el = setText('th-notice', text);
-        el.hidden = !text;
-        if (text) { place(el); }
+    // The steps, when there are any, go under the sentence as a numbered list.
+    function notice(text, steps) {
+        const node = setText('th-notice', text);
+        node.hidden = !text;
+        if (text && steps && steps.length) {
+            const ol = el('ol', undefined, 'th-steps');
+            steps.forEach(function (line) { ol.appendChild(el('li', line)); });
+            node.appendChild(ol);
+        }
+        if (text) { place(node); }
     }
 
     // ------------------------------------------------------------ drawing
@@ -653,6 +690,7 @@ export function createController(view, env) {
 
     function fillList(id, lines) {
         const list = $(id);
+        homeMessages();
         list.textContent = '';
         lines.forEach(function (line) { list.appendChild(typeof line === 'string' ? el('li', line) : line); });
         return lines.length;
@@ -713,8 +751,13 @@ export function createController(view, env) {
             const key = s.mark === 'done' ? 'setup.stepDone' : (s.mark === 'now' ? 'setup.stepNow' : 'setup.stepNext');
             return el('li', t(key, { step: name }), s.mark === 'now' ? 'th-status' : (s.mark === 'next' ? 'th-muted' : ''));
         }));
-        // The router step also adds the firewall rule, which may need the admin prompt on the server.
-        setText('th-run-now', r.Step ? tOr('setup.step.' + r.Step, 'page.generic') + (r.Step === 'Router' ? ' ' + t('setup.routerPrompt') : '') : '');
+        setText('th-run-now', r.Step ? tOr('setup.step.' + r.Step, 'page.generic') : '');
+        // The router step also adds the firewall rule, which may need the admin prompt on the server. Only a Windows
+        // server reports a network profile, so only there does the sentence name Windows.
+        const hint = $('th-run-hint');
+        const windows = !!state.Check && String(state.Check.WindowsProfile || 'Unknown') !== 'Unknown';
+        hint.textContent = r.Step === 'Router' ? t(windows ? 'setup.routerPrompt' : 'setup.routerPromptOther') : '';
+        hint.hidden = !hint.textContent;
         const c = r.Certificate;
         const progress = $('th-cert-progress');
         if (c && r.Step === 'Certificate') {
@@ -841,7 +884,7 @@ export function createController(view, env) {
         if (status.Router && !docker) {
             const key = routerKey(status.RouterOutcome);
             setText('th-router-text', key && has(key) ? t(key, { port: status.Router.ExternalPort }) : t('router.manual'));
-            fillList('th-router-values', routerLines(status.Router).map(function (l) { return t(l.key, l.args); }));
+            drawRouterValues();
             // Folded when the router took the forward; open when the admin has to add it.
             if (!ui.routerFoldSet) {
                 $('th-router').open = !(status.RouterOutcome === 'Mapped' || status.RouterOutcome === 'MappedWithLease' || status.RouterOutcome === 'AlreadyForwarded');
@@ -866,8 +909,9 @@ export function createController(view, env) {
         if (!wanted) { return; }
         setText('th-firewall-text', t('firewall.' + outcome));
         const list = $('th-firewall-steps');
+        homeMessages();
         list.textContent = '';
-        firewallSteps(steps).forEach(function (s) { list.appendChild(el('li', t(s[0], Object.assign({}, s[1], { profiles: tOr('firewall.profiles.' + s[1].profiles, 'page.generic') })))); });
+        firewallSteps(steps).forEach(function (s) { list.appendChild(el('li', stepLine(s))); });
         show('th-firewall-admin', !!command);
         if (command) { setText('th-firewall-command', command); }
     }
@@ -913,6 +957,7 @@ export function createController(view, env) {
     function renderAttention() {
         const items = ((status && status.Attention) || []).filter(function (i) { return has(attentionLine(i).key) || has('attention.' + i.Id); });
         const list = $('th-attention-list');
+        homeMessages();
         list.textContent = '';
         items.forEach(function (item) {
             const line = attentionLine(item);
@@ -944,6 +989,7 @@ export function createController(view, env) {
         $('th-ports-auto').checked = !!ports.AutoApprove;
         const grants = ports.Grants || [];
         const list = $('th-ports-list');
+        homeMessages();
         list.textContent = '';
         grants.forEach(function (g) {
             const line = grantLine(g);
@@ -985,10 +1031,29 @@ export function createController(view, env) {
         drawGuide();
     }
 
+    // The one list of the forward's values. The guide's own field list repeated all of it but the service name, so
+    // that name is added here and the guide refers to this list.
+    function routerValueLines() {
+        const lines = routerLines(status && status.Router).map(function (l) { return t(l.key, l.args); });
+        const guide = ui.guide && ui.guide.Guide;
+        ((guide && guide.Fields) || []).filter(function (f) { return f.Key === 'service' && has('guide.field.service'); }).forEach(function (f) {
+            lines.push(t('guide.field.service') + ': ' + f.Value);
+        });
+        return lines;
+    }
+
+    function drawRouterValues() {
+        fillList('th-router-values', routerValueLines());
+    }
+
     function drawGuide() {
         const res = ui.guide;
         const guide = res && res.Guide;
         show('th-guide', !!guide);
+        drawRouterValues();
+        // The guide's steps already say to reserve the address. Said twice, it read as two jobs.
+        const reserved = !!guide && (guide.Steps || []).some(function (s) { return (s.Key === 'reserve' || s.Key === 'reserveGeneric') && has('guide.step.' + s.Key); });
+        show('th-router-reservation', !reserved);
         if (!guide) { return; }
         const select = $('th-guide-pick');
         const choices = res.Choices || [];
@@ -1012,7 +1077,6 @@ export function createController(view, env) {
         matched.hidden = !(res.Matched && !guide.IsGeneric && !ui.guidePick);
         matched.textContent = matched.hidden ? '' : t('guide.matched', { name: guide.Name });
         fillList('th-guide-steps', (guide.Steps || []).filter(function (s) { return has('guide.step.' + s.Key); }).map(function (s) { return t('guide.step.' + s.Key, s.Values || {}); }));
-        fillList('th-guide-fields', (guide.Fields || []).filter(function (f) { return has('guide.field.' + f.Key); }).map(function (f) { return t('guide.field.' + f.Key) + ': ' + f.Value; }));
         const note = $('th-guide-note');
         note.hidden = !guide.Note;
         note.textContent = guide.Note || '';
@@ -1032,21 +1096,27 @@ export function createController(view, env) {
 
     function renderDrift() {
         const items = ((status && status.Drift) || []).filter(function (d) { return d.State === 'Changed' || d.State === 'SavedNotInEffect'; });
+        const changed = items.filter(function (d) { return d.State === 'Changed'; });
+        const waiting = items.filter(function (d) { return d.State === 'SavedNotInEffect'; });
         const list = $('th-drift-list');
+        homeMessages();
         list.textContent = '';
-        items.forEach(function (d) {
+        changed.forEach(function (d) {
             const li = el('li');
             const setting = tOr(settingKey(d.Key), 'setting.other');
-            li.appendChild(el('p', t('drift.' + d.State, { setting: setting })));
-            if (d.State === 'Changed') {
-                const row = el('div', undefined, 'th-row');
-                row.appendChild(button(t('drift.putBack'), function () { putBack(d.Key, setting); }));
-                li.appendChild(row);
-            }
+            li.appendChild(el('p', t('drift.Changed', { setting: setting })));
+            const row = el('div', undefined, 'th-row');
+            row.appendChild(button(t('drift.putBack'), function () { putBack(d.Key, setting); }));
+            li.appendChild(row);
             list.appendChild(li);
         });
-        // A saved setting waiting for a restart: a button, never a restart on its own.
-        show('th-restart-box', items.some(function (d) { return d.State === 'SavedNotInEffect'; }));
+        // Settings waiting for a restart get one line and one button, never a restart on its own. A per-setting line
+        // above the general one said the same thing twice.
+        const line = waiting.length === 1
+            ? t('drift.SavedNotInEffect', { setting: tOr(settingKey(waiting[0].Key), 'setting.other') })
+            : t('restart.needed');
+        setText('th-restart-line', line);
+        show('th-restart-box', waiting.length > 0);
         show('th-drift', items.length > 0);
     }
 
@@ -1061,6 +1131,7 @@ export function createController(view, env) {
         const btn = ui.clicked || null;
         ui.clicked = null;
         ui.anchor = btn;
+        ui.fromAttention = within(btn, $('th-attention-list'));
         clearMessages();
         if (btn) {
             btn.disabled = true;
@@ -1079,10 +1150,16 @@ export function createController(view, env) {
         });
     }
 
-    // A rebuilt list or a button that hid itself left keyboard focus on the page body. Focus goes to the message,
-    // or else to the heading of the box the button was in.
+    // Disabling the button for the call dropped keyboard focus on the page body, and a rebuilt list or a button that
+    // hid itself leaves it there. The button gets it back when it is still on screen. Otherwise it goes to the
+    // message, or else to the heading of the box the button was in. Focus the person moved elsewhere is left alone.
     function keepFocus(btn) {
-        if (!btn || (btn.isConnected && !btn.hidden && btn.offsetParent !== null)) { return; }
+        const active = doc.activeElement;
+        if (!btn || (active && active !== doc.body && active !== btn)) { return; }
+        if (onScreen(btn)) {
+            if (btn.focus) { btn.focus(); }
+            return;
+        }
         const message = !$('th-error').hidden ? $('th-error') : (!$('th-notice').hidden ? $('th-notice') : null);
         const target = message || (!$('th-attention').hidden ? $('th-heading-attention') : $('th-heading-status'));
         if (target && target.focus) { target.focus(); }
@@ -1204,8 +1281,16 @@ export function createController(view, env) {
 
     function runChecks() {
         return act(function () {
+            const before = $('th-checked').textContent;
             setText('th-checked', t('statusPage.checking'));
-            return call('POST', 'health/run').then(reloadStatus);
+            // On a failure "Checking" would stay beside the error.
+            // The status reload reports its own failure and leaves no status, so that case is caught here too.
+            return call('POST', 'health/run').then(reloadStatus).then(function () {
+                if (!status) { setText('th-checked', before); }
+            }, function (err) {
+                setText('th-checked', before);
+                return Promise.reject(err);
+            });
         });
     }
 
@@ -1215,6 +1300,21 @@ export function createController(view, env) {
                 return reloadStatus().then(function () { notice(t('drift.done', { setting: setting })); });
             });
         });
+    }
+
+    function stepLine(s) {
+        const args = Object.assign({}, s[1]);
+        if (args.profiles !== undefined) { args.profiles = tOr('firewall.profiles.' + args.profiles, 'page.generic'); }
+        return t(s[0], args);
+    }
+
+    // The prompt on the server was declined or couldn't be shown: say what the steps do, then list them. The steps
+    // delete rules when Add is false, so "add the firewall rule" would send the admin the wrong way.
+    function manualNotice(outcome, steps) {
+        const declined = outcome === 'Declined';
+        const removing = !!steps && steps.Add === false;
+        const key = removing ? (declined ? 'attention.blocksDeclined' : 'attention.blocksManual') : 'firewall.' + (declined ? 'Declined' : 'Manual');
+        notice(t(key), firewallSteps(steps).map(stepLine));
     }
 
     function fix(kind, item) {
@@ -1228,8 +1328,7 @@ export function createController(view, env) {
                     if (outcome === 'Removed') {
                         return reloadStatus().then(function () { notice(t('attention.blocksRemoved')); });
                     }
-                    const lines = firewallSteps(res && res.Steps).map(function (s) { return t(s[0], s[1]); });
-                    notice([t('firewall.' + (outcome === 'Declined' ? 'Declined' : 'Manual'))].concat(lines).join(' '));
+                    manualNotice(outcome, res && res.Steps);
                     return undefined;
                 }, function (err) { done(); return Promise.reject(err); });
             }
@@ -1253,8 +1352,7 @@ export function createController(view, env) {
                     waited();
                     const fw = res && res.Firewall;
                     if (fw) {
-                        const lines = firewallSteps(fw.Steps).map(function (s) { return t(s[0], s[1]); });
-                        return reloadStatus().then(function () { notice([t('firewall.' + (fw.Outcome === 'Declined' ? 'Declined' : 'Manual'))].concat(lines).join(' ')); });
+                        return reloadStatus().then(function () { manualNotice(fw.Outcome, fw.Steps); });
                     }
                     return reloadStatus().then(function () { notice(t(res && res.MovedTo ? 'attention.edgeNotFollowed' : 'attention.edgeFollowed')); });
                 }, function (err) { waited(); return Promise.reject(err); });
@@ -1279,11 +1377,11 @@ export function createController(view, env) {
     function portAction(action, key) {
         return act(function () {
             return call('POST', 'ports/' + action, { Key: key }).then(function (res) {
+                ui.ports = action === 'approve' ? (res && res.Ports) || ui.ports : res || ui.ports;
+                renderPorts();
                 if (action === 'approve' && res && res.Refused) {
                     notice(t('ports.refused', { reason: tOr('ports.status.' + res.Refused, 'page.generic') }));
                 }
-                ui.ports = action === 'approve' ? (res && res.Ports) || ui.ports : res || ui.ports;
-                renderPorts();
             });
         });
     }
@@ -1361,13 +1459,17 @@ export function createController(view, env) {
                 const list = $('th-public-steps');
                 list.textContent = '';
                 if (manual) {
-                    firewallSteps(res.Steps).forEach(function (s) { list.appendChild(el('li', t(s[0], Object.assign({}, s[1], { profiles: tOr('firewall.profiles.' + s[1].profiles, 'page.generic') })))); });
+                    firewallSteps(res.Steps).forEach(function (s) { list.appendChild(el('li', stepLine(s))); });
                 }
                 result.textContent = outcome === 'Added' ? t('public.added') : (outcome === 'NothingNeeded' ? t('public.nothing') : (manual ? t('firewall.' + outcome) : ''));
                 result.hidden = !result.textContent;
                 // On the status page the box is only there for steps; any other answer goes in the notice line.
                 if (currentPhase() === 'status' && !manual && outcome !== 'Added' && result.textContent) { notice(result.textContent); }
-                if (currentPhase() === 'status') { renderPublic('status'); }
+                if (currentPhase() === 'status') {
+                    renderPublic('status');
+                    // The steps go inside the attention item whose button asked for them, not above "Remote access".
+                    if (manual) { place($('th-public')); }
+                }
                 if (outcome === 'Added' && currentPhase() === 'status') {
                     return reloadStatus().then(function () { notice(t('public.added')); });
                 }
@@ -1888,7 +1990,7 @@ export function createController(view, env) {
     }
 
     function routerCopyText() {
-        const lines = [t('router.values')].concat(routerLines(status && status.Router).map(function (l) { return t(l.key, l.args); }));
+        const lines = [t('router.values')].concat(routerValueLines());
         lines.push(t('router.reservation'));
         return lines.join('\n');
     }

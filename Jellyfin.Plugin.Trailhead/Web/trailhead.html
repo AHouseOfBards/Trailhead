@@ -70,10 +70,10 @@
         </div>
         <div id="th-done-name" class="th-line" hidden>
             <p id="th-done-name-text"></p>
-            <button id="th-change-name" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.change">Change name</span></button>
+            <button id="th-change-name" is="emby-button" type="button" class="raised emby-button"><span data-i18n="name.change">Change web address</span></button>
         </div>
 
-        <p id="th-notice" class="th-message" role="status" tabindex="-1" hidden></p>
+        <div id="th-notice" class="th-message" role="status" tabindex="-1" hidden></div>
         <p id="th-error" class="th-message th-bad" role="alert" tabindex="-1" hidden></p>
 
         <section id="th-step-dynu" hidden>
@@ -108,7 +108,7 @@
 
         <section id="th-step-name" hidden>
             <h3 id="th-heading-name" class="sectionTitle" tabindex="-1" data-i18n="name.heading">Your address</h3>
-            <p id="th-rename-note" hidden data-i18n="name.renameNote">The old name stays on your Dynu account.</p>
+            <p id="th-rename-note" hidden data-i18n="name.renameNote">The old web address stays on your Dynu account.</p>
             <form id="th-name-form" autocomplete="off">
                 <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="th-label" data-i18n="name.labelLabel">Name</label>
@@ -181,6 +181,7 @@
             <h3 id="th-heading-run" class="sectionTitle" tabindex="-1" data-i18n="setup.runHeading">Setting up</h3>
             <ol id="th-run-list" class="th-list"></ol>
             <p id="th-run-now" role="status"></p>
+            <p id="th-run-hint" class="th-muted" role="status" hidden></p>
             <p id="th-cert-progress" class="th-muted" role="status" hidden></p>
         </section>
 
@@ -200,7 +201,7 @@
             <div id="th-public-manual" hidden>
                 <ol id="th-public-steps" class="th-steps"></ol>
                 <div class="th-row">
-                    <button id="th-public-retry" is="emby-button" type="button" class="raised emby-button"><span data-i18n="firewall.tryAgain">Try again</span></button>
+                    <button id="th-public-retry" is="emby-button" type="button" class="raised emby-button button-submit"><span data-i18n="firewall.tryAgain">Try again</span></button>
                 </div>
             </div>
         </div>
@@ -326,7 +327,7 @@
                 <h4 class="sectionTitle" data-i18n="drift.heading">Changed since setup</h4>
                 <ul id="th-drift-list" class="th-list"></ul>
                 <div id="th-restart-box" hidden>
-                    <p data-i18n="restart.needed">Some settings wait for Jellyfin to restart.</p>
+                    <p id="th-restart-line">Some settings wait for Jellyfin to restart.</p>
                     <button id="th-restart-now" is="emby-button" type="button" class="raised emby-button"><span data-i18n="restart.button">Restart Jellyfin</span></button>
                 </div>
             </div>
@@ -340,7 +341,7 @@
                 <summary class="sectionTitle" data-i18n="router.values">Your router settings</summary>
                 <p id="th-router-text"></p>
                 <ul id="th-router-values" class="th-list"></ul>
-                <p data-i18n="router.reservation">Give this server a fixed address on your router (a DHCP reservation), so the forward keeps working.</p>
+                <p id="th-router-reservation" data-i18n="router.reservation">Give this server a fixed address on your router (a DHCP reservation), so the forward keeps working.</p>
                 <p class="th-muted" data-i18n="router.keep">Keep these for when the router is replaced or reset.</p>
                 <button id="th-router-copy" is="emby-button" type="button" class="raised emby-button"><span data-i18n="page.copy">Copy</span></button>
                 <div id="th-guide" hidden>
@@ -351,7 +352,6 @@
                         <select id="th-guide-pick" is="emby-select"></select>
                     </div>
                     <ol id="th-guide-steps" class="th-list"></ol>
-                    <ul id="th-guide-fields" class="th-list"></ul>
                     <p id="th-guide-note" class="th-muted" hidden></p>
                     <p id="th-guide-source-box" class="th-muted" hidden><a id="th-guide-source" target="_blank" rel="noopener noreferrer" data-i18n="guide.source">Where these steps come from</a></p>
                 </div>
