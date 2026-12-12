@@ -530,6 +530,25 @@ test('status: a move that ends waiting for the router says so', async (t) => {
     assert.strictEqual(text(page, 'th-notice'), en['movePort.waiting'].replace('{port}', '8443'));
 });
 
+// The owner's console on 0.9.4: "t.toLowerCase is not a function at createElement ... at button ... at
+// renderAttention". Jellyfin's polyfill takes (name, 'is-name'); a browser without it takes { is }.
+test('Jellyfin buttons are made the way the page finds createElement, with the polyfill and without', async (t) => {
+    for (const nativeElements of [false, true]) {
+        const page = await s.startPage(routes({
+            'GET setup': s.ok(ended('works_at_home', 'port_taken')),
+            'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'port_taken', Attention: [{ Id: 'router_lease', Fingerprint: '1', Fix: null, Values: null }] }))
+        }), { nativeElements });
+        t.after(() => page.restoreConsole());
+        await page.show();
+        assert.ok(!shown(page, 'th-error'), 'an error: ' + text(page, 'th-error'));
+        assert.strictEqual(attentionTexts(page).length, 1);
+        assert.strictEqual(attentionButton(page, 0, 0).getAttribute('is'), 'emby-button');
+        const buttons = page.doc.created.filter((c) => c.tag === 'button');
+        assert.ok(buttons.length > 0);
+        assert.deepStrictEqual(buttons.map((c) => c.ext).slice(-1), nativeElements ? [{ is: 'emby-button' }] : ['emby-button']);
+    }
+});
+
 test('status: a move that never ends stops asking and says to reload later', async (t) => {
     const page = await open(t, portTaken({
         'POST setup/move-port': s.ok({ Outcome: 'started' }),

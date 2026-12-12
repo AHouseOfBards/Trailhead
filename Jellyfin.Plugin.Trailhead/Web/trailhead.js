@@ -1041,12 +1041,27 @@ export function createController(view, env) {
         });
     }
 
+    // A Jellyfin custom element (emby-button, emby-checkbox), created with is: so Jellyfin upgrades it; setting the
+    // attribute afterwards never does. Jellyfin's custom-elements polyfill replaces createElement with the old form,
+    // (name, 'is-name'), and lower-cases the second argument: the options object threw "toLowerCase is not a
+    // function", so every list with a button (the attention box, Remove, alternatives) failed to draw. The owner's
+    // console showed it; the page had been saying "Couldn't reach Jellyfin" for it. A browser without the polyfill
+    // takes the options object.
+    function custom(tag, is) {
+        let node;
+        try {
+            node = doc.createElement(tag, { is: is });
+        } catch (e) {
+            node = doc.createElement(tag, is);
+        }
+        node.setAttribute('is', is);
+        return node;
+    }
+
     function button(text, onClick, primary) {
-        // Created with is: so Jellyfin upgrades it; setting the attribute afterwards never does.
-        const b = doc.createElement('button', { is: 'emby-button' });
+        const b = custom('button', 'emby-button');
         b.className = 'raised emby-button' + (primary ? ' button-submit' : '');
         b.setAttribute('type', 'button');
-        b.setAttribute('is', 'emby-button');
         b.appendChild(el('span', text));
         b.addEventListener('click', function (e) {
             ui.clicked = b;
@@ -1796,9 +1811,8 @@ export function createController(view, env) {
         holder.textContent = '';
         (plan.Settings || []).forEach(function (s) {
             const label = el('label');
-            const box = doc.createElement('input', { is: 'emby-checkbox' });
+            const box = custom('input', 'emby-checkbox');
             box.setAttribute('type', 'checkbox');
-            box.setAttribute('is', 'emby-checkbox');
             box.setAttribute('data-id', s.Id);
             box.checked = false;
             label.appendChild(box);
@@ -2020,9 +2034,8 @@ export function createController(view, env) {
         const holder = $('th-alt-buttons');
         holder.textContent = '';
         (res.Alternatives || []).slice(0, MAX_ALTERNATIVES).forEach(function (full) {
-            const b = doc.createElement('button', { is: 'emby-button' });
+            const b = custom('button', 'emby-button');
             b.setAttribute('type', 'button');
-            b.setAttribute('is', 'emby-button');
             b.className = 'raised emby-button';
             b.textContent = full;
             b.addEventListener('click', function () { pickAlternative(full); });

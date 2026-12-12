@@ -286,14 +286,27 @@ async function startPage(routes, options) {
     });
     focus.active = null;
     const body = new FakeElement('body');
-    const doc = { body, createElement: (tag) => new FakeElement(tag), get activeElement() { return focus.active || body; } };
+    // Jellyfin 12's custom-elements polyfill (seen in the owner's console) replaces createElement with the old
+    // (name, 'is-name') form and lower-cases the second argument, so an options object throws there. That's the
+    // default here, the page's real setting; nativeElements is a browser without it.
+    const created = [];
+    const doc = {
+        body,
+        created,
+        createElement(tag, ext) {
+            if (ext !== undefined && !o.nativeElements) { ext.toLowerCase(); }
+            created.push({ tag, ext });
+            return new FakeElement(tag);
+        },
+        get activeElement() { return focus.active || body; }
+    };
     const controller = mod.createController(dom.view, {
         win, doc, apiClient: api,
         language: o.language || { userId: 'user1', storage: { getItem: () => '' }, htmlLang: 'en-US', dataCulture: '', navigatorLanguage: 'en-US' },
         formatTime: (iso) => 'at ' + iso
     });
     const page = {
-        mod, dom, win, api, controller, consoleCalls,
+        mod, dom, win, api, controller, consoleCalls, doc,
         el: (id) => dom.byId[id],
         // Whatever has keyboard focus: an element, or the body once focus was dropped.
         active: () => doc.activeElement,
