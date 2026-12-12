@@ -291,7 +291,7 @@ public sealed class AddressSyncTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task T52_a_name_Trailhead_made_that_went_from_the_account_is_claimed_again_quietly()
+    public async Task A_name_Trailhead_made_that_went_from_the_account_is_claimed_again_quietly()
     {
         const string gone = "gone-name.freeddns.org";
         Config.Hostname = gone;
@@ -308,7 +308,7 @@ public sealed class AddressSyncTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task T52_a_name_the_admin_made_is_never_created_again()
+    public async Task A_name_the_admin_made_is_never_created_again()
     {
         Config.Hostname = "gone-name.freeddns.org";
         Config.NameCreatedByTrailhead = string.Empty;
@@ -321,7 +321,7 @@ public sealed class AddressSyncTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task T52_a_name_someone_else_took_is_name_taken_and_a_fault()
+    public async Task A_name_someone_else_took_is_name_taken_and_a_fault()
     {
         const string taken = "taken-name.freeddns.org";
         _dynu.AddForeignDomain(taken);

@@ -125,7 +125,7 @@ public sealed class HealthServiceTests : IDisposable
         await _rig.RunAsync();
 
         var overview = _rig.Sink.All.Last().Overview;
-        Assert.Contains("turning outside connections away: Jellyfin doesn't trust it yet, so restart Jellyfin.", overview, StringComparison.Ordinal);
+        Assert.Contains("turning outside connections away: Jellyfin doesn't trust Trailhead yet, so restart Jellyfin.", overview, StringComparison.Ordinal);
         Assert.DoesNotContain(GateReasons.NotTrusted, overview, StringComparison.Ordinal);
     }
 
@@ -304,7 +304,7 @@ public sealed class HealthServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task T53_the_outside_checker_is_asked_at_most_once_a_day_unless_the_admin_asks()
+    public async Task The_outside_checker_is_asked_at_most_once_a_day_unless_the_admin_asks()
     {
         _rig.Sync = new SyncStatus(SyncOutcome.Unchanged, _rig.Time.GetUtcNow(), null, false);
         _rig.Outside.Answer = new OutsideResult(OutsideState.PortOpen, "connected");
@@ -332,7 +332,7 @@ public sealed class HealthServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task T53_switched_off_is_no_run_so_turning_it_back_on_asks_at_once()
+    public async Task Switched_off_is_no_run_so_turning_it_back_on_asks_at_once()
     {
         _rig.Sync = new SyncStatus(SyncOutcome.Unchanged, _rig.Time.GetUtcNow(), null, false);
         await _rig.RunAsync();
@@ -349,7 +349,7 @@ public sealed class HealthServiceTests : IDisposable
     private static UpdateStatus Update(bool newer) => new(true, "12.4.0", newer ? "12.5.0" : "12.4.0", newer, DateTimeOffset.UnixEpoch, null, null);
 
     [Fact]
-    public async Task T49_a_newer_Jellyfin_is_one_alert_then_a_daily_reminder_then_cleared()
+    public async Task A_newer_Jellyfin_is_one_alert_then_a_daily_reminder_then_cleared()
     {
         var newer = true;
         _rig.UpdateWith = _ => Task.FromResult(Update(newer));
@@ -491,7 +491,7 @@ public sealed class ServedCertificateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task T52_edge_down_that_wont_start_alerts_only_after_the_listeners_grace()
+    public async Task Edge_down_that_wont_start_alerts_only_after_the_listeners_grace()
     {
         using var rig = new HealthRig();
         rig.HasCertificate = true;
@@ -518,11 +518,11 @@ public sealed class ServedCertificateTests : IAsyncLifetime
 
         // One fault, one line: the listener check says the same thing without a second alert line.
         Assert.False(rig.Check(later, CheckIds.Listener).Alerting);
-        Assert.Contains("listener isn't running", Assert.Single(rig.Sink.All).Overview, StringComparison.Ordinal);
+        Assert.Contains("port isn't running", Assert.Single(rig.Sink.All).Overview, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task T52_edge_down_is_started_again_quietly_and_nothing_is_said()
+    public async Task Edge_down_is_started_again_quietly_and_nothing_is_said()
     {
         await _edge.StartEdgeAsync();
         await _edge.StopEdgeAsync();
@@ -545,7 +545,7 @@ public sealed class ServedCertificateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task T52_a_served_certificate_that_isnt_the_stored_one_is_reloaded_quietly()
+    public async Task A_served_certificate_that_isnt_the_stored_one_is_reloaded_quietly()
     {
         await _edge.StartEdgeAsync();
         using var rig = new HealthRig();
@@ -568,7 +568,7 @@ public sealed class ServedCertificateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task T52_a_repair_that_throws_is_still_quiet_inside_the_grace()
+    public async Task A_repair_that_throws_is_still_quiet_inside_the_grace()
     {
         using var rig = new HealthRig();
         rig.HasCertificate = true;

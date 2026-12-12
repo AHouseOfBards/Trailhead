@@ -51,12 +51,12 @@ public class RouterCatalogTests
     [InlineData("upnpPath")]
     [InlineData("upnpSource")]
     [InlineData("UPnPPath")]
-    public void T46_a_field_for_turning_UPnP_on_is_refused(string field)
+    public void A_field_for_turning_UPnP_on_is_refused(string field)
         => Assert.Throws<InvalidDataException>(() => RouterCatalog.Load(
             "{\"acme\":{\"name\":\"Acme\",\"match\":{\"vendor\":[\"Acme\"]},\"path\":\"x\",\"source\":\"s\",\"" + field + "\":\"Advanced → UPnP\"},\"_default\":{\"name\":\"Your router\",\"path\":\"y\"}}"));
 
     [Fact]
-    public void T46_no_entry_says_anything_about_UPnP()
+    public void No_entry_says_anything_about_UPnP()
     {
         // The raw file too, so a field the loader doesn't know can't carry the advice past it.
         using var stream = typeof(RouterCatalog).Assembly.GetManifestResourceStream("Trailhead.routers.json");

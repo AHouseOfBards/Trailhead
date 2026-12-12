@@ -57,7 +57,7 @@ public sealed class SetupRunnerTests
 
     [Theory]
     [MemberData(nameof(Steps))]
-    public async Task T39_interrupted_after_any_step_and_started_again_ends_exactly_as_an_uninterrupted_run(string stepName)
+    public async Task Interrupted_after_any_step_and_started_again_ends_exactly_as_an_uninterrupted_run(string stepName)
     {
         await using var clean = await ProvenRig();
         await clean.RunThroughAsync();

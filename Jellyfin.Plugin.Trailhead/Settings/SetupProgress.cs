@@ -31,7 +31,7 @@ internal sealed class SetupAnswers
     /// <summary>The home subnet the admin confirmed for Docker, or null when none was asked or given.</summary>
     public string? DockerSubnet { get; set; }
 
-    /// <summary>The admin chose "Finish the router later".</summary>
+    /// <summary>The admin chose "Leave the router for later".</summary>
     public bool FinishRouterLater { get; set; }
 
     /// <summary>What to do about a reverse proxy the check found: <see cref="ProxyChoices"/>, or null when not asked.</summary>

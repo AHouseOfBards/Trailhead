@@ -35,7 +35,7 @@
       "banner": ["ASUS"]
     },
     "path": "WAN → Virtual Server / Port Forwarding",
-    "note": "Switch 'Enable Port Forwarding' to ON first. It is off by default and the table will not accept rows until it is. Then use 'Add profile'.",
+    "note": "Switch 'Enable Port Forwarding' to ON first. It is off by default and the table will not accept rows until it is. Then use 'Add profile'. Older ASUSWRT calls the page Virtual Server and lists the rules on the page instead.",
     "reservationPath": "LAN → DHCP Server → Manually Assigned IP around the DHCP list",
     "source": "https://www.asus.com/support/faq/1037906/"
   },
@@ -244,7 +244,7 @@
       "banner": ["Sky Hub", "Sky Max Hub", "SR102", "SR203", "SR213"]
     },
     "path": "My Sky app → Broadband → Product Settings → Advanced settings",
-    "note": "On the Max Hub the settings are in the Sky app. On a Sky Hub 4 or earlier they are at http://192.168.0.1 under Advanced → Security → Services → Add Service.",
+    "note": "On the Max Hub the settings are in the Sky app. On an older Sky Hub (4 or earlier) they are at http://192.168.0.1 under Advanced → Security → Services → Add Service.",
     "reservationPath": "the same Advanced settings screen, where the device is selected before the ports",
     "source": "https://helpforum.sky.com/t5/Sky-Broadband/Sky-Hub-How-to-Configure-Port-Forwarding/ta-p/707150"
   },
