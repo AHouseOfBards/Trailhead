@@ -1297,20 +1297,41 @@ internal sealed class SetupRunner : IDisposable
                 return MovePortOutcomes.Running;
             }
 
+            _moving = true;
             work = Task.Run(() => MovePortCoreAsync(known, _stopping.Token));
             _run = work;
         }
 
+        var outcome = MovePortOutcomes.Failed;
         try
         {
-            return await work.ConfigureAwait(false);
+            outcome = await work.ConfigureAwait(false);
+            return outcome;
         }
         catch (Exception e)
         {
             _logger.LogWarning("Trailhead couldn't move to its own port ({Error})", e.GetType().Name);
-            return MovePortOutcomes.Failed;
+            return outcome;
+        }
+        finally
+        {
+            _lastMove = outcome;
+            _moving = false;
         }
     }
+
+    private volatile bool _moving;
+    private volatile string? _lastMove;
+
+    /// <summary>
+    /// True while a move runs, from the page or from the health run. The page asks, so a reload mid-move shows the
+    /// move going on and doesn't offer the button again (owner's test: after a reload it offered "Use port 8443"
+    /// while the move it had started was still running).
+    /// </summary>
+    internal bool MoveRunning => _moving;
+
+    /// <summary>How the last move since Jellyfin started ended, whoever started it. Null: none yet.</summary>
+    internal string? LastMoveOutcome => _lastMove;
 
     private async Task<string> MovePortCoreAsync(OutsideResult? known, CancellationToken ct)
     {

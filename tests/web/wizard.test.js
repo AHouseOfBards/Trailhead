@@ -418,28 +418,37 @@ const portTaken = (extra) => routes(Object.assign({
 }, extra));
 
 test('status: Use port 8443 says it is working, asks until the move ends, then says how it ended', async (t) => {
+    // Before the press (the page's own look at load) and after the move: none running.
+    let pressed = false;
+    let polls = 0;
     const answers = [s.ok({ Running: true, Outcome: null }), s.fail(502, 'bad_gateway'), s.ok({ Running: false, Outcome: 'moved' })];
     const page = await open(t, portTaken({
-        'POST setup/move-port': s.ok({ Outcome: 'started' }),
-        'GET setup/move-port': () => answers.shift()
+        'POST setup/move-port': () => { pressed = true; return s.ok({ Outcome: 'started' }); },
+        'GET setup/move-port': () => {
+            if (!pressed || answers.length === 0) { return s.ok({ Running: false, Outcome: pressed ? 'moved' : null }); }
+            polls++;
+            return answers.shift();
+        }
     }));
     await page.click('th-end-fix-button');
     assert.strictEqual(text(page, 'th-notice'), en['movePort.working'].replace('{port}', '8443'));
     assert.ok(!shown(page, 'th-error'), 'no error while it runs');
+    assert.ok(!shown(page, 'th-end-fix'), 'the button is not offered while it runs');
 
     await page.win.tick(page.mod.MOVE_POLL_MS);
-    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 1);
+    assert.strictEqual(polls, 1);
     assert.strictEqual(text(page, 'th-notice'), en['movePort.working'].replace('{port}', '8443'));
 
     await page.win.tick(page.mod.MOVE_POLL_MS);
-    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 2, 'a lost answer is asked again');
+    assert.strictEqual(polls, 2, 'a lost answer is asked again');
     assert.ok(!shown(page, 'th-error'), 'one lost answer is not an error');
 
     await page.win.tick(page.mod.MOVE_POLL_MS);
-    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 3);
+    assert.strictEqual(polls, 3);
     assert.strictEqual(text(page, 'th-notice'), en['movePort.moved'].replace('{port}', '8443'));
+    const after = calls(page, 'GET', 'setup/move-port').length;
     await page.win.tick(page.mod.MOVE_POLL_MS * 3);
-    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 3, 'it stops asking once the move ended');
+    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, after, 'it stops asking once the move ended');
 });
 
 // The owner's 0.9.3 test, with the status and health from the diagnostics (address redacted): the move ended
@@ -549,14 +558,130 @@ test('Jellyfin buttons are made the way the page finds createElement, with the p
     }
 });
 
-test('status: a move that never ends stops asking and says to reload later', async (t) => {
+// The owner's test on 0.9.5: the router guide showed its note and no steps. The server sends whole text keys
+// ("guide.step.path"); the page and these tests' fake guides used short ones, so the tests passed and the page drew
+// nothing. The keys here come from RouterGuides.cs itself.
+test('the router guide draws every step the server can send, with the keys the server sends', async (t) => {
+    const cs = s.readText(require('node:path').join(s.WEB, '..', 'Router', 'Guide', 'RouterGuides.cs'));
+    const keys = (prefix) => Array.from(cs.matchAll(/internal const string \w+ = "([A-Za-z.]+)";/g)).map((m) => m[1]).filter((k) => k.startsWith(prefix));
+    const steps = keys('guide.step.');
+    const fields = keys('guide.field.');
+    assert.ok(steps.length >= 6 && fields.length >= 4, 'the keys were not read: ' + steps.concat(fields).join(', '));
+    steps.concat(fields).forEach((k) => assert.ok(en[k], 'no text for ' + k));
+
+    const values = { url: 'http://192.168.1.1', path: 'Advanced > Port forwarding', where: 'LAN settings' };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('works_at_home', 'not_reachable')),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'not_reachable', RouterOutcome: 'manual_NoRouter' })),
+        'GET router/guide': s.ok({
+            Guide: { Key: 'verizon', Name: 'Verizon (Fios)', IsGeneric: false, NoInbound: false, Path: values.path, Note: 'A note.', Source: null,
+                Fields: fields.map((k) => ({ Key: k, Value: 'x' })), Steps: steps.map((k) => ({ Key: k, Values: values })) },
+            Matched: true, Choices: []
+        })
+    }));
+    assert.strictEqual(items(page, 'th-guide-steps').length, steps.length);
+    assert.ok(items(page, 'th-router-values').some((v) => v === en['guide.field.service'] + ': x'), 'the service name line');
+});
+
+// The owner's test on 0.9.5: after a reload mid-move the page offered "Use port 8443" again.
+test('status: a move still going when the page loads is shown and followed, and its button is not offered', async (t) => {
+    const answers = [s.ok({ Running: true, Outcome: null }), s.ok({ Running: true, Outcome: null }), s.ok({ Running: false, Outcome: 'moved' })];
     const page = await open(t, portTaken({
-        'POST setup/move-port': s.ok({ Outcome: 'started' }),
-        'GET setup/move-port': s.ok({ Running: true, Outcome: null })
+        'GET setup/move-port': () => answers.shift() || s.ok({ Running: false, Outcome: 'moved' })
+    }));
+    assert.ok(!shown(page, 'th-end-fix'), 'Use port 8443 offered while the move runs');
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.working'].replace('{port}', '8443'));
+    assert.strictEqual(calls(page, 'POST', 'setup/move-port').length, 0);
+
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.ok(!shown(page, 'th-end-fix'));
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.moved'].replace('{port}', '8443'));
+});
+
+test('status: with no move going, the page loads as before and offers the button', async (t) => {
+    const page = await open(t, portTaken({ 'GET setup/move-port': s.ok({ Running: false, Outcome: null }) }));
+    assert.ok(shown(page, 'th-end-fix'));
+    assert.ok(!shown(page, 'th-notice'));
+});
+
+test('status: a check still going when the page loads says so, offers no Run checks, and redraws when it ends', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET health': seq([s.ok({ Report: null, Stale: true, Running: true }), s.ok({ Report: null, Stale: true, Running: true }), s.ok({ Report: null, Stale: false, Running: false })])
+    }));
+    assert.strictEqual(text(page, 'th-checked'), en['statusPage.checking']);
+    assert.ok(!shown(page, 'th-run-checks'), 'Run checks now offered while a check runs');
+
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.ok(!shown(page, 'th-run-checks'));
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.ok(shown(page, 'th-run-checks'));
+    assert.notStrictEqual(text(page, 'th-checked'), en['statusPage.checking']);
+    assert.strictEqual(calls(page, 'POST', 'health/run').length, 0);
+});
+
+test('status: when the fix is Run checks now, the details do not offer the same button again', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('works_at_home', 'router_waiting')),
+        'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'router_waiting' }))
+    }));
+    assert.ok(shown(page, 'th-end-fix'));
+    assert.strictEqual(page.el('th-end-fix-button').getAttribute('data-fix'), 'check_now');
+    assert.ok(!shown(page, 'th-run-checks'), 'two Run checks now buttons');
+});
+
+test('status: when the fix is Restart, the waiting settings keep their line but not a second Restart', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ Drift: [{ Key: 'network.KnownProxies', State: 'SavedNotInEffect' }] })),
+        'GET health': s.ok({ Report: { CheckedAt: '2026-12-11T10:00:00Z', Overall: 'problem', Checks: [
+            { Id: 'settings', State: 'Problem', Code: 'saved_not_in_effect', Facts: {} }
+        ] }, Stale: false })
+    }));
+    assert.ok(shown(page, 'th-end-fix'));
+    assert.strictEqual(page.el('th-end-fix-button').getAttribute('data-fix'), 'restart');
+    assert.ok(shown(page, 'th-restart-box'), 'the line stays');
+    assert.ok(!shown(page, 'th-restart-now'), 'two Restart buttons');
+});
+
+test('status: an admin prompt already open when the page loads says so and offers no second prompt until it is answered', async (t) => {
+    const declined = { FirewallOutcome: 'Declined', FirewallSteps: WINDOWS_STEPS };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': seq([
+            s.ok(statusView(Object.assign({ Attention: [PUBLIC_ITEM], FirewallPrompting: true }, declined))),
+            s.ok(statusView(Object.assign({ Attention: [PUBLIC_ITEM], FirewallPrompting: true }, declined))),
+            s.ok(statusView(Object.assign({ Attention: [PUBLIC_ITEM], FirewallPrompting: false }, declined)))
+        ])
+    }));
+    assert.strictEqual(text(page, 'th-notice'), en['firewall.prompt']);
+    assert.strictEqual(page.el('th-attention-list').children[0].children.slice(-1)[0].children.length, 1, 'only Dismiss while the prompt is open');
+    assert.ok(shown(page, 'th-firewall') && !shown(page, 'th-firewall-retry'), 'Try again offered while the prompt is open');
+
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.ok(!shown(page, 'th-firewall-retry'));
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.ok(shown(page, 'th-firewall-retry'));
+    assert.strictEqual(attentionButton(page, 0, 0).children[0].textContent, en['attention.fix.allow_public']);
+    assert.ok(!shown(page, 'th-notice'));
+    assert.strictEqual(calls(page, 'POST', 'firewall/allow-public').length + calls(page, 'POST', 'firewall/retry').length, 0);
+});
+
+test('status: a move that never ends stops asking and says to reload later', async (t) => {
+    let pressed = false;
+    let polls = 0;
+    const page = await open(t, portTaken({
+        'POST setup/move-port': () => { pressed = true; return s.ok({ Outcome: 'started' }); },
+        'GET setup/move-port': () => {
+            if (!pressed) { return s.ok({ Running: false, Outcome: null }); }
+            polls++;
+            return s.ok({ Running: true, Outcome: null });
+        }
     }));
     await page.click('th-end-fix-button');
     await page.win.tick(page.mod.MOVE_POLL_MS * (page.mod.MOVE_GIVE_UP_POLLS + 5));
-    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, page.mod.MOVE_GIVE_UP_POLLS);
+    assert.strictEqual(polls, page.mod.MOVE_GIVE_UP_POLLS);
     assert.strictEqual(text(page, 'th-notice'), en['movePort.still_running']);
 });
 
@@ -879,8 +1004,8 @@ test('ports: a waiting request has Approve; a refusal is said in words', async (
 test('the router guide: matched by the router, the picker changes it, every step in words', async (t) => {
     const guide = (key, name, generic) => ({
         Key: key, Name: name, IsGeneric: generic, NoInbound: false, Path: 'Advanced > Port forwarding', Note: null, Source: 'https://example.com/help',
-        Fields: [{ Key: 'externalPort', Value: '443' }, { Key: 'protocol', Value: 'TCP' }],
-        Steps: [{ Key: 'open', Values: { url: 'http://192.168.1.1' } }, { Key: 'path', Values: { path: 'Advanced > Port forwarding' } }, { Key: 'add', Values: {} }]
+        Fields: [{ Key: 'guide.field.externalPort', Value: '443' }, { Key: 'guide.field.protocol', Value: 'TCP' }],
+        Steps: [{ Key: 'guide.step.open', Values: { url: 'http://192.168.1.1' } }, { Key: 'guide.step.path', Values: { path: 'Advanced > Port forwarding' } }, { Key: 'guide.step.add', Values: {} }]
     });
     const page = await open(t, routes({
         'GET setup': s.ok(ended('works_at_home', 'not_reachable')),
@@ -1342,12 +1467,12 @@ test('the status page says domain name, not name, for the address', async (t) =>
 test('the router panel lists the forward once, and gives the fixed-address advice once', async (t) => {
     const guide = (steps) => ({
         Guide: { Key: 'asus', Name: 'ASUS', IsGeneric: false, NoInbound: false, Path: 'Advanced', Note: null, Source: null,
-            Fields: [{ Key: 'service', Value: 'Trailhead' }, { Key: 'externalPort', Value: '443' }, { Key: 'internalPort', Value: '8443' }, { Key: 'protocol', Value: 'TCP' }, { Key: 'device', Value: '192.168.1.50' }],
+            Fields: [{ Key: 'guide.field.service', Value: 'Trailhead' }, { Key: 'guide.field.externalPort', Value: '443' }, { Key: 'guide.field.internalPort', Value: '8443' }, { Key: 'guide.field.protocol', Value: 'TCP' }, { Key: 'guide.field.device', Value: '192.168.1.50' }],
             Steps: steps },
         Matched: true, Choices: []
     });
     const statusRoutes = { 'GET setup': s.ok(ended('works_at_home', 'not_reachable')), 'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'not_reachable', RouterOutcome: 'manual_NoRouter' })) };
-    const page = await open(t, routes(Object.assign({ 'GET router/guide': s.ok(guide([{ Key: 'open', Values: {} }, { Key: 'add', Values: {} }, { Key: 'reserve', Values: { where: 'LAN settings' } }])) }, statusRoutes)));
+    const page = await open(t, routes(Object.assign({ 'GET router/guide': s.ok(guide([{ Key: 'guide.step.open', Values: {} }, { Key: 'guide.step.add', Values: {} }, { Key: 'guide.step.reserve', Values: { where: 'LAN settings' } }])) }, statusRoutes)));
     const values = items(page, 'th-router-values');
     assert.strictEqual(values.length, 5, 'ports, address and protocol once, plus the service name');
     assert.ok(values.indexOf(en['guide.field.service'] + ': Trailhead') !== -1);

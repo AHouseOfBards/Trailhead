@@ -37,7 +37,7 @@ public class HealthController : ControllerBase
         {
             var service = _health.Health;
             var report = service.Last;
-            return Task.FromResult<IActionResult>(Ok(new { Report = report, Stale = service.IsStale(report) }));
+            return Task.FromResult<IActionResult>(Ok(new { Report = report, Stale = service.IsStale(report), Running = service.IsRunning }));
         });
 
     /// <summary>Runs the health check now (or waits for the one already running) and answers its report.</summary>

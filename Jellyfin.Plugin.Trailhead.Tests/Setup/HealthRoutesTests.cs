@@ -17,6 +17,7 @@ public sealed class HealthRoutesTests : ApiTestBase
         using var doc = await JsonAsync(response);
         Assert.Equal(System.Text.Json.JsonValueKind.Null, doc.RootElement.GetProperty("Report").ValueKind);
         Assert.True(doc.RootElement.GetProperty("Stale").GetBoolean());
+        Assert.False(doc.RootElement.GetProperty("Running").GetBoolean());
     }
 
     [Fact]

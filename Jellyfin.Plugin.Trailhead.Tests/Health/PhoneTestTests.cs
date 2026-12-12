@@ -54,6 +54,23 @@ public sealed class PhoneTestTests : IAsyncLifetime
         Assert.False(JellyfinSaw(".trailhead"));
     }
 
+    // The outside checker's token through the real listener. Nothing ran this end to end; on the owner's server every
+    // check of the token timed out while the same port answered other paths.
+    [Fact]
+    public async Task A_live_check_token_is_answered_299_and_the_response_ends()
+    {
+        await _rig.StartEdgeAsync();
+        var token = _phone.CreateCheckToken();
+        using var client = _rig.Client("127.0.0.5");
+        using var request = new HttpRequestMessage(HttpMethod.Get, PhoneTest.CheckPrefix + token);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var response = await client.Http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cts.Token);
+
+        Assert.Equal(PhoneTest.CheckStatus, (int)response.StatusCode);
+        Assert.Equal(0, response.Content.Headers.ContentLength);
+        Assert.False(JellyfinSaw(".trailhead"));
+    }
+
     [Fact]
     public async Task A_link_opened_from_outside_works_once()
     {

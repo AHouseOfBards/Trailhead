@@ -193,7 +193,8 @@ for server admins. The rule allows Jellyfin's program on the listener's port onl
 `POST /trailhead/firewall/remove-blocks` removes the enabled Windows Firewall rules that block Jellyfin's program on
 the way in (Windows makes them when someone presses Cancel on its first popup for Jellyfin). It answers
 `{ Outcome, Steps }`: `Removed`, `Declined` or `Manual`. Each rule is recorded before it is removed, and Remove puts it
-back. The status page's `FirewallPrompting` is true while an admin prompt is up.
+back. The status page's `FirewallPrompting` is true while an admin prompt is up; while it is, `firewall/allow-public`,
+`firewall/retry`, `firewall/remove-blocks` and `router/follow-edge` answer 409 `prompt_open` rather than open a second.
 
 `GET /trailhead/strings/{lang}` answers one flat object of key to text. `lang` is a language tag such as `en` or
 `pt-br`. One that Trailhead has no table for answers in the closest language it has, or English.
@@ -217,6 +218,7 @@ come with `Retry-After`.
 | `not_set_up` | 409 | There is no name yet, so there is nothing to test. |
 | `setup_running` | 409 | Setup is running; the route waits for it to stop. |
 | `remove_running` | 409 | Remove is running; `setup/run`, `setup/phone-failed` and a second `remove` wait for it. |
+| `prompt_open` | 409 | An admin prompt is already up on the server; the firewall routes wait for it to be answered. |
 | `answer_too_late` | 409 | Jellyfin's settings are already written, so this answer can't change them. Remove is the way back. |
 | `proxy_changed` | 409 | The proxy address the check offers isn't the one sent: the page is out of date. |
 | `not_found` | 404 | Trailhead has no undo record for that setting. |

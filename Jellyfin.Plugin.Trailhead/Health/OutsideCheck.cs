@@ -174,7 +174,15 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
                 var verdict = Read(result);
                 if (verdict is not null || _time.GetUtcNow() >= until)
                 {
-                    return verdict ?? new OutsideResult(OutsideState.CouldNotCheck, "no_answer");
+                    verdict ??= new OutsideResult(OutsideState.CouldNotCheck, "no_answer");
+                    if (verdict.State != OutsideState.Working)
+                    {
+                        // The owner's 0.9.5 server saw only timeouts while checks made by hand got through; the log
+                        // had nothing to tell them apart. The request id is check-host's public record of the check.
+                        _logger.LogInformation("The outside check of port {Port} answered {Reason} (check-host {Id}: {Nodes})", port, verdict.Reason, id, Nodes(result));
+                    }
+
+                    return verdict;
                 }
             }
         }
@@ -222,7 +230,7 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
             }
 
             var entry = v[0];
-            var code = entry[3].ValueKind == JsonValueKind.String && int.TryParse(entry[3].GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var c) ? c : (int?)null;
+            var code = Code(entry[3]);
             if (code == Edge.PhoneTest.CheckStatus)
             {
                 return new OutsideResult(OutsideState.Working, "trailhead");
@@ -261,6 +269,49 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
         }
 
         return new OutsideResult(OutsideState.NotReachable, refused > 0 ? "refused" : "timeout");
+    }
+
+    /// <summary>
+    /// A node's status code. Most nodes send it as a string ("404"), but some send a number (404): read live on
+    /// 2026-12-12, de1 answered 302 and 404 as numbers. Only the string was read until 0.9.6, so a node that got
+    /// Trailhead's 299 as a number was counted as a timeout.
+    /// </summary>
+    private static int? Code(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String when int.TryParse(value.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var c) => c,
+        JsonValueKind.Number when value.TryGetInt32(out var n) && n >= 0 => n,
+        _ => null,
+    };
+
+    /// <summary>
+    /// What each node said, for the log when the answer isn't Trailhead's: "de1: 404; fr2: Connection timed out".
+    /// Never the address at the end of each entry: that is the server's public IP.
+    /// </summary>
+    internal static string Nodes(JsonDocument? doc)
+    {
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return string.Empty;
+        }
+
+        var parts = new List<string>();
+        foreach (var node in doc.RootElement.EnumerateObject())
+        {
+            var name = node.Name.Split('.')[0];
+            var v = node.Value;
+            if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() == 0 || v[0].ValueKind != JsonValueKind.Array || v[0].GetArrayLength() < 4)
+            {
+                parts.Add(name + ": none");
+                continue;
+            }
+
+            var said = Code(v[0][3]) is { } code
+                ? code.ToString(CultureInfo.InvariantCulture)
+                : v[0][2].ValueKind == JsonValueKind.String ? v[0][2].GetString() ?? string.Empty : string.Empty;
+            parts.Add(name + ": " + (said.Length > 80 ? said[..80] : said));
+        }
+
+        return string.Join("; ", parts);
     }
 
     public void Dispose()

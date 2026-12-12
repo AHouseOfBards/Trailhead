@@ -107,7 +107,7 @@ export const FALLBACK = Object.freeze({
 });
 
 const ERROR_CODES = ['dynu_key_invalid', 'dynu_key_rejected', 'dynu_key_missing', 'dynu_unavailable', 'rate_limited',
-    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'remove_running', 'answer_too_late', 'proxy_changed', 'not_found', 'no_test_link', 'no_listener', 'internal', 'page'];
+    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'remove_running', 'prompt_open', 'answer_too_late', 'proxy_changed', 'not_found', 'no_test_link', 'no_listener', 'internal', 'page'];
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -577,6 +577,9 @@ export function createController(view, env) {
         lastFocus: '',
         acting: false,
         busyLine: false,
+        moving: false,
+        checking: false,
+        prompting: false,
         pollTimer: null,
         phoneTimer: null,
         restartWait: null,
@@ -922,6 +925,7 @@ export function createController(view, env) {
         const wanted = phase === 'stopped' && !!state.Check && !!state.Check.CanAllowOnPublic && (state.Done || []).indexOf('Certificate') !== -1;
         show('th-public', wanted || !$('th-public-manual').hidden && phase === 'status');
         show('th-allow-public', phase !== 'status');
+        show('th-public-retry', !ui.prompting);
     }
 
     function renderStatus() {
@@ -940,8 +944,12 @@ export function createController(view, env) {
         const reason = $('th-end-reason');
         reason.hidden = !why;
         reason.textContent = why;
-        show('th-end-fix', !!view.fix);
-        if (view.fix) {
+        // While a move runs (this page's, a reload's, another tab's or the health run's) its button isn't offered again.
+        const fixShown = !!view.fix && !(ui.moving && view.fix.kind === 'move_port') && !promptBlocks(view.fix.kind);
+        show('th-end-fix', fixShown);
+        // The fix is Run checks now itself: the one in the details would be the same button twice (owner's test).
+        show('th-run-checks', !(fixShown && view.fix.kind === 'check_now'));
+        if (fixShown) {
             setText('th-end-fix-text', t(view.fix.key, view.fix.args));
             $('th-end-fix-button').setAttribute('data-fix', view.fix.kind);
         }
@@ -953,8 +961,15 @@ export function createController(view, env) {
         }
 
         const age = ageFor(status.LastHealthAgeSeconds);
-        const checked = setText('th-checked', t(age.key, age.args) + (status.HealthStale && status.LastHealth ? ' ' + t('statusPage.stale') : ''));
-        checked.className = status.HealthStale && status.LastHealth ? 'th-warn' : '';
+        // A check going on (this page's, a reload's, the ten-minute task's) says so, and isn't offered again.
+        const checked = ui.checking
+            ? setText('th-checked', t('statusPage.checking'))
+            : setText('th-checked', t(age.key, age.args) + (status.HealthStale && status.LastHealth ? ' ' + t('statusPage.stale') : ''));
+        checked.className = !ui.checking && status.HealthStale && status.LastHealth ? 'th-warn' : '';
+        if (ui.checking) {
+            show('th-run-checks', false);
+            if (fixShown && view.fix.kind === 'check_now') { show('th-end-fix', false); }
+        }
         setText('th-cert', status.CertificateExpires ? t('statusPage.certificate', { date: formatTime(status.CertificateExpires) }) : t('statusPage.noCertificate'));
         show('th-test-certs', status.TestCertificates === true);
         const r = status.Router;
@@ -1016,6 +1031,14 @@ export function createController(view, env) {
         firewallSteps(steps).forEach(function (s) { list.appendChild(el('li', stepLine(s))); });
         show('th-firewall-admin', !!command);
         if (command) { setText('th-firewall-command', command); }
+        show('th-firewall-retry', !ui.prompting);
+    }
+
+    // Fixes that open the admin prompt on the server. While one is open (a reload, another tab) they aren't offered:
+    // a second press would stack a second prompt behind the first.
+    const PROMPT_FIXES = ['allow_public', 'remove_blocks', 'follow_edge'];
+    function promptBlocks(kind) {
+        return ui.prompting && PROMPT_FIXES.indexOf(kind) !== -1;
     }
 
     // A silent rule answers at once; a prompt waits for someone at the server. Only then is it worth saying.
@@ -1089,7 +1112,7 @@ export function createController(view, env) {
                 li.appendChild(a);
             }
             const row = el('div', undefined, 'th-row');
-            if (item.Fix && has('attention.fix.' + item.Fix)) {
+            if (item.Fix && has('attention.fix.' + item.Fix) && !promptBlocks(item.Fix)) {
                 row.appendChild(button(t('attention.fix.' + item.Fix, item.Values || {}), function () { fix(item.Fix, item); }, true));
             }
             row.appendChild(button(t('attention.dismiss'), function () { dismiss(item); }));
@@ -1153,7 +1176,7 @@ export function createController(view, env) {
     function routerValueLines() {
         const lines = routerLines(status && status.Router).map(function (l) { return t(l.key, l.args); });
         const guide = ui.guide && ui.guide.Guide;
-        ((guide && guide.Fields) || []).filter(function (f) { return f.Key === 'service' && has('guide.field.service'); }).forEach(function (f) {
+        ((guide && guide.Fields) || []).filter(function (f) { return f.Key === 'guide.field.service' && has(f.Key); }).forEach(function (f) {
             lines.push(t('guide.field.service') + ': ' + f.Value);
         });
         return lines;
@@ -1169,7 +1192,7 @@ export function createController(view, env) {
         show('th-guide', !!guide);
         drawRouterValues();
         // The guide's steps already say to reserve the address. Said twice, it read as two jobs.
-        const reserved = !!guide && (guide.Steps || []).some(function (s) { return (s.Key === 'reserve' || s.Key === 'reserveGeneric') && has('guide.step.' + s.Key); });
+        const reserved = !!guide && (guide.Steps || []).some(function (s) { return (s.Key === 'guide.step.reserve' || s.Key === 'guide.step.reserveGeneric') && has(s.Key); });
         show('th-router-reservation', !reserved);
         if (!guide) { return; }
         const select = $('th-guide-pick');
@@ -1193,7 +1216,9 @@ export function createController(view, env) {
         const matched = $('th-guide-matched');
         matched.hidden = !(res.Matched && !guide.IsGeneric && !ui.guidePick);
         matched.textContent = matched.hidden ? '' : t('guide.matched', { name: guide.Name });
-        fillList('th-guide-steps', (guide.Steps || []).filter(function (s) { return has('guide.step.' + s.Key); }).map(function (s) { return t('guide.step.' + s.Key, s.Values || {}); }));
+        // The server sends each step's whole text key (RouterGuides.StepKeys, "guide.step.path"). The page used to add
+        // "guide.step." again, found no such text and drew no steps at all: the owner saw only the router's note.
+        fillList('th-guide-steps', (guide.Steps || []).filter(function (s) { return /^guide\.step\./.test(s.Key) && has(s.Key); }).map(function (s) { return t(s.Key, s.Values || {}); }));
         const note = $('th-guide-note');
         note.hidden = !guide.Note;
         note.textContent = guide.Note || '';
@@ -1236,7 +1261,10 @@ export function createController(view, env) {
             ? t('drift.SavedNotInEffect', { setting: tOr(settingKey(waiting[0].Key), 'setting.other') })
             : t('restart.needed');
         setText('th-restart-line', line);
+        // When the status line's one fix is already Restart, a second Restart button here is the same button twice; the line stays.
+        const restartFix = !!(statusState(status, health).fix && statusState(status, health).fix.kind === 'restart');
         show('th-restart-box', waiting.length > 0);
+        show('th-restart-now', !restartFix);
         show('th-drift', items.length > 0);
     }
 
@@ -1396,14 +1424,29 @@ export function createController(view, env) {
     function loadStatus() {
         if (ui.statusLoading) { return Promise.resolve(); }
         ui.statusLoading = true;
-        const healthCall = call('GET', 'health').then(function (res) { return res && res.Report; }, function () { return null; });
+        const healthCall = call('GET', 'health').then(function (res) { return res || null; }, function () { return null; });
         const portsCall = call('GET', 'ports').then(function (res) { return res || null; }, function () { return null; });
-        return Promise.all([call('GET', 'status'), healthCall, portsCall]).then(function (both) {
+        // A move or a check still going after a reload is shown and followed, not offered again (owner's test).
+        const moveCall = ui.moving ? Promise.resolve(null) : call('GET', 'setup/move-port').then(function (res) { return res || null; }, function () { return null; });
+        return Promise.all([call('GET', 'status'), healthCall, portsCall, moveCall]).then(function (both) {
             status = both[0] || {};
-            health = both[1];
+            health = both[1] && both[1].Report;
             ui.ports = both[2];
             ui.statusLoading = false;
+            const onStatus = currentPhase() === 'status';
+            const moving = onStatus && !!(both[3] && both[3].Running);
+            const checking = onStatus && !!(both[1] && both[1].Running);
+            if (moving) { ui.moving = true; }
+            ui.checking = checking;
+            ui.prompting = onStatus && status.FirewallPrompting === true;
             render();
+            if (moving) {
+                followMove();
+            } else if (checking) {
+                followChecks();
+            } else if (ui.prompting) {
+                followPrompt();
+            }
             if (currentPhase() === 'status' && status.EndState === 'works_at_home' && !ui.phoneLink) { peekPhone(); }
         }, function (err) {
             ui.statusLoading = false;
@@ -1428,6 +1471,55 @@ export function createController(view, env) {
             }, function (err) {
                 setText('th-checked', before);
                 return Promise.reject(err);
+            });
+        });
+    }
+
+    // A check found running when the page loads: say so and wait for it, rather than offer a second one.
+    function followChecks() {
+        return act(function () {
+            ui.checking = true;
+            render();
+            return waitForChecks(1).then(function () {
+                ui.checking = false;
+                return reloadStatus();
+            }, function (err) {
+                ui.checking = false;
+                render();
+                return Promise.reject(err);
+            });
+        });
+    }
+
+    function waitForChecks(poll) {
+        return waitWhile('health', function (res) { return !!(res && res.Running); }, poll);
+    }
+
+    // An admin prompt open on the server when the page loads: say so, and offer its buttons again once it's answered.
+    function followPrompt() {
+        return act(function () {
+            notice(t('firewall.prompt'));
+            return waitWhile('status', function (res) { return !!(res && res.FirewallPrompting === true); }, 1).then(function () {
+                ui.prompting = false;
+                show('th-notice', false);
+                return reloadStatus();
+            }, function (err) {
+                ui.prompting = false;
+                render();
+                return Promise.reject(err);
+            });
+        });
+    }
+
+    // Polls a GET until it no longer says the work is going on, or until the page gives up on it.
+    function waitWhile(path, going, poll) {
+        return new Promise(function (resolve) { win.setTimeout(resolve, MOVE_POLL_MS); }).then(function () {
+            return call('GET', path).then(function (res) {
+                if (!going(res) || poll >= MOVE_GIVE_UP_POLLS) { return undefined; }
+                return waitWhile(path, going, poll + 1);
+            }, function () {
+                if (poll >= MOVE_GIVE_UP_POLLS) { return undefined; }
+                return waitWhile(path, going, poll + 1);
             });
         });
     }
@@ -1562,10 +1654,30 @@ export function createController(view, env) {
                 if (!res || res.Outcome !== 'started') {
                     return finishMove((res && res.Outcome) || 'failed', port);
                 }
-                notice(t('movePort.working', { port: port }));
-                ui.busyLine = true;
-                return waitForMove(1).then(function (outcome) { return finishMove(outcome, port); });
+                return waitAndFinish(port);
             });
+        });
+    }
+
+    // A move found running when the page loads (a reload, another tab, the health run): say so and follow it.
+    function followMove() {
+        const port = (status && status.Router && status.Router.InternalPort) || '';
+        return act(function () { return waitAndFinish(port); });
+    }
+
+    function waitAndFinish(port) {
+        ui.moving = true;
+        render();
+        notice(t('movePort.working', { port: port }));
+        ui.busyLine = true;
+        return waitForMove(1).then(function (outcome) {
+            // Given up asking, the move still runs: its button stays away, and the page doesn't start following again.
+            ui.moving = outcome === 'still_running';
+            return finishMove(outcome, port);
+        }, function (err) {
+            ui.moving = false;
+            render();
+            return Promise.reject(err);
         });
     }
 
