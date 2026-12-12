@@ -123,7 +123,7 @@
             </span>
             <h2 class="sectionTitle" data-i18n="page.title">Trailhead</h2>
         </div>
-        <p id="th-loading" role="status" data-i18n="page.loading">Loading</p>
+        <p id="th-loading" role="status" data-i18n="page.loading">Loading…</p>
         <p id="th-status" class="th-status" role="status" hidden></p>
 
         <section id="th-intro" class="th-box" hidden>
@@ -263,7 +263,7 @@
         </section>
 
         <div id="th-public" class="th-box" hidden>
-            <h4 class="sectionTitle" data-i18n="public.heading">Windows firewall</h4>
+            <h4 class="sectionTitle" data-i18n="public.heading">Windows Firewall</h4>
             <p data-i18n="public.text">Windows treats this network as public, so its firewall blocks Trailhead's port, even from your home devices.</p>
             <p class="th-muted" data-i18n="public.what">This adds one firewall rule for public networks too, for Jellyfin and Trailhead's one port only. Remove deletes it.</p>
             <div class="th-row">
@@ -292,7 +292,7 @@
 
         <section id="th-q-admin" class="th-box" hidden>
             <h3 id="th-heading-admin" class="sectionTitle th-warn" tabindex="-1" data-i18n="question.admin_warning.heading">An administrator has no password</h3>
-            <p data-i18n="question.admin_warning">An administrator account has no password. Once Jellyfin is reachable from outside, anyone could sign in as it. Set a password in Dashboard, Users.</p>
+            <p data-i18n="question.admin_warning">Once Jellyfin is reachable from outside, anyone could sign in as the administrator that has no password. Set a password in Dashboard, Users.</p>
             <div class="th-row">
                 <button id="th-admin-ok" is="emby-button" type="button" class="raised button-submit emby-button"><span data-i18n="question.admin_warning.ok">I've seen this</span></button>
             </div>
