@@ -63,7 +63,7 @@ export const IDS = Object.freeze([
     'th-restart', 'th-heading-restart', 'th-restart-live', 'th-restart-list', 'th-restart-wait',
     'th-stopped', 'th-heading-stopped', 'th-stopped-text', 'th-stopped-detail', 'th-stopped-retry', 'th-stopped-remove',
     'th-status-page', 'th-heading-status', 'th-end', 'th-end-reason', 'th-address-box', 'th-address', 'th-address-copy',
-    'th-address-open', 'th-address-qr-show', 'th-address-qr', 'th-checked', 'th-run-checks', 'th-cert',
+    'th-address-open', 'th-address-note', 'th-address-qr-show', 'th-address-qr', 'th-checked', 'th-run-checks', 'th-cert',
     'th-end-fix', 'th-end-fix-button', 'th-end-fix-text', 'th-status-details', 'th-router-line', 'th-problems-list', 'th-test-certs',
     'th-phone', 'th-heading-phone', 'th-phone-start', 'th-phone-box', 'th-phone-qr', 'th-phone-url', 'th-phone-copy',
     'th-phone-state', 'th-phone-new', 'th-phone-failed',
@@ -954,8 +954,16 @@ export function createController(view, env) {
             $('th-end-fix-button').setAttribute('data-fix', view.fix.kind);
         }
 
-        show('th-address-box', view.address);
-        if (view.address) {
+        // The address is shown even before it works, marked as not yet, or people used the domain name above, which
+        // has no port (owner's test). Not while another server answers it: that address reaches the other server.
+        const elsewhere = (!!view.fix && view.fix.kind === 'move_port') || status.EndReason === 'port_taken';
+        const addressShown = view.address || (!!status.Address && !elsewhere);
+        show('th-address-box', addressShown);
+        show('th-address-note', addressShown && !view.address);
+        show('th-address-open', view.address);
+        show('th-address-qr-show', view.address);
+        if (!view.address) { show('th-address-qr', false); }
+        if (addressShown) {
             setText('th-address', status.Address);
             $('th-address-open').setAttribute('href', status.Address);
         }
@@ -978,11 +986,6 @@ export function createController(view, env) {
             setText('th-router-line', r.ServerAddress
                 ? t('statusPage.router', { external: r.ExternalPort, address: r.ServerAddress, internal: r.InternalPort })
                 : t('statusPage.routerNoAddress', { external: r.ExternalPort, internal: r.InternalPort }));
-        }
-        // The details stay folded unless the admin opened them; a stale run is the one thing worth unfolding for.
-        if (!ui.detailsFoldSet) {
-            $('th-status-details').open = !!(status.HealthStale && status.LastHealth);
-            ui.detailsFoldSet = true;
         }
         fillList('th-problems-list', view.others.map(function (c) { return reasonText({ key: 'problem.' + c.Id + '.' + c.Code, args: Object.assign({}, c.Facts || {}), check: c }); }));
 

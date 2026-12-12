@@ -41,6 +41,27 @@ public sealed class PhoneTestTests : IAsyncLifetime
 
     private bool JellyfinSaw(string fragment) => _rig.Jellyfin.All.Any(s => s.PathAndQuery.Contains(fragment, StringComparison.OrdinalIgnoreCase));
 
+    // The owner's 0.9.6 log: check-host nodes asked for a live token said "Connection reset by peer". Over a raw
+    // socket with Connection: close, Edge never closed the connection and reset it seconds later, and the answer was
+    // lost with it. Kestrel also has no words for 299, so the status line ended "299 " with nothing after it.
+    [Fact]
+    public async Task A_live_check_token_with_Connection_close_gets_its_whole_answer_and_a_clean_close()
+    {
+        await _rig.StartEdgeAsync();
+        var token = _phone.CreateCheckToken();
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var live = await RawTls.SendAsync(_rig.Port, "GET " + PhoneTest.CheckPrefix + token + " HTTP/1.1\r\nHost: trailhead-test.example.com\r\nConnection: close\r\n\r\n");
+        var took = clock.Elapsed;
+        var dead = await RawTls.SendAsync(_rig.Port, "GET " + PhoneTest.CheckPrefix + new string('b', 32) + " HTTP/1.1\r\nHost: trailhead-test.example.com\r\nConnection: close\r\n\r\n");
+
+        Assert.StartsWith("HTTP/1.1 299 Trailhead\r\n", live, StringComparison.Ordinal);
+        Assert.EndsWith("\r\n\r\n", live, StringComparison.Ordinal);
+        // Closed by Edge, not by the client giving up after 10 seconds.
+        Assert.True(took < TimeSpan.FromSeconds(4), "Edge didn't close the connection: " + took);
+        Assert.StartsWith("HTTP/1.1 404 Not Found\r\n", dead, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task With_no_link_made_every_phone_path_is_a_404_and_never_reaches_Jellyfin()
     {
