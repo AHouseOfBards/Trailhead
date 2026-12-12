@@ -74,6 +74,7 @@
   "error.not_set_up": "Pick a name first.",
   "error.internal": "Couldn't finish that. Check Jellyfin's log.",
   "error.network": "Couldn't reach Jellyfin. Try again.",
+  "error.page": "Something went wrong on this page. Reload it and try again.",
 
   "page.title": "Trailhead",
   "page.loading": "Loading",
@@ -223,7 +224,7 @@
   "movePort.not_taken": "Trailhead answers on its port again, so nothing changed.",
   "movePort.failed": "Trailhead's own port didn't work from outside either. Check the router, then try again.",
   "movePort.could_not_check": "Trailhead couldn't check from outside, so nothing changed.",
-  "movePort.working": "Moving to port {port} and checking it from outside. This takes a minute or two.",
+  "movePort.working": "Moving to port {port} and checking it from outside. This can take a few minutes.",
   "movePort.still_running": "The move is still going. Reload this page in a few minutes to see how it ended.",
 
   "problem.other": "Something Trailhead checks isn't right. Run the checks again.",

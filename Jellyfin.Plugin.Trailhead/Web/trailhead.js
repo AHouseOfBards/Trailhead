@@ -107,7 +107,7 @@ export const FALLBACK = Object.freeze({
 });
 
 const ERROR_CODES = ['dynu_key_invalid', 'dynu_key_rejected', 'dynu_key_missing', 'dynu_unavailable', 'rate_limited',
-    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'remove_running', 'answer_too_late', 'proxy_changed', 'not_found', 'no_test_link', 'no_listener', 'internal'];
+    'bad_request', 'request_too_large', 'save_failed', 'not_set_up', 'setup_running', 'remove_running', 'answer_too_late', 'proxy_changed', 'not_found', 'no_test_link', 'no_listener', 'internal', 'page'];
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -572,6 +572,7 @@ export function createController(view, env) {
         lastStep: '',
         lastFocus: '',
         acting: false,
+        busyLine: false,
         pollTimer: null,
         phoneTimer: null,
         restartWait: null,
@@ -1243,7 +1244,17 @@ export function createController(view, env) {
             if ($('th-notice').hidden && $('th-error').hidden) { notice(t('page.working')); }
         }, WORKING_AFTER_MS);
         return Promise.resolve().then(work).catch(function (err) {
-            if (!$('th-notice').hidden && $('th-notice').textContent === t('page.working')) { show('th-notice', false); }
+            // A line that says it's working is wrong once it failed (owner's test: "Moving to port 8443" stayed above
+            // the error).
+            if (ui.busyLine || (!$('th-notice').hidden && $('th-notice').textContent === t('page.working'))) { show('th-notice', false); }
+            ui.busyLine = false;
+            if (err instanceof Error) {
+                // Calls reject with { status, code }; an Error is a fault in this page. It used to show as "Couldn't
+                // reach Jellyfin", which sent the owner looking at the network. The browser reports it as it would an
+                // uncaught error, with its stack (the script itself never writes to the console).
+                if (typeof win.reportError === 'function') { win.reportError(err); }
+                err = { status: -1, code: 'page' };
+            }
             fail(err);
             if (onRefused) { onRefused(); }
         }).then(function () {
@@ -1523,8 +1534,8 @@ export function createController(view, env) {
     }
 
     // Another server answers on Trailhead's outside port: move to Trailhead's own. The server checks again first.
-    // The move runs in the background and the page asks how it is going: held as one request it took over a minute,
-    // a proxy in front of Jellyfin cut it, and the page said "Couldn't reach Jellyfin" while the move worked.
+    // The move runs in the background and the page asks how it is going: it checks from outside up to four times,
+    // a few minutes at worst, too long to hold one request with nothing on screen.
     function movePort() {
         const port = (status && status.Router && status.Router.InternalPort) || '';
         return act(function () {
@@ -1533,6 +1544,7 @@ export function createController(view, env) {
                     return finishMove((res && res.Outcome) || 'failed', port);
                 }
                 notice(t('movePort.working', { port: port }));
+                ui.busyLine = true;
                 return waitForMove(1).then(function (outcome) { return finishMove(outcome, port); });
             });
         });
@@ -1552,8 +1564,16 @@ export function createController(view, env) {
         });
     }
 
+    // How the move ended is said even when redrawing the status fails: the owner saw only an error, never the outcome.
     function finishMove(outcome, port) {
-        return reloadStatus().then(function () { notice(tOr('movePort.' + outcome, 'movePort.failed', { port: port })); });
+        const say = function () {
+            ui.busyLine = false;
+            notice(tOr('movePort.' + outcome, 'movePort.failed', { port: port }));
+        };
+        return reloadStatus().then(say, function (err) {
+            say();
+            return Promise.reject(err);
+        });
     }
 
     function restartNow() {

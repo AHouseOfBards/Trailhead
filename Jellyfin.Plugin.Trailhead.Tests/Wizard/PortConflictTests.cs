@@ -131,6 +131,62 @@ public sealed class PortConflictTests
         Assert.False(rig.Progress.ReadNotes().ContainsKey(NoteKeys.PortTaken));
     }
 
+    // The owner's router: 8443 timed out 26 s after the map, both forwards went, and 8443 answered from outside soon after.
+    [Fact]
+    public async Task A_new_forward_gets_more_than_one_outside_check_before_it_counts_as_not_working()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        rig.Outside.ByPort[443] = OutsideState.OtherServer;
+        rig.Outside.ByPort[8443] = OutsideState.NotReachable;
+        rig.Outside.During = () =>
+        {
+            if (rig.Outside.Asked.Count(p => p == 8443) == 1)
+            {
+                rig.Outside.ByPort[8443] = OutsideState.Working;
+            }
+        };
+
+        var snap = await rig.RunThroughAsync();
+
+        Assert.Equal(2, rig.Outside.Asked.Count(p => p == 8443));
+        Assert.Equal(EndStates.Working, snap.Outcome?.State);
+        Assert.Equal(8443, Assert.Single(rig.Router.Store.Load(), r => r.State == ForwardStates.Active).ExternalPort);
+    }
+
+    [Fact]
+    public async Task A_new_forward_that_never_answers_is_checked_a_few_times_then_released()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        rig.Outside.ByPort[443] = OutsideState.OtherServer;
+        rig.Outside.ByPort[8443] = OutsideState.NotReachable;
+
+        await rig.RunThroughAsync();
+
+        Assert.Equal(3, rig.Outside.Asked.Count(p => p == 8443));
+        Assert.Empty(rig.Router.Igd.Mappings);
+    }
+
+    // The owner's 0.9.2 and 0.9.3 presses: the move had released both forwards, so each press found "no forward of
+    // its own it could move" and the page could only say it failed.
+    [Fact]
+    public async Task After_a_move_released_both_forwards_the_press_asks_for_a_new_one_but_the_health_run_does_not()
+    {
+        await using var rig = await RunnerRig.StartAsync();
+        rig.Outside.ByPort[443] = OutsideState.OtherServer;
+        rig.Outside.ByPort[8443] = OutsideState.NotReachable;
+        await rig.RunThroughAsync();
+        Assert.Empty(rig.Router.Igd.Mappings);
+
+        rig.Outside.ByPort[8443] = OutsideState.Working;
+        Assert.Equal(MovePortOutcomes.Failed, await rig.Runner.MovePortAsync(new OutsideResult(OutsideState.OtherServer, "http_404")));
+        Assert.Empty(rig.Router.Igd.Mappings);
+
+        Assert.Equal(MovePortOutcomes.Moved, await rig.Runner.MovePortAsync());
+        Assert.Equal(8443, Assert.Single(rig.Router.Igd.Mappings).External);
+        Assert.Contains("external=https://" + RunnerRig.Host + ":8443", rig.Network.Config.ReadFile().PublishedServerUriBySubnet);
+        Assert.Equal(EndStates.Working, rig.Progress.Read().Outcome?.State);
+    }
+
     [Fact]
     public async Task The_move_never_touches_a_forward_Trailhead_did_not_make()
     {
