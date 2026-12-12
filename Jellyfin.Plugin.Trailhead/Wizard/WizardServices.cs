@@ -171,6 +171,83 @@ public sealed class WizardServices : IHostedService, IDisposable
         return result;
     }
 
+    /// <summary>"Try again" for setup's own firewall rule: the admin prompt again, or the steps again. Null before the listener has a port.</summary>
+    internal async Task<FirewallResult?> RetryFirewallAsync(CancellationToken ct)
+    {
+        var sp = _services!;
+        if (sp.GetRequiredService<PortTable>().EdgePort() is not { } port)
+        {
+            return null;
+        }
+
+        var low = Runner.Progress.Read()?.Check?.BindLowPorts == true;
+        var result = await sp.GetRequiredService<RouterServices>().Firewall.OpenAsync("edge", port, low, ct).ConfigureAwait(false);
+        Runner.Progress.ChangeNotes(n => SetupRunner.NoteFirewall(n, result));
+        return result;
+    }
+
+    /// <summary>The "Windows is blocking Jellyfin" fix.</summary>
+    internal async Task<FirewallResult> RemoveBlocksAsync(CancellationToken ct)
+    {
+        var result = await _services!.GetRequiredService<RouterServices>().Firewall.RemoveBlocksAsync(ct).ConfigureAwait(false);
+        lock (_blocksGate)
+        {
+            _blocks = null;
+        }
+
+        return result;
+    }
+
+    private readonly object _blocksGate = new();
+    private (IReadOnlyList<string> Names, DateTimeOffset At)? _blocks;
+    private Task? _blocksRefresh;
+
+    /// <summary>
+    /// The block rules' names for the attention box. netsh's full list takes a moment, so it is read at most every
+    /// five minutes, in the background; only the first read waits for it, and only briefly.
+    /// </summary>
+    private IReadOnlyList<string> BlockNames(HostFirewall firewall)
+    {
+        Task? wait = null;
+        lock (_blocksGate)
+        {
+            if (_blocks is { } known && DateTimeOffset.UtcNow - known.At < TimeSpan.FromMinutes(5))
+            {
+                return known.Names;
+            }
+
+            if (_blocksRefresh is null || _blocksRefresh.IsCompleted)
+            {
+                _blocksRefresh = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var found = await firewall.BlockRulesAsync(CancellationToken.None).ConfigureAwait(false);
+                        lock (_blocksGate)
+                        {
+                            _blocks = (found.Select(b => b.Name).ToList(), DateTimeOffset.UtcNow);
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        _logger.LogInformation("Trailhead couldn't read Windows Firewall's rules ({Error}).", e.GetType().Name);
+                    }
+                });
+            }
+
+            if (_blocks is null)
+            {
+                wait = _blocksRefresh;
+            }
+        }
+
+        wait?.Wait(TimeSpan.FromSeconds(5));
+        lock (_blocksGate)
+        {
+            return _blocks?.Names ?? Array.Empty<string>();
+        }
+    }
+
     internal Journal Journal => _journal ?? _services!.GetRequiredService<Journal>();
 
     private (DateTimeOffset At, Router.Guide.RouterBannerResult? Banner)? _banner;
@@ -471,8 +548,10 @@ public sealed class WizardServices : IHostedService, IDisposable
             Drift = network.CheckDrift,
             JournalDamaged = () => Journal.DamagedFile is not null,
             Time = TimeProvider.System,
+            FirewallPrompting = () => router.Firewall.Prompting,
             Attention = () => new AttentionFacts
             {
+                WindowsBlocks = BlockNames(router.Firewall),
                 Update = health.Updates.Status(),
                 AnonymousRoutes = AnonymousRoutesNow(sp),
                 BonfirePinLogin = bonfirePinLogin,

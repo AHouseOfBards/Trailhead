@@ -63,6 +63,9 @@ internal static class NoteKeys
     internal const string Router = "router";
     internal const string Firewall = "firewall";
     internal const string FirewallCommand = "firewall_command";
+
+    /// <summary>The click-by-click steps for the setup rule, as JSON, when neither Trailhead nor the admin prompt could add it.</summary>
+    internal const string FirewallSteps = "firewall_steps";
     internal const string IspPort = "isp_port";
 
     /// <summary>The id of the 10443 forward mapped for a phone-test retry, while that retry is open.</summary>
@@ -649,15 +652,7 @@ internal sealed class SetupRunner : IDisposable
         SetNotes(n =>
         {
             n[NoteKeys.Router] = routerNote;
-            n[NoteKeys.Firewall] = firewall.Outcome.ToString();
-            if (firewall.Command is { } command)
-            {
-                n[NoteKeys.FirewallCommand] = command;
-            }
-            else
-            {
-                n.Remove(NoteKeys.FirewallCommand);
-            }
+            NoteFirewall(n, firewall);
         });
 
         // One source of truth: the published URL carries the port the recorded forward says the outside uses.
@@ -668,6 +663,29 @@ internal sealed class SetupRunner : IDisposable
 
         _env.Progress.MarkDone(SetupStep.Router);
         return true;
+    }
+
+    /// <summary>The setup rule's outcome, and the command or steps the page shows when it isn't in.</summary>
+    internal static void NoteFirewall(Dictionary<string, string> n, FirewallResult firewall)
+    {
+        n[NoteKeys.Firewall] = firewall.Outcome.ToString();
+        if (firewall.Command is { } command)
+        {
+            n[NoteKeys.FirewallCommand] = command;
+        }
+        else
+        {
+            n.Remove(NoteKeys.FirewallCommand);
+        }
+
+        if (firewall.Steps is { } steps && firewall.Outcome is not FirewallOutcome.Added and not FirewallOutcome.AlreadyOpen)
+        {
+            n[NoteKeys.FirewallSteps] = System.Text.Json.JsonSerializer.Serialize(steps);
+        }
+        else
+        {
+            n.Remove(NoteKeys.FirewallSteps);
+        }
     }
 
     private async Task<bool> OutsideAsync(CancellationToken ct)

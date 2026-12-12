@@ -76,6 +76,9 @@ internal sealed class PortGrant
     /// <summary>The firewall command or Docker line to show, when Trailhead couldn't add the rule itself.</summary>
     public string? Command { get; set; }
 
+    /// <summary>Click-by-click steps for the firewall rule when the admin prompt couldn't add it.</summary>
+    public FirewallSteps? Steps { get; set; }
+
     public List<string> ForwardIds { get; set; } = new();
 
     public string? FirewallId { get; set; }
@@ -548,6 +551,7 @@ internal sealed class PortBroker : IDisposable
 
             var outcome = PortCodes.Open;
             grant.Command = null;
+            grant.Steps = null;
             if (grant.NeedsRouterForward)
             {
                 outcome = await MapRangeAsync(doc, grant, ct).ConfigureAwait(false);
@@ -558,9 +562,10 @@ internal sealed class PortBroker : IDisposable
                 var id = RuleId(grant);
                 var rule = await _host.OpenFirewall(id, new PortSpan(grant.Protocol, grant.FirstPort, grant.LastPort), ct).ConfigureAwait(false);
                 grant.FirewallId = id;
-                if (rule.Outcome is FirewallOutcome.Manual or FirewallOutcome.Docker or FirewallOutcome.Failed)
+                if (rule.Outcome is FirewallOutcome.Manual or FirewallOutcome.Declined or FirewallOutcome.Docker or FirewallOutcome.Failed)
                 {
                     grant.Command = rule.Command;
+                    grant.Steps = rule.Steps;
                     outcome = PortCodes.Manual;
                 }
             }
@@ -649,6 +654,7 @@ internal sealed class PortBroker : IDisposable
             {
                 var closed = await _host.CloseFirewall(rule, ct).ConfigureAwait(false);
                 grant.Command = closed.Outcome == FirewallOutcome.Removed ? null : closed.Command;
+                grant.Steps = closed.Outcome == FirewallOutcome.Removed ? null : closed.Steps;
                 if (closed.Outcome == FirewallOutcome.Removed)
                 {
                     grant.FirewallId = null;

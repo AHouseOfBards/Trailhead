@@ -151,7 +151,30 @@ public class WizardController : ControllerBase
             var result = await _wizard.AllowOnPublicAsync(CancellationToken.None).ConfigureAwait(false);
             return result is null
                 ? Fail(409, string.IsNullOrWhiteSpace(ConfigGate.Read().Hostname) ? ApiCodes.NotSetUp : ApiCodes.NoListener)
-                : Ok(new { Outcome = result.Outcome.ToString(), result.Command });
+                : Ok(new { Outcome = result.Outcome.ToString(), result.Command, result.Steps });
+        });
+
+    /// <summary>
+    /// "Try again" for setup's firewall rule: asks through the admin prompt on the server again, or answers with the
+    /// steps. Not the request's token: a prompt approved after the page closed still has its rule read back.
+    /// </summary>
+    [HttpPost("firewall/retry")]
+    public Task<IActionResult> RetryFirewall()
+        => Guard(async _ =>
+        {
+            var result = await _wizard.RetryFirewallAsync(CancellationToken.None).ConfigureAwait(false);
+            return result is null
+                ? Fail(409, string.IsNullOrWhiteSpace(ConfigGate.Read().Hostname) ? ApiCodes.NotSetUp : ApiCodes.NoListener)
+                : Ok(new { Outcome = result.Outcome.ToString(), result.Command, result.Steps });
+        });
+
+    /// <summary>"Windows is blocking Jellyfin": removes those block rules through the admin prompt. Remove puts them back.</summary>
+    [HttpPost("firewall/remove-blocks")]
+    public Task<IActionResult> RemoveBlocks()
+        => Guard(async _ =>
+        {
+            var result = await _wizard.RemoveBlocksAsync(CancellationToken.None).ConfigureAwait(false);
+            return Ok(new { Outcome = result.Outcome.ToString(), result.Steps });
         });
 
     /// <summary>What Remove would do: the settings it puts back, the forwards and rules it deletes, the name.</summary>

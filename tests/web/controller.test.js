@@ -65,7 +65,7 @@ test('a saved name: one finished line each, the status line, and Change name wit
     await page.click('th-change-name');
     assert.ok(shown(page, 'th-step-name'));
     assert.ok(shown(page, 'th-rename-note'));
-    assert.strictEqual(text(page, 'th-heading-name'), 'Name');
+    assert.strictEqual(text(page, 'th-heading-name'), 'Your address');
     assert.ok(shown(page, 'th-name-cancel'));
 
     await page.click('th-name-cancel');

@@ -41,6 +41,20 @@ public sealed class AttentionTests
     }
 
     [Fact]
+    public void Windows_blocking_Jellyfin_comes_first_once_with_a_fix_and_the_rule_names()
+    {
+        var items = Attention.Build(null, NoNotes, 443, false, new AttentionFacts
+        {
+            Update = Update(true),
+            WindowsBlocks = new[] { "jellyfin.exe", "jellyfin.exe", "Jellyfin Server" },
+        });
+
+        Assert.Equal(new[] { "windows_blocking", "jellyfin_update" }, items.Select(i => i.Id));
+        Assert.Equal(AttentionFixes.RemoveBlocks, items[0].Fix);
+        Assert.Equal("Jellyfin Server, jellyfin.exe", items[0].Values!["names"]);
+    }
+
+    [Fact]
     public void Every_item_has_its_words_in_the_English_table()
     {
         var check = new CheckFacts
@@ -60,6 +74,7 @@ public sealed class AttentionTests
             AnonymousRoutes = new[] { "/OtherPlugin/Open" },
             StillToClose = new[] { "443/TCP" },
             OtherRouter = true,
+            WindowsBlocks = new[] { "jellyfin.exe" },
         };
 
         var items = Attention.Build(check, NoNotes, 8443, keep: false, facts).Concat(Attention.Build(check, NoNotes, 443, keep: true, facts)).ToList();

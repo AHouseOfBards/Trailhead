@@ -14,6 +14,7 @@ internal static class AttentionFixes
     internal const string AllowPublic = "allow_public";
     internal const string CloseOldForwards = "close_old_forwards";
     internal const string CloseLeftForwards = "close_left_forwards";
+    internal const string RemoveBlocks = "remove_blocks";
 }
 
 /// <summary>
@@ -43,6 +44,9 @@ internal sealed class AttentionFacts
 
     /// <summary>The last lease run met a different device than the router a forward was made on, and health doesn't say so.</summary>
     internal bool OtherRouter { get; init; }
+
+    /// <summary>Names of enabled Windows Firewall rules that block Jellyfin's program on the way in.</summary>
+    internal IReadOnlyList<string> WindowsBlocks { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>
@@ -142,6 +146,13 @@ internal static class Attention
         if (facts.Sync == SyncOutcome.NameTaken)
         {
             list.Add(new AttentionItem("name_taken", "1"));
+        }
+
+        if (facts.WindowsBlocks.Count > 0)
+        {
+            // First: nothing else on the list matters while Windows turns every outside visitor away.
+            var names = string.Join(", ", facts.WindowsBlocks.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+            list.Insert(0, new AttentionItem("windows_blocking", Hash(names), AttentionFixes.RemoveBlocks, new Dictionary<string, string> { ["names"] = names }));
         }
 
         if (facts.StillToClose.Count > 0)

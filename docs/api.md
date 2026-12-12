@@ -30,6 +30,8 @@ except the one listed again under Anonymous routes.
 | `GET` | `/trailhead/address/qr` | admin | The server's web address as a QR code (`image/svg+xml`). |
 | `POST` | `/trailhead/setup/phone-failed` | admin | "It didn't work from my phone": tries port 10443 once, or releases that try. |
 | `POST` | `/trailhead/firewall/allow-public` | admin | Adds Trailhead's firewall rule for a Windows network marked Public too. |
+| `POST` | `/trailhead/firewall/retry` | admin | Tries setup's firewall rule again, through the admin prompt. |
+| `POST` | `/trailhead/firewall/remove-blocks` | admin | Removes Windows Firewall rules that block Jellyfin. |
 | `POST` | `/trailhead/setup/run` | admin | Starts setup after the name, or continues it. Answers at once with the runner state. |
 | `POST` | `/trailhead/setup/answer` | admin | Answers one of setup's questions: the proxy choice, the Docker home subnet, "leave the router for later", the admin warning seen. |
 | `GET` | `/trailhead/remove` | admin | What Remove would do: the settings it puts back, the router forwards and firewall rules it deletes, the name. |
@@ -163,9 +165,20 @@ a new phone-test link and try again), `released` (the try failed too and is gone
 (the forward wasn't made by Trailhead, so there is nothing to try from here), `map_failed` or `not_now`. While setup
 runs it answers 409 `setup_running`.
 
-`POST /trailhead/firewall/allow-public` answers `{ Outcome, Command }`. `Outcome` is `Added`, `Manual` (`Command` is
-the one line to run as administrator), `Failed` (with `Command`) or `NothingNeeded` (not Windows). The rule allows
-Jellyfin's program on the listener's port only, and Remove deletes it. 409 `not_set_up` before there is a name, `no_listener` before the listener has a port.
+`POST /trailhead/firewall/allow-public` answers `{ Outcome, Command, Steps }`. When Jellyfin isn't running as
+administrator, the call waits while Windows' admin prompt is up on the server. `Outcome` is `Added`, `Declined` (the
+prompt was turned down or timed out), `Manual` (no prompt could appear, for example Jellyfin runs as a service),
+`Failed` or `NothingNeeded` (not Windows). With `Declined`, `Manual` and `Failed`, `Steps` holds what the page needs
+for click-by-click steps: `{ Kind, Add, Name, Ports, Protocol, Program, Profiles }`. `Command` is only set on Linux,
+for server admins. The rule allows Jellyfin's program on the listener's port only, and Remove deletes it. 409
+`not_set_up` before there is a name, `no_listener` before the listener has a port.
+
+`POST /trailhead/firewall/retry` tries setup's own firewall rule again, the same way, and answers the same shape.
+
+`POST /trailhead/firewall/remove-blocks` removes the enabled Windows Firewall rules that block Jellyfin's program on
+the way in (Windows makes them when someone presses Cancel on its first popup for Jellyfin). It answers
+`{ Outcome, Steps }`: `Removed`, `Declined` or `Manual`. Each rule is recorded before it is removed, and Remove puts it
+back. The status page's `FirewallPrompting` is true while an admin prompt is up.
 
 `GET /trailhead/strings/{lang}` answers one flat object of key to text. `lang` is a language tag such as `en` or
 `pt-br`. One that Trailhead has no table for answers in the closest language it has, or English.

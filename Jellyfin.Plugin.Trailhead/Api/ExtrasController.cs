@@ -282,6 +282,7 @@ public class ExtrasController : ControllerBase
                 g.Open,
                 g.Outcome,
                 g.Command,
+                g.Steps,
                 g.NeedsRouterForward,
                 g.NeedsHostFirewall,
                 g.Closing,

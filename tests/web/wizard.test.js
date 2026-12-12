@@ -7,6 +7,9 @@ const assert = require('node:assert');
 const s = require('./support.js');
 
 const en = s.loadEnglish();
+
+// What the server sends when the admin prompt couldn't add setup's rule on Windows.
+const WINDOWS_STEPS = { Kind: 'windows', Add: true, Name: 'Trailhead edge', Ports: '8443', Protocol: 'TCP', Program: 'C:\\jf\\jellyfin.exe', Profiles: 'private,domain' };
 const HOST = 'alex.freeddns.org';
 
 // Answers in order; the last one repeats.
@@ -363,7 +366,7 @@ test('status: warnings, problems and router values in words, never a code; manua
         'GET status': s.ok(statusView({
             EndState: 'works_at_home', EndReason: 'not_reachable', Overall: 'problem', RouterOutcome: 'manual_NoRouter',
             Attention: [{ Id: 'admin_without_password', Fingerprint: '1' }, { Id: 'isp_blocks_443', Fingerprint: '8443', Values: { port: '8443' } }, { Id: 'a_warning_from_later', Fingerprint: 'x' }],
-            FirewallCommand: 'netsh advfirewall firewall add rule name="Trailhead edge"'
+            FirewallOutcome: 'Manual', FirewallSteps: WINDOWS_STEPS
         })),
         'GET health': s.ok({ Report: { Overall: 'problem', Checks: [
             { Id: 'listener', State: 'Problem', Code: 'closed', Facts: { reason: 'not_trusted' } },
@@ -378,6 +381,11 @@ test('status: warnings, problems and router values in words, never a code; manua
     assert.strictEqual(text(page, 'th-router-text'), en['router.NoRouter']);
     assert.deepStrictEqual(items(page, 'th-router-values'), ['Outside port: 443', 'Inside port: 8443', "This server's address: 192.168.1.50", 'Protocol: TCP']);
     assert.ok(shown(page, 'th-firewall'));
+    assert.strictEqual(text(page, 'th-firewall-text'), en['firewall.Manual']);
+    const steps = items(page, 'th-firewall-steps');
+    assert.strictEqual(steps.length, 8);
+    assert.ok(steps[3].indexOf('C:\\jf\\jellyfin.exe') !== -1 && steps[4].indexOf('8443') !== -1 && steps[6].indexOf('Domain and Private') !== -1 && steps[7].indexOf('Trailhead edge') !== -1);
+    assert.ok(!shown(page, 'th-firewall-admin'), 'Windows gets no command to paste');
     assert.ok(s.readText(s.HTML_FILE).indexOf('DHCP reservation') !== -1);
     assertNoRawText(page);
 });
@@ -404,7 +412,7 @@ test('status: drift lists what changed with Put it back, which restores that one
     const li = page.el('th-drift-list').children;
     assert.strictEqual(li.length, 1);
     assert.strictEqual(li[0].children[0].textContent.trim(), en['drift.Changed'].replace('{setting}', en['setting.network.KnownProxies']));
-    li[0].children[1].dispatch('click');
+    li[0].children[1].children[0].dispatch('click');
     await s.flush();
     assert.strictEqual(calls(page, 'POST', 'drift/network.KnownProxies/restore').length, 1);
     assert.strictEqual(text(page, 'th-notice'), en['drift.done'].replace('{setting}', en['setting.network.KnownProxies']));
@@ -461,16 +469,20 @@ test('Trust my proxy on the status page names the address and sends that one bac
     assert.deepStrictEqual(calls(page, 'POST', 'proxy/trust').map((r) => r.body), [{ Address: '192.168.1.2' }]);
 });
 
-test('not elevated, the page shows the one command to run, with Copy; it never says switch to Private', async (t) => {
-    const command = 'netsh advfirewall firewall add rule name="Trailhead edge-public" dir=in action=allow protocol=TCP localport=8443 program="C:\\jf\\jellyfin.exe" profile=public enable=yes';
+test('a declined admin prompt gives click-by-click steps and Try again, never a command; it never says switch to Private', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),
         'GET status': s.ok(statusView({ Attention: [PUBLIC_ITEM] })),
-        'POST firewall/allow-public': s.ok({ Outcome: 'Manual', Command: command })
+        'POST firewall/allow-public': seq([s.ok({ Outcome: 'Declined', Command: null, Steps: Object.assign({}, WINDOWS_STEPS, { Name: 'Trailhead edge-public', Profiles: 'public' }) }), s.ok({ Outcome: 'Added' })])
     }));
     await clickNode(attentionButton(page, 0, 0));
     assert.ok(shown(page, 'th-public') && shown(page, 'th-public-manual'));
-    assert.strictEqual(text(page, 'th-public-command'), command);
+    assert.strictEqual(text(page, 'th-public-result'), en['firewall.Declined']);
+    const steps = items(page, 'th-public-steps');
+    assert.strictEqual(steps.length, 8);
+    assert.ok(steps[6].indexOf('Public') !== -1 && steps[7].indexOf('Trailhead edge-public') !== -1);
+    await page.click('th-public-retry');
+    assert.strictEqual(calls(page, 'POST', 'firewall/allow-public').length, 2);
     const all = JSON.stringify(en) + s.readText(s.HTML_FILE);
     assert.ok(!/(switch|change|set)[^."]{0,40}\bprivate\b/i.test(all), 'advice to switch the network to Private');
 });
@@ -585,7 +597,7 @@ test('ports: a waiting request has Approve; a refusal is said in words', async (
     assert.ok(page.el('th-ports-list').children[2].children[0].textContent.indexOf(en['ports.state.closing']) > 0);
     const li = page.el('th-ports-list').children[0];
     assert.strictEqual(li.children[0].textContent.indexOf('gametent: UDP 50000-50002, ' + en['ports.reach.internet'] + ' (Game streaming)'), 0);
-    await clickNode(li.children[1]);
+    await clickNode(li.children[1].children[0]);
     assert.deepStrictEqual(calls(page, 'POST', 'ports/approve').map((r) => r.body), [{ Key: grant.Key }]);
     assert.strictEqual(text(page, 'th-notice'), en['ports.refused'].replace('{reason}', en['ports.status.port_in_use']));
 });
@@ -759,4 +771,125 @@ test('a harness given nothing fails: no setup answer leaves no wizard on screen'
     ['th-step-start', 'th-step-run', 'th-status-page', 'th-interrupted', 'th-stopped'].forEach((id) => assert.ok(!shown(page, id), id));
     assert.throws(() => assertNoRawText({ dom: { all: [] } }), /nothing on screen/);
     assert.throws(() => assertNoRawText({ dom: { all: [new s.FakeElement('p')] } }), /nothing on screen/);
+});
+
+// ---------------------------------------------------------------- firewall prompt, block rules, busy buttons
+
+test('setup rule declined: the steps, Try again asks again, and Added hides the box', async (t) => {
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ FirewallOutcome: 'Declined', FirewallSteps: WINDOWS_STEPS })),
+        'POST firewall/retry': s.ok({ Outcome: 'Added', Command: null, Steps: null })
+    }));
+    assert.ok(shown(page, 'th-firewall'));
+    assert.strictEqual(text(page, 'th-firewall-text'), en['firewall.Declined']);
+    await page.click('th-firewall-retry');
+    assert.strictEqual(calls(page, 'POST', 'firewall/retry').length, 1);
+    assert.ok(!shown(page, 'th-firewall'));
+    assert.strictEqual(text(page, 'th-notice'), en['firewall.Added']);
+});
+
+test('Linux: the exact command is folded under For server admins, next to the plain steps', async (t) => {
+    const steps = { Kind: 'ufw', Add: true, Name: 'Trailhead edge', Ports: '8443', Protocol: 'TCP', Program: '/usr/lib/jellyfin/bin/jellyfin', Profiles: 'private,domain' };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ FirewallOutcome: 'Manual', FirewallSteps: steps, FirewallCommand: "sudo ufw allow 8443/tcp comment 'Trailhead edge'" }))
+    }));
+    assert.strictEqual(items(page, 'th-firewall-steps').length, 2);
+    assert.ok(shown(page, 'th-firewall-admin'));
+    assert.strictEqual(text(page, 'th-firewall-command'), "sudo ufw allow 8443/tcp comment 'Trailhead edge'");
+});
+
+test('a prompt that takes a while says to approve it on the server; a quick answer never does', async (t) => {
+    let answer;
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ FirewallOutcome: 'Declined', FirewallSteps: WINDOWS_STEPS })),
+        'POST firewall/retry': () => ({ body: new Promise((resolve) => { answer = resolve; }) })
+    }));
+    const click = page.click('th-firewall-retry');
+    await s.flush();
+    assert.ok(page.el('th-firewall-retry').disabled, 'busy while the call runs');
+    assert.strictEqual(page.el('th-firewall-retry').getAttribute('aria-busy'), 'true');
+    await page.win.tick(1000);
+    assert.strictEqual(text(page, 'th-notice'), en['firewall.prompt']);
+    answer({ Outcome: 'Declined', Steps: WINDOWS_STEPS });
+    await click;
+    await s.flush();
+    assert.ok(!page.el('th-firewall-retry').disabled);
+    assert.ok(text(page, 'th-notice') !== en['firewall.prompt']);
+});
+
+test('Windows blocking Jellyfin: one item first, its button removes the block rules, and says so', async (t) => {
+    const item = { Id: 'windows_blocking', Fingerprint: 'h', Fix: 'remove_blocks', Values: { names: 'jellyfin.exe' } };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': seq([s.ok(statusView({ Attention: [item, PUBLIC_ITEM] })), s.ok(statusView())]),
+        'POST firewall/remove-blocks': s.ok({ Outcome: 'Removed' })
+    }));
+    const texts = attentionTexts(page);
+    assert.strictEqual(texts[0].indexOf('Windows is blocking Jellyfin, so nothing outside this PC can reach it.'), 0);
+    assert.ok(texts[0].indexOf('jellyfin.exe') !== -1);
+    await clickNode(attentionButton(page, 0, 0));
+    assert.strictEqual(calls(page, 'POST', 'firewall/remove-blocks').length, 1);
+    assert.strictEqual(text(page, 'th-notice'), en['attention.blocksRemoved']);
+});
+
+test('Windows blocking Jellyfin, prompt declined: the steps name the rules, no command', async (t) => {
+    const item = { Id: 'windows_blocking', Fingerprint: 'h', Fix: 'remove_blocks', Values: { names: 'jellyfin.exe' } };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ Attention: [item] })),
+        'POST firewall/remove-blocks': s.ok({ Outcome: 'Declined', Steps: { Kind: 'windows-blocks', Add: false, Name: 'jellyfin.exe', Ports: '', Protocol: '', Program: 'C:\\jf\\jellyfin.exe', Profiles: '' } })
+    }));
+    await clickNode(attentionButton(page, 0, 0));
+    const notice = text(page, 'th-notice');
+    assert.strictEqual(notice.indexOf(en['firewall.Declined']), 0);
+    assert.ok(notice.indexOf('Find the rules named jellyfin.exe') !== -1);
+    assert.ok(!/netsh|sudo/.test(notice));
+});
+
+// Pasting the Dynu key is fine; pasting a command is what the admin prompt replaced.
+const PASTE = /\b((paste|run|type)\b[^.]{0,40}\bcommand|run this|command prompt|as administrator)\b/i;
+
+test('no text asks anyone to paste or run a command, except the Linux fold for server admins', () => {
+    assert.ok(PASTE.test('Run this once in a command prompt opened as administrator:'), 'the pattern finds the old sentence');
+    const allowed = new Set(['firewall.command', 'firewall.forAdmins']);
+    Object.keys(en).filter((k) => !allowed.has(k)).forEach((k) => {
+        assert.ok(!PASTE.test(en[k]), 'asks for a command: ' + k);
+    });
+    const html = s.readText(s.HTML_FILE).replace(/<details id="th-firewall-admin"[\s\S]*?<\/details>/, '');
+    assert.ok(!PASTE.test(html), 'the markup asks for a command');
+});
+
+test('a checkbox flipped while another call runs goes back, since nothing was saved', async (t) => {
+    let answer;
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView()),
+        'POST health/run': () => ({ body: new Promise((resolve) => { answer = resolve; }) })
+    }));
+    const run = page.click('th-run-checks');
+    await s.flush();
+    page.el('th-check-outside').checked = false;
+    await page.el('th-check-outside').dispatch('change');
+    await s.flush();
+    assert.strictEqual(calls(page, 'POST', 'settings/checks').length, 0);
+    assert.strictEqual(page.el('th-check-outside').checked, true);
+    answer({});
+    await run;
+});
+
+test('Copied goes back to Copy after a moment', async (t) => {
+    const page = await open(t, routes({ 'GET setup': s.ok(ended('working')) }), { window: { navigator: { language: 'en-US', clipboard: { writeText: () => Promise.resolve() } } } });
+    await page.click('th-address-copy');
+    await s.flush();
+    assert.strictEqual(text(page, 'th-address-copy'), en['page.copied']);
+    await page.win.tick(2500);
+    assert.strictEqual(text(page, 'th-address-copy'), en['page.copy']);
+});
+
+test('the status line above the steps goes once setup has ended', async (t) => {
+    const page = await open(t, routes({ 'GET setup': s.ok(ended('working')) }));
+    assert.ok(!shown(page, 'th-status'));
 });

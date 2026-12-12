@@ -50,7 +50,7 @@ export const IDS = Object.freeze([
     'th-step-start', 'th-heading-start', 'th-router-later', 'th-start',
     'th-step-run', 'th-heading-run', 'th-run-list', 'th-run-now', 'th-cert-progress',
     'th-findings', 'th-findings-list',
-    'th-public', 'th-allow-public', 'th-public-result', 'th-public-manual', 'th-public-command', 'th-public-copy',
+    'th-public', 'th-allow-public', 'th-public-result', 'th-public-manual', 'th-public-steps', 'th-public-retry',
     'th-q-proxy', 'th-heading-proxy', 'th-proxy-signs', 'th-proxy-trust-hint', 'th-proxy-keep', 'th-proxy-trust', 'th-proxy-full',
     'th-q-admin', 'th-heading-admin', 'th-admin-ok',
     'th-q-docker', 'th-heading-docker', 'th-docker-form', 'th-docker-subnet', 'th-docker-save', 'th-docker-skip',
@@ -67,7 +67,8 @@ export const IDS = Object.freeze([
     'th-guide', 'th-guide-matched', 'th-guide-pick', 'th-guide-steps', 'th-guide-fields', 'th-guide-note', 'th-guide-source-box', 'th-guide-source',
     'th-ports', 'th-ports-list', 'th-ports-none', 'th-ports-auto', 'th-check-outside', 'th-check-update',
     'th-diagnostics', 'th-diagnostics-addresses', 'th-diagnostics-download',
-    'th-docker', 'th-docker-ports', 'th-docker-copy', 'th-firewall', 'th-firewall-command', 'th-firewall-copy',
+    'th-docker', 'th-docker-ports', 'th-docker-copy', 'th-firewall', 'th-firewall-text', 'th-firewall-steps', 'th-firewall-admin',
+    'th-firewall-command', 'th-firewall-copy', 'th-firewall-retry',
     'th-remove-open',
     'th-remove', 'th-heading-remove', 'th-remove-list', 'th-remove-settings-box', 'th-remove-settings', 'th-remove-cert-box',
     'th-remove-cert', 'th-remove-name', 'th-remove-restart', 'th-remove-go', 'th-remove-cancel', 'th-remove-result'
@@ -354,9 +355,26 @@ export function findingsFor(check) {
 export function ageFor(seconds) {
     if (seconds === null || seconds === undefined || seconds < 0) { return { key: 'statusPage.never', args: {} }; }
     if (seconds < 60) { return { key: 'statusPage.checkedJustNow', args: {} }; }
-    if (seconds < 3600) { return { key: 'statusPage.checkedMinutes', args: { count: Math.floor(seconds / 60) } }; }
-    if (seconds < 86400) { return { key: 'statusPage.checkedHours', args: { count: Math.floor(seconds / 3600) } }; }
-    return { key: 'statusPage.checkedDays', args: { count: Math.floor(seconds / 86400) } };
+    // One of each has its own sentence: "1 days ago" read as broken.
+    const unit = seconds < 3600 ? [60, 'statusPage.checkedMinute', 'statusPage.checkedMinutes']
+        : (seconds < 86400 ? [3600, 'statusPage.checkedHour', 'statusPage.checkedHours'] : [86400, 'statusPage.checkedDay', 'statusPage.checkedDays']);
+    const count = Math.floor(seconds / unit[0]);
+    return { key: count === 1 ? unit[1] : unit[2], args: { count: count } };
+}
+
+/**
+ * The click-by-click steps for a firewall rule the admin prompt couldn't add: a list of [key, args]. Windows gets
+ * steps only; nobody is asked to paste a command there.
+ */
+export function firewallSteps(steps) {
+    if (!steps || !steps.Kind) { return []; }
+    const kind = steps.Kind === 'windows' && steps.Add === false ? 'windowsDelete' : steps.Kind;
+    const counts = { windows: 8, windowsDelete: 2, 'windows-blocks': 3, 'windows-blocks-restore': 1, ufw: 2, firewalld: 2 };
+    const n = counts[kind] || 0;
+    const args = { name: steps.Name || '', ports: steps.Ports || '', protocol: steps.Protocol || '', program: steps.Program || '', profiles: steps.Profiles || '' };
+    const lines = [];
+    for (let i = 1; i <= n; i++) { lines.push(['firewall.steps.' + kind + '.' + i, args]); }
+    return lines;
 }
 
 /** The phone test's status by name, whether the server sent the enum as a name or a number. */
@@ -464,7 +482,7 @@ export function createController(view, env) {
     const win = env.win;
     const doc = env.doc;
     const apiClient = env.apiClient;
-    const formatTime = env.formatTime || function (iso) { return new Date(iso).toLocaleString(); };
+    const formatTime = env.formatTime || function (iso) { return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
 
     const ui = {
         changingKey: false,
@@ -551,6 +569,18 @@ export function createController(view, env) {
         const key = errorKey(err && err.code, err && err.status);
         const el = setText('th-error', t(key));
         el.hidden = false;
+        place(el);
+    }
+
+    // A message goes under the row of the button that caused it, not at the top of the page out of sight.
+    function place(el) {
+        const anchor = ui.anchor;
+        if (!anchor || !anchor.isConnected || anchor.hidden || !anchor.parentNode) {
+            if (el.scrollIntoView) { el.scrollIntoView({ block: 'nearest' }); }
+            return;
+        }
+        const row = anchor.parentNode.className && String(anchor.parentNode.className).indexOf('th-row') !== -1 ? anchor.parentNode : anchor;
+        if (row.insertAdjacentElement) { row.insertAdjacentElement('afterend', el); }
     }
 
     function clearMessages() {
@@ -561,6 +591,7 @@ export function createController(view, env) {
     function notice(text) {
         const el = setText('th-notice', text);
         el.hidden = !text;
+        if (text) { place(el); }
     }
 
     // ------------------------------------------------------------ drawing
@@ -593,7 +624,8 @@ export function createController(view, env) {
         const status = statusFor(state, formatTime);
         const statusEl = setText('th-status', t(status.key, status.args));
         statusEl.className = 'th-status th-' + status.tone;
-        statusEl.hidden = false;
+        // After setup the status page has its own lines; a green "Certificate issued" above a red problem misled.
+        statusEl.hidden = ['dynu', 'name', 'start'].indexOf(currentPhase()) === -1;
 
         show('th-done-key', vm.keyLine);
         show('th-done-name', !!vm.nameLine);
@@ -681,7 +713,8 @@ export function createController(view, env) {
             const key = s.mark === 'done' ? 'setup.stepDone' : (s.mark === 'now' ? 'setup.stepNow' : 'setup.stepNext');
             return el('li', t(key, { step: name }), s.mark === 'now' ? 'th-status' : (s.mark === 'next' ? 'th-muted' : ''));
         }));
-        setText('th-run-now', r.Step ? tOr('setup.step.' + r.Step, 'page.generic') : '');
+        // The router step also adds the firewall rule, which may need the admin prompt on the server.
+        setText('th-run-now', r.Step ? tOr('setup.step.' + r.Step, 'page.generic') + (r.Step === 'Router' ? ' ' + t('setup.routerPrompt') : '') : '');
         const c = r.Certificate;
         const progress = $('th-cert-progress');
         if (c && r.Step === 'Certificate') {
@@ -818,20 +851,61 @@ export function createController(view, env) {
         }
         show('th-docker', docker);
         if (docker) { setText('th-docker-ports', status.DockerPorts); }
-        show('th-firewall', !!status.FirewallCommand);
-        if (status.FirewallCommand) { setText('th-firewall-command', status.FirewallCommand); }
+        renderFirewall(status.FirewallOutcome, status.FirewallSteps, status.FirewallCommand);
 
         $('th-check-outside').checked = status.OutsideCheckAllowed !== false;
         $('th-check-update').checked = status.UpdateCheckAllowed !== false;
         renderPorts();
     }
 
+    // Setup's firewall rule when neither Trailhead nor the admin prompt could add it: why, the steps, Try again, and
+    // on Linux the exact command folded away for server admins.
+    function renderFirewall(outcome, steps, command) {
+        const wanted = (outcome === 'Manual' || outcome === 'Declined' || outcome === 'Failed') && !!(steps || command);
+        show('th-firewall', wanted);
+        if (!wanted) { return; }
+        setText('th-firewall-text', t('firewall.' + outcome));
+        const list = $('th-firewall-steps');
+        list.textContent = '';
+        firewallSteps(steps).forEach(function (s) { list.appendChild(el('li', t(s[0], Object.assign({}, s[1], { profiles: tOr('firewall.profiles.' + s[1].profiles, 'page.generic') })))); });
+        show('th-firewall-admin', !!command);
+        if (command) { setText('th-firewall-command', command); }
+    }
+
+    // A silent rule answers at once; a prompt waits for someone at the server. Only then is it worth saying.
+    function promptHint() {
+        const timer = win.setTimeout(function () { notice(t('firewall.prompt')); }, 800);
+        return function () { win.clearTimeout(timer); show('th-notice', false); };
+    }
+
+    function retryFirewall() {
+        return act(function () {
+            const done = promptHint();
+            return call('POST', 'firewall/retry').then(function (res) {
+                done();
+                const outcome = (res && res.Outcome) || '';
+                if (status) {
+                    status.FirewallOutcome = outcome;
+                    status.FirewallSteps = res && res.Steps;
+                    status.FirewallCommand = res && res.Command;
+                }
+                renderFirewall(outcome, res && res.Steps, res && res.Command);
+                notice(outcome === 'Added' || outcome === 'AlreadyOpen' ? t('firewall.Added') : '');
+            }, function (err) { done(); return Promise.reject(err); });
+        });
+    }
+
     function button(text, onClick, primary) {
-        const b = el('button', undefined, 'raised emby-button' + (primary ? ' button-submit' : ''));
+        // Created with is: so Jellyfin upgrades it; setting the attribute afterwards never does.
+        const b = doc.createElement('button', { is: 'emby-button' });
+        b.className = 'raised emby-button' + (primary ? ' button-submit' : '');
         b.setAttribute('type', 'button');
         b.setAttribute('is', 'emby-button');
         b.appendChild(el('span', text));
-        b.addEventListener('click', onClick);
+        b.addEventListener('click', function (e) {
+            ui.clicked = b;
+            return onClick(e);
+        });
         return b;
     }
 
@@ -874,9 +948,17 @@ export function createController(view, env) {
         grants.forEach(function (g) {
             const line = grantLine(g);
             const li = el('li');
-            li.appendChild(el('span', t(line.key, Object.assign({ reach: t(line.reachKey) }, line.args)) + ' ' + t(line.stateKey) + ' '));
-            li.appendChild(button(t('ports.' + line.action), function () { portAction(line.action, g.Key); }, line.action === 'approve'));
+            li.appendChild(el('p', t(line.key, Object.assign({ reach: t(line.reachKey) }, line.args)) + ' ' + t(line.stateKey)));
+            if (g.Steps) {
+                const ol = el('ol', undefined, 'th-steps');
+                firewallSteps(g.Steps).forEach(function (s) { ol.appendChild(el('li', t(s[0], s[1]))); });
+                li.appendChild(ol);
+            }
+            // Only Linux sends the command, and only for server admins.
             if (g.Command) { li.appendChild(el('pre', g.Command, 'th-code')); }
+            const row = el('div', undefined, 'th-row');
+            row.appendChild(button(t('ports.' + line.action), function () { portAction(line.action, g.Key); }, line.action === 'approve'));
+            li.appendChild(row);
             list.appendChild(li);
         });
         show('th-ports-none', grants.length === 0);
@@ -955,13 +1037,11 @@ export function createController(view, env) {
         items.forEach(function (d) {
             const li = el('li');
             const setting = tOr(settingKey(d.Key), 'setting.other');
-            li.appendChild(el('span', t('drift.' + d.State, { setting: setting }) + ' '));
+            li.appendChild(el('p', t('drift.' + d.State, { setting: setting })));
             if (d.State === 'Changed') {
-                const b = el('button', t('drift.putBack'), 'raised emby-button');
-                b.setAttribute('type', 'button');
-                b.setAttribute('is', 'emby-button');
-                b.addEventListener('click', function () { putBack(d.Key, setting); });
-                li.appendChild(b);
+                const row = el('div', undefined, 'th-row');
+                row.appendChild(button(t('drift.putBack'), function () { putBack(d.Key, setting); }));
+                li.appendChild(row);
             }
             list.appendChild(li);
         });
@@ -972,11 +1052,40 @@ export function createController(view, env) {
 
     // ------------------------------------------------------------ the wizard's calls
 
-    function act(work) {
-        if (ui.acting) { return Promise.resolve(); }
+    function act(work, onRefused) {
+        if (ui.acting) {
+            if (onRefused) { onRefused(); }
+            return Promise.resolve();
+        }
         ui.acting = true;
+        const btn = ui.clicked || null;
+        ui.clicked = null;
+        ui.anchor = btn;
         clearMessages();
-        return Promise.resolve().then(work).catch(function (err) { fail(err); }).then(function () { ui.acting = false; });
+        if (btn) {
+            btn.disabled = true;
+            btn.setAttribute('aria-busy', 'true');
+        }
+        return Promise.resolve().then(work).catch(function (err) {
+            fail(err);
+            if (onRefused) { onRefused(); }
+        }).then(function () {
+            ui.acting = false;
+            if (btn) {
+                btn.disabled = false;
+                if (btn.removeAttribute) { btn.removeAttribute('aria-busy'); }
+            }
+            keepFocus(btn);
+        });
+    }
+
+    // A rebuilt list or a button that hid itself left keyboard focus on the page body. Focus goes to the message,
+    // or else to the heading of the box the button was in.
+    function keepFocus(btn) {
+        if (!btn || (btn.isConnected && !btn.hidden && btn.offsetParent !== null)) { return; }
+        const message = !$('th-error').hidden ? $('th-error') : (!$('th-notice').hidden ? $('th-notice') : null);
+        const target = message || (!$('th-attention').hidden ? $('th-heading-attention') : $('th-heading-status'));
+        if (target && target.focus) { target.focus(); }
     }
 
     function answer(body) {
@@ -1111,6 +1220,19 @@ export function createController(view, env) {
     function fix(kind, item) {
         if (kind === 'allow_public') { return allowPublic(); }
         return act(function () {
+            if (kind === 'remove_blocks') {
+                const done = promptHint();
+                return call('POST', 'firewall/remove-blocks').then(function (res) {
+                    done();
+                    const outcome = (res && res.Outcome) || '';
+                    if (outcome === 'Removed') {
+                        return reloadStatus().then(function () { notice(t('attention.blocksRemoved')); });
+                    }
+                    const lines = firewallSteps(res && res.Steps).map(function (s) { return t(s[0], s[1]); });
+                    notice([t('firewall.' + (outcome === 'Declined' ? 'Declined' : 'Manual'))].concat(lines).join(' '));
+                    return undefined;
+                }, function (err) { done(); return Promise.reject(err); });
+            }
             if (kind === 'trust_proxy') {
                 const address = (item && item.Values && item.Values.address) || '';
                 return call('POST', 'proxy/trust', { Address: address }).then(function () {
@@ -1156,18 +1278,24 @@ export function createController(view, env) {
 
     function setAutoApprove() {
         const on = !!$('th-ports-auto').checked;
+        // Not saved (another call was running, or this one failed): the box goes back to what the server has.
+        const undo = function () { $('th-ports-auto').checked = !on; };
         return act(function () {
             return call('POST', 'ports/auto', { Enabled: on }).then(function (res) {
                 ui.ports = res || ui.ports;
                 renderPorts();
             });
-        });
+        }, undo);
     }
 
     function setChecks() {
+        const undo = function () {
+            $('th-check-outside').checked = !status || status.OutsideCheckAllowed !== false;
+            $('th-check-update').checked = !status || status.UpdateCheckAllowed !== false;
+        };
         return act(function () {
             return call('POST', 'settings/checks', { OutsideCheckAllowed: !!$('th-check-outside').checked, UpdateCheckAllowed: !!$('th-check-update').checked }).then(reloadStatus);
-        });
+        }, undo);
     }
 
     function publicNoteSeen() {
@@ -1211,22 +1339,28 @@ export function createController(view, env) {
 
     function allowPublic() {
         return act(function () {
+            const done = promptHint();
             return call('POST', 'firewall/allow-public').then(function (res) {
+                done();
                 const outcome = (res && res.Outcome) || '';
                 const result = $('th-public-result');
-                const manual = (outcome === 'Manual' || outcome === 'Failed') && res.Command;
-                show('th-public-manual', !!manual);
-                if (manual) { setText('th-public-command', res.Command); }
-                result.textContent = outcome === 'Added' ? t('public.added') : (outcome === 'Failed' ? t('public.failed') : (outcome === 'NothingNeeded' ? t('public.nothing') : ''));
+                const manual = (outcome === 'Manual' || outcome === 'Declined' || outcome === 'Failed') && !!res.Steps;
+                show('th-public-manual', manual);
+                const list = $('th-public-steps');
+                list.textContent = '';
+                if (manual) {
+                    firewallSteps(res.Steps).forEach(function (s) { list.appendChild(el('li', t(s[0], Object.assign({}, s[1], { profiles: tOr('firewall.profiles.' + s[1].profiles, 'page.generic') })))); });
+                }
+                result.textContent = outcome === 'Added' ? t('public.added') : (outcome === 'NothingNeeded' ? t('public.nothing') : (manual ? t('firewall.' + outcome) : ''));
                 result.hidden = !result.textContent;
-                // On the status page the box is only there for a command; any other answer goes in the notice line.
+                // On the status page the box is only there for steps; any other answer goes in the notice line.
                 if (currentPhase() === 'status' && !manual && outcome !== 'Added' && result.textContent) { notice(result.textContent); }
                 if (currentPhase() === 'status') { renderPublic('status'); }
                 if (outcome === 'Added' && currentPhase() === 'status') {
                     return reloadStatus().then(function () { notice(t('public.added')); });
                 }
                 return undefined;
-            });
+            }, function (err) { done(); return Promise.reject(err); });
         });
     }
 
@@ -1382,7 +1516,7 @@ export function createController(view, env) {
         holder.textContent = '';
         (plan.Settings || []).forEach(function (s) {
             const label = el('label');
-            const box = el('input');
+            const box = doc.createElement('input', { is: 'emby-checkbox' });
             box.setAttribute('type', 'checkbox');
             box.setAttribute('is', 'emby-checkbox');
             box.setAttribute('data-id', s.Id);
@@ -1606,7 +1740,7 @@ export function createController(view, env) {
         const holder = $('th-alt-buttons');
         holder.textContent = '';
         (res.Alternatives || []).slice(0, MAX_ALTERNATIVES).forEach(function (full) {
-            const b = doc.createElement('button');
+            const b = doc.createElement('button', { is: 'emby-button' });
             b.setAttribute('type', 'button');
             b.setAttribute('is', 'emby-button');
             b.className = 'raised emby-button';
@@ -1692,8 +1826,13 @@ export function createController(view, env) {
 
     // ------------------------------------------------------------ wiring
 
+    // The button pressed is remembered for act(): it is disabled while its call runs, and its message goes under it.
     function on(id, name, fn) {
-        $(id).addEventListener(name, fn);
+        const node = $(id);
+        node.addEventListener(name, function (e) {
+            ui.clicked = name === 'click' ? node : null;
+            return fn(e);
+        });
     }
 
     on('th-dynu-create', 'click', function () { openDynu(DYNU.signUp, 'th-dynu-blocked', 'th-dynu-link'); });
@@ -1722,7 +1861,10 @@ export function createController(view, env) {
     // Copy for the status page's values. A browser that won't let the page write the clipboard leaves the text on
     // screen to copy by hand.
     function copyText(text, buttonId) {
-        const done = function () { setText(buttonId, t('page.copied')); };
+        const done = function () {
+            setText(buttonId, t('page.copied'));
+            win.setTimeout(function () { setText(buttonId, t('page.copy')); }, 2000);
+        };
         try {
             if (win.navigator && win.navigator.clipboard && win.navigator.clipboard.writeText) {
                 return win.navigator.clipboard.writeText(text).then(done, function () { return undefined; });
@@ -1771,7 +1913,8 @@ export function createController(view, env) {
     on('th-run-checks', 'click', runChecks);
     on('th-journal-ack', 'click', acknowledgeJournal);
     on('th-allow-public', 'click', allowPublic);
-    on('th-public-copy', 'click', function () { copyText($('th-public-command').textContent, 'th-public-copy'); });
+    on('th-public-retry', 'click', allowPublic);
+    on('th-firewall-retry', 'click', retryFirewall);
     on('th-address-copy', 'click', function () { copyText((status && status.Address) || '', 'th-address-copy'); });
     on('th-address-qr-show', 'click', showAddressQr);
     on('th-router-copy', 'click', function () { copyText(routerCopyText(), 'th-router-copy'); });
