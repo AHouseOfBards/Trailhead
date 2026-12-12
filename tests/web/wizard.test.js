@@ -153,7 +153,7 @@ test('what the check found, in words: double NAT with two fixes, the port holder
     assert.ok(found.indexOf(en['check.double_nat']) !== -1);
     assert.ok(/bridge mode/.test(en['check.double_nat']) && /forward port 443/.test(en['check.double_nat']));
     assert.ok(found.indexOf(en['check.port_held'].replace('{holder}', 'UniFi Network')) !== -1);
-    assert.ok(found.indexOf(en['check.windows_public']) !== -1);
+    assert.ok(found.indexOf("Windows treats this network as public.") === -1, 'the Public network is the firewall box, not a finding');
     assert.ok(found.indexOf(en['check.no_router']) !== -1);
     found.forEach((f) => assert.ok(!/upnp/i.test(f), f));
 });
@@ -391,7 +391,7 @@ test('status: Docker gets the ports line first, host networking only as the way 
     assert.strictEqual(text(page, 'th-docker-ports'), 'ports:\n  - "8443:8443"\n');
     const html = s.readText(s.HTML_FILE);
     assert.ok(html.indexOf('id="th-docker-ports"') < html.indexOf('Host networking'), 'the ports line comes first');
-    assert.ok(/Host networking would let Trailhead ask the router itself, but it also gives the container all of the host's network\./.test(en['router.docker.hostNetwork']));
+    assert.ok(/Host networking lets Trailhead do it, but gives the container the host's whole network\./.test(en['router.docker.hostNetwork']));
 });
 
 test('status: drift lists what changed with Put it back, which restores that one setting', async (t) => {
@@ -563,7 +563,7 @@ test('the outside check opt-out says what it does and saves on change', async (t
         'POST settings/checks': s.ok({ OutsideCheckAllowed: false, UpdateCheckAllowed: true })
     }));
     assert.ok(page.el('th-check-outside').checked, 'on by default');
-    assert.strictEqual(en['checks.outsideHint'], 'This asks check-host.net to connect to your address. They keep a public record of each check.');
+    assert.strictEqual(en['checks.outsideHint'], 'This asks check-host.net to connect to your web address. They keep a public record of each check.');
     page.el('th-check-outside').checked = false;
     page.el('th-check-outside').dispatch('change');
     await s.flush();
@@ -680,7 +680,7 @@ test('phone test: it did not work, Trailhead tries 10443 once with a new link; f
     assert.strictEqual(text(page, 'th-phone-state'), en['phone.trying'].replace('{port}', '10443'));
 
     await page.click('th-phone-failed');
-    assert.strictEqual(text(page, 'th-phone-state'), en['phone.released']);
+    assert.strictEqual(text(page, 'th-phone-state'), en['phone.released'].replace('{port}', '10443'));
     assert.ok(!shown(page, 'th-phone-failed'));
     assertNoRawText(page);
 });

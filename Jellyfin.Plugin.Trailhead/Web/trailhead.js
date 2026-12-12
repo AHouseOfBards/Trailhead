@@ -96,7 +96,7 @@ const QUESTION_SECTIONS = Object.freeze({
 // this covers the sentences the script writes. One sentence for every key, so a raw key never reaches the screen.
 // tests/web/page.test.js checks each of these is the same text as en.json.
 export const FALLBACK = Object.freeze({
-    'page.generic': 'Something went wrong. Reload the page and try again.'
+    'page.generic': 'Couldn\'t finish that. Try again. If it keeps failing, download the diagnostics from the status page.'
 });
 
 const ERROR_CODES = ['dynu_key_invalid', 'dynu_key_rejected', 'dynu_key_missing', 'dynu_unavailable', 'rate_limited',
@@ -341,7 +341,6 @@ export function findingsFor(check) {
     const c = check || {};
     const list = [];
     if (c.Nat === 'DoubleNat') { list.push({ key: 'check.double_nat', args: {} }); }
-    if (c.WindowsProfile === 'Public') { list.push({ key: 'check.windows_public', args: {} }); }
     const held = (c.Ports || []).filter(function (p) { return p.Port === 8443 && !p.Free; })[0];
     if (held) {
         list.push(held.Holder ? { key: 'check.port_held', args: { holder: held.Holder } } : { key: 'check.port_held_unknown', args: {} });
@@ -1343,7 +1342,7 @@ export function createController(view, env) {
             return call('POST', 'setup/phone-failed').then(function (res) {
                 const outcome = (res && res.Outcome) || 'not_now';
                 ui.phoneRetry = outcome;
-                ui.phoneTryPort = res && res.Port;
+                ui.phoneTryPort = (res && res.Port) || ui.phoneTryPort;
                 if (outcome === 'trying') {
                     return makePhoneLink().then(function () {
                         phoneLine('phone.trying', { port: res.Port });
@@ -1352,7 +1351,7 @@ export function createController(view, env) {
                 show('th-phone-box', false);
                 show('th-phone-failed', false);
                 show('th-phone-new', true);
-                phoneLine(has(phoneRetryKey(outcome)) ? phoneRetryKey(outcome) : 'phone.notNow');
+                phoneLine(has(phoneRetryKey(outcome)) ? phoneRetryKey(outcome) : 'phone.notNow', { port: ui.phoneTryPort });
                 return call('GET', 'setup').then(function (s) { state = s; return reloadStatus(); });
             });
         });
@@ -1676,7 +1675,7 @@ export function createController(view, env) {
 
     function copyName() {
         const field = $('th-full-name');
-        const done = function () { setText('th-copy', t('name.copied')); };
+        const done = function () { setText('th-copy', t('page.copied')); };
         const selectIt = function () {
             if (field.select) { field.select(); }
         };
