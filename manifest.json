@@ -13,8 +13,8 @@
         "changelog": "Beta. A port switch or a check still going after you reload the page is shown, not offered again, and the status page no longer shows the same button twice. While the admin prompt is open on the server, Trailhead won't open a second one. The router guide shows its steps again. Fixes outside checks from some check-host.net servers being counted as timeouts, and the log now says what each server saw when a check fails.",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/AHouseOfBards/Trailhead/releases/download/v0.9.6/trailhead_0.9.6.0.zip",
-        "checksum": "00000000000000000000000000000000",
-        "timestamp": "2026-12-12T11:30:30Z"
+        "checksum": "b927da71a4a95cc74b0df6204657dac8",
+        "timestamp": "2026-12-12T11:38:27Z"
       },
       {
         "version": "0.9.5.0",
