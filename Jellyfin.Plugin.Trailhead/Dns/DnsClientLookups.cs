@@ -11,7 +11,7 @@ internal sealed class DnsClientLookups : IDnsLookups
 {
     private readonly TimeSpan _timeout;
     private readonly LookupClient _system;
-    private readonly ConcurrentDictionary<IPEndPoint, LookupClient> _perServer = new();
+    private readonly ConcurrentDictionary<(IPEndPoint, DnsTransport), LookupClient> _perServer = new();
 
     internal DnsClientLookups(TimeSpan timeout, IReadOnlyList<IPEndPoint>? discoveryServers = null)
     {
@@ -39,21 +39,32 @@ internal sealed class DnsClientLookups : IDnsLookups
         return response.Answers.OfType<AddressRecord>().Select(r => r.Address).ToList();
     }
 
-    public async Task<IReadOnlyList<string>> QueryTxtAsync(IPEndPoint server, string name, CancellationToken ct)
+    public async Task<TxtAnswer> QueryTxtAsync(IPEndPoint server, string name, DnsTransport transport, CancellationToken ct)
     {
-        var client = _perServer.GetOrAdd(server, s => new LookupClient(new LookupClientOptions(new NameServer(s))
+        var client = _perServer.GetOrAdd((server, transport), k => new LookupClient(new LookupClientOptions(new NameServer(k.Item1))
         {
-            // Recursion off and no cache: the answer has to come from that server's own zone, now. TCP fallback for
-            // an answer that doesn't fit one UDP packet.
+            // Recursion off and no cache: the answer has to come from that server's own zone, now.
             Recursion = false,
             UseCache = false,
-            UseTcpFallback = true,
+
+            // Each transport on its own. UDP used to fall back to TCP only for a truncated answer, so a router that
+            // fails recursion-off questions over UDP (SERVFAIL) left every nameserver at "not yet" for ten minutes.
+            // TCP is asked every round now, so UDP doesn't fall back.
+            UseTcpOnly = k.Item2 == DnsTransport.Tcp,
+            UseTcpFallback = false,
             Timeout = _timeout,
             Retries = 0,
+
+            // The waiter reads the response code itself: SERVFAIL and REFUSED mean "couldn't ask", not "not there".
             ThrowDnsErrors = false,
         }));
 
         var response = await client.QueryAsync(name, QueryType.TXT, cancellationToken: ct).ConfigureAwait(false);
-        return response.Answers.TxtRecords().Select(r => string.Concat(r.Text)).ToList();
+        var header = response.Header;
+        return new TxtAnswer(
+            (int)header.ResponseCode,
+            header.HasAuthorityAnswer,
+            header.ResultTruncated,
+            response.Answers.TxtRecords().Select(r => string.Concat(r.Text)).ToList());
     }
 }

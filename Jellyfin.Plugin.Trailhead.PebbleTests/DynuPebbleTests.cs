@@ -23,7 +23,7 @@ public sealed class DynuPebbleTests
         var waiter = AuthoritativeDnsWaiter.Create(
             log,
             TimeProvider.System,
-            new DnsWaitOptions { Interval = TimeSpan.FromMilliseconds(100), Timeout = TimeSpan.FromSeconds(30), QueryTimeout = TimeSpan.FromSeconds(2) },
+            new DnsWaitOptions { Interval = TimeSpan.FromMilliseconds(100), Timeout = TimeSpan.FromSeconds(30), QueryTimeout = TimeSpan.FromSeconds(2), AcceptNonAuthoritative = true, PublicResolvers = Array.Empty<PublicResolver>() },
             new[] { DnsServer(env) });
         var host = rig.ChallengeHost;
 
@@ -74,7 +74,7 @@ public sealed class DynuPebbleTests
                 var waiter = AuthoritativeDnsWaiter.Create(
                     r.Log,
                     r.Time,
-                    new DnsWaitOptions { Interval = TimeSpan.FromMilliseconds(100), Timeout = TimeSpan.FromSeconds(30), QueryTimeout = TimeSpan.FromSeconds(2) },
+                    new DnsWaitOptions { Interval = TimeSpan.FromMilliseconds(100), Timeout = TimeSpan.FromSeconds(30), QueryTimeout = TimeSpan.FromSeconds(2), AcceptNonAuthoritative = true, PublicResolvers = Array.Empty<PublicResolver>() },
                     new[] { DnsServer(r.Env) });
                 return new DynuChallenge(client, waiter, r.Log);
             });

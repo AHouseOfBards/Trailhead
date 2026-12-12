@@ -37,11 +37,27 @@ internal sealed class DynuException : Exception
     internal bool AuthRejected { get; }
 }
 
+/// <summary>Why the wait for a TXT record gave up, in words the setup page can show.</summary>
+internal enum DnsWaitCause
+{
+    /// <summary>No authoritative nameservers were found for the name.</summary>
+    NoServers,
+
+    /// <summary>Some nameservers couldn't be asked from this network (no answer, SERVFAIL, REFUSED or not authoritative).</summary>
+    Unreachable,
+
+    /// <summary>At least one nameserver answered for its zone without the record.</summary>
+    Missing,
+}
+
 /// <summary>The wait for a TXT record ended without every authoritative nameserver serving it.</summary>
 internal sealed class DnsWaitException : Exception
 {
-    internal DnsWaitException(string message)
+    internal DnsWaitException(DnsWaitCause cause, string message)
         : base(message)
     {
+        Cause = cause;
     }
+
+    internal DnsWaitCause Cause { get; }
 }

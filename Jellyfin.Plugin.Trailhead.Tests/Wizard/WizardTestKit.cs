@@ -102,6 +102,9 @@ internal sealed class RunnerRig : IAsyncDisposable
 
     internal bool CertificateOrderFails { get; set; }
 
+    /// <summary>Why the failed order's DNS wait gave up, when it did.</summary>
+    internal Jellyfin.Plugin.Trailhead.Dns.DnsWaitCause? CertificateDnsCause { get; set; }
+
     internal int EdgeStarts { get; private set; }
 
     /// <summary>Edge couldn't start (every port taken): not running, and no gate to ask.</summary>
@@ -202,7 +205,7 @@ internal sealed class RunnerRig : IAsyncDisposable
                     CertificateOrders++;
                     if (CertificateOrderFails)
                     {
-                        return Task.FromResult(new RenewalReport(RenewalState.Ran, string.Empty, new ReconcileResult(ReconcileOutcome.Failed, null, null, null)));
+                        return Task.FromResult(new RenewalReport(RenewalState.Ran, string.Empty, new ReconcileResult(ReconcileOutcome.Failed, null, null, null, CertificateDnsCause)));
                     }
 
                     HasCertificate = true;

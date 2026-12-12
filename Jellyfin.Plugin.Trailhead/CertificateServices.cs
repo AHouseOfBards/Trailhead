@@ -384,6 +384,7 @@ public sealed class CertificateServices : IDisposable
             var dynu = DynuClient.Create(plainKey, _logger, time, _overrides.DynuBase);
             owned.Add(dynu);
             var waiter = AuthoritativeDnsWaiter.Create(_logger, time, _overrides.DnsWait, _overrides.DnsServers);
+            owned.Add(waiter);
             var (http, handler) = AcmeHttpHandler.Create(_logger, time, AcmeTimeout, _overrides.ExtraCa);
             owned.Add(http);
             var ctx = CertificateIssuer.NewContext(directory, accountKey, http);
