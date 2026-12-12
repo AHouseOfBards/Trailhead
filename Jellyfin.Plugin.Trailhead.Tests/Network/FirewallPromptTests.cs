@@ -304,6 +304,77 @@ public sealed class FirewallPromptTests : IDisposable
         Assert.Empty(FirewallCommands.ParseBlocks(Inbound, string.Empty));
     }
 
+    // The same popup block rule as netsh prints it on a German Windows: every key and value is translated.
+    private const string InboundGerman = "\r\nRegelname:                            jellyfin.exe\r\n----------------------------------------------------------------------\r\nAktiviert:                            Ja\r\nRichtung:                             Eingehend\r\nProfile:                              Öffentlich\r\nProtokoll:                            TCP\r\nProgramm:                             C:\\Program Files\\Jellyfin\\Server\\jellyfin.exe\r\nAktion:                               Blockieren\r\nOK.\r\n";
+
+    private sealed class Rules : IWindowsRuleSource
+    {
+        internal IReadOnlyList<WindowsRule>? Answer { get; set; }
+
+        internal int Reads { get; private set; }
+
+        public Task<IReadOnlyList<WindowsRule>?> ReadAsync(CancellationToken ct)
+        {
+            Reads++;
+            return Task.FromResult(Answer);
+        }
+    }
+
+    [Fact]
+    public void Netsh_output_in_another_language_finds_nothing_which_is_why_it_is_not_read()
+    {
+        Assert.Empty(FirewallCommands.ParseBlocks(InboundGerman, Program));
+    }
+
+    [Fact]
+    public async Task On_a_German_Windows_the_block_rules_still_come_from_the_firewall_API()
+    {
+        _tool.Answer = c => new ProcessResult(0, c.Args.Contains("verbose") ? InboundGerman : "OK.");
+        var rules = new Rules { Answer = new[] { new WindowsRule("jellyfin.exe", true, 1, 0, 6, 4, Program) } };
+        var firewall = new HostFirewall(_folder.File("firewall.json"), _tool, () => Windows(false, true), new FakeTimeProvider(), new ListLogger(), _prompt, rules);
+
+        var found = await firewall.BlockRulesAsync(CancellationToken.None);
+
+        var rule = Assert.Single(found);
+        Assert.Equal("jellyfin.exe|TCP|public", rule.Name + "|" + rule.Protocol + "|" + rule.Profiles);
+        Assert.Equal(1, rules.Reads);
+        Assert.DoesNotContain(_tool.Ran, c => c.Args.Contains("verbose"));
+    }
+
+    [Fact]
+    public void Only_enabled_inbound_block_rules_for_Jellyfins_program_are_taken_from_the_API()
+    {
+        var api = new[]
+        {
+            new WindowsRule("jellyfin.exe", true, 1, 0, 6, 4, Program),
+            new WindowsRule("jellyfin.exe", true, 1, 0, 17, 4, @"c:\program files\jellyfin\server\JELLYFIN.EXE"),
+            new WindowsRule("jellyfin.exe", true, 1, 1, 6, 2, Program),
+            new WindowsRule("Old Jellyfin", false, 1, 0, 256, 7, Program),
+            new WindowsRule("Outbound", true, 2, 0, 256, 7, Program),
+            new WindowsRule("Some game", true, 1, 0, 256, 7, @"C:\Games\game.exe"),
+            new WindowsRule("No program", true, 1, 0, 256, 7, null),
+            new WindowsRule("Jellyfin Server", true, 1, 0, 256, 3, Program),
+            new WindowsRule("Everywhere", true, 1, 0, 256, int.MaxValue, Program),
+        };
+
+        var found = FirewallCommands.Blocks(api, Program);
+
+        Assert.Equal(
+            new[] { "jellyfin.exe|TCP|public", "jellyfin.exe|UDP|public", "Jellyfin Server|any|domain,private", "Everywhere|any|domain,private,public" },
+            found.Select(b => b.Name + "|" + b.Protocol + "|" + b.Profiles));
+        Assert.Empty(FirewallCommands.Blocks(Array.Empty<WindowsRule>(), Program));
+        Assert.Empty(FirewallCommands.Blocks(api, string.Empty));
+    }
+
+    [Fact]
+    public async Task When_the_firewall_API_cannot_be_read_nothing_is_shown()
+    {
+        _tool.Answer = c => new ProcessResult(0, c.Args.Contains("verbose") ? Inbound : "Ok.");
+        var firewall = new HostFirewall(_folder.File("firewall.json"), _tool, () => Windows(false, true), new FakeTimeProvider(), new ListLogger(), _prompt, new Rules());
+
+        Assert.Empty(await firewall.BlockRulesAsync(CancellationToken.None));
+    }
+
     /// <summary>A Windows machine whose inbound list holds <see cref="Inbound"/> until each block rule is deleted.</summary>
     private List<BlockRule> BlockingWindows()
     {

@@ -181,10 +181,24 @@ public sealed class WizardServices : IHostedService, IDisposable
         }
 
         var low = Runner.Progress.Read()?.Check?.BindLowPorts == true;
-        var result = await sp.GetRequiredService<RouterServices>().Firewall.OpenAsync("edge", port, low, ct).ConfigureAwait(false);
+        var firewall = sp.GetRequiredService<RouterServices>().Firewall;
+
+        // A rule on Edge's old port is found by its name and would count as in place; it is moved instead.
+        var result = await firewall.MoveAsync("edge", port, true, FirewallCommands.PrivateProfiles, ct).ConfigureAwait(false)
+            ?? await firewall.OpenAsync("edge", port, low, ct).ConfigureAwait(false);
         Runner.Progress.ChangeNotes(n => SetupRunner.NoteFirewall(n, result));
         return result;
     }
+
+    /// <summary>
+    /// Retry for "Remote access stopped: Trailhead had to move to port N": the router forward and the firewall rule
+    /// follow Edge's port now, with the admin prompt if the firewall needs it.
+    /// </summary>
+    internal Task<EdgeFollowResult> FollowEdgeAsync(CancellationToken ct)
+        => _services!.GetRequiredService<RouterServices>().FollowAsync(true, ct);
+
+    /// <summary>Edge's port while something of Trailhead's still names another; null when all follow it.</summary>
+    internal int? EdgeMovedTo() => _services!.GetRequiredService<RouterServices>().EdgeMovedTo();
 
     /// <summary>The "Windows is blocking Jellyfin" fix.</summary>
     internal async Task<FirewallResult> RemoveBlocksAsync(CancellationToken ct)
@@ -558,6 +572,7 @@ public sealed class WizardServices : IHostedService, IDisposable
             Attention = () => new AttentionFacts
             {
                 WindowsBlocks = BlockNames(router.Firewall),
+                EdgeMovedTo = router.EdgeMovedTo(),
                 Update = health.Updates.Status(),
                 AnonymousRoutes = AnonymousRoutesNow(sp),
                 BonfirePinLogin = bonfirePinLogin,

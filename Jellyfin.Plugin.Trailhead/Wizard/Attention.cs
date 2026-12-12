@@ -15,6 +15,7 @@ internal static class AttentionFixes
     internal const string CloseOldForwards = "close_old_forwards";
     internal const string CloseLeftForwards = "close_left_forwards";
     internal const string RemoveBlocks = "remove_blocks";
+    internal const string FollowEdge = "follow_edge";
 }
 
 /// <summary>
@@ -47,6 +48,12 @@ internal sealed class AttentionFacts
 
     /// <summary>Names of enabled Windows Firewall rules that block Jellyfin's program on the way in.</summary>
     internal IReadOnlyList<string> WindowsBlocks { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// Edge had to move to this port and Trailhead's router forward or firewall rule doesn't follow it yet
+    /// (<see cref="RouterServices.EdgeMovedTo"/>). Null when everything is on Edge's port.
+    /// </summary>
+    internal int? EdgeMovedTo { get; init; }
 }
 
 /// <summary>
@@ -153,6 +160,13 @@ internal static class Attention
             // First: nothing else on the list matters while Windows turns every outside visitor away.
             var names = string.Join(", ", facts.WindowsBlocks.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
             list.Insert(0, new AttentionItem("windows_blocking", Hash(names), AttentionFixes.RemoveBlocks, new Dictionary<string, string> { ["names"] = names }));
+        }
+
+        if (!keep && facts.EdgeMovedTo is { } moved)
+        {
+            // First too: outside visitors reach the old port, where Trailhead no longer listens.
+            var text = moved.ToString(CultureInfo.InvariantCulture);
+            list.Insert(0, new AttentionItem("edge_moved", text, AttentionFixes.FollowEdge, new Dictionary<string, string> { ["port"] = text }));
         }
 
         if (facts.StillToClose.Count > 0)

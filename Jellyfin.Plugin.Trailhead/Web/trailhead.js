@@ -1247,6 +1247,18 @@ export function createController(view, env) {
                     return reloadStatus().then(function () { notice(failed ? t('attention.closeFailed', { path: path }) : t('attention.closed')); });
                 });
             }
+            if (kind === 'follow_edge') {
+                const waited = promptHint();
+                return call('POST', 'router/follow-edge').then(function (res) {
+                    waited();
+                    const fw = res && res.Firewall;
+                    if (fw) {
+                        const lines = firewallSteps(fw.Steps).map(function (s) { return t(s[0], s[1]); });
+                        return reloadStatus().then(function () { notice([t('firewall.' + (fw.Outcome === 'Declined' ? 'Declined' : 'Manual'))].concat(lines).join(' ')); });
+                    }
+                    return reloadStatus().then(function () { notice(t(res && res.MovedTo ? 'attention.edgeNotFollowed' : 'attention.edgeFollowed')); });
+                }, function (err) { waited(); return Promise.reject(err); });
+            }
             if (kind === 'close_left_forwards') {
                 return call('POST', 'router/close-left').then(function (res) {
                     const left = (res && res.Left) || 0;

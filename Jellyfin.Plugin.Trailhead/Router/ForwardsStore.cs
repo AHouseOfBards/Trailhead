@@ -28,6 +28,9 @@ internal static class ForwardStates
 /// <param name="ConfirmedAt">When a read-back last showed it in place and pointing here.</param>
 /// <param name="Router">The router it was made on (<see cref="IgdDevice.Identity"/>). Null in records written before
 /// Trailhead kept it.</param>
+/// <param name="MovedFrom">The internal port the router may still send it to, while it is being moved to
+/// <paramref name="InternalPort"/> (Edge had to take another port). Written before the router is asked, so a mapping
+/// left on the old port is still known as ours, renewed into the new one, and released by Remove.</param>
 internal sealed record ForwardRecord(
     string Id,
     string Owner,
@@ -40,7 +43,8 @@ internal sealed record ForwardRecord(
     DateTimeOffset RecordedAt,
     DateTimeOffset? AddedAt,
     DateTimeOffset? ConfirmedAt,
-    string? Router = null);
+    string? Router = null,
+    int? MovedFrom = null);
 
 internal sealed class ForwardsFile
 {

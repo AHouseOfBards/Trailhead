@@ -249,7 +249,9 @@ internal static class FirewallKinds
 
 /// <param name="State">"active" once the tool said yes; "pending" just before it is asked; "shown" when the admin was given the command.</param>
 /// <param name="LastPort">The end of a ports.v1 range; 0 for one port (every rule made before port ranges existed).</param>
-internal sealed record FirewallRecord(string Id, string Name, string Kind, int Port, string Protocol, string Program, string State, DateTimeOffset RecordedAt, int LastPort = 0)
+/// <param name="MovingTo">The port the rule is being moved to (Edge had to take another port), written before the
+/// tool is asked; 0 when it isn't moving. While set, the rule may be on either port, so Remove deletes it by name.</param>
+internal sealed record FirewallRecord(string Id, string Name, string Kind, int Port, string Protocol, string Program, string State, DateTimeOffset RecordedAt, int LastPort = 0, int MovingTo = 0)
 {
     internal PortSpan Span => new(Protocol, Port, LastPort == 0 ? Port : LastPort);
 }
@@ -355,6 +357,15 @@ internal static partial class FirewallCommands
 
     internal static CommandLine WindowsShow(string netsh, string name) => new(netsh, new[] { "advfirewall", "firewall", "show", "rule", "name=" + name });
 
+    /// <summary>Moves Trailhead's own rule (found by its name) to another port: one command, so one admin prompt.</summary>
+    internal static CommandLine WindowsSetPort(string netsh, string name, int port) => new(netsh, new[]
+    {
+        "advfirewall", "firewall", "set", "rule", "name=" + name, "dir=in", "new", "localport=" + Port(port),
+    });
+
+    /// <summary>A rule part way through a move may hold either port, so it is deleted by its name, which is Trailhead's alone.</summary>
+    internal static CommandLine WindowsDeleteNamed(string netsh, string name) => new(netsh, new[] { "advfirewall", "firewall", "delete", "rule", "name=" + name, "dir=in" });
+
     /// <summary>Every inbound rule, verbose so the program is listed. Read-only, needs no admin.</summary>
     internal static CommandLine WindowsShowInbound(string netsh) => new(netsh, new[] { "advfirewall", "firewall", "show", "rule", "name=all", "dir=in", "verbose" });
 
@@ -380,10 +391,64 @@ internal static partial class FirewallCommands
     }
 
     /// <summary>
+    /// The enabled inbound block rules for <paramref name="program"/>, from the firewall API's numbers. The profiles
+    /// are written in the order netsh's <c>profile=</c> takes them.
+    /// </summary>
+    internal static IReadOnlyList<BlockRule> Blocks(IEnumerable<WindowsRule> rules, string program)
+    {
+        var found = new List<BlockRule>();
+        var wanted = Normalise(program);
+        if (wanted.Length == 0)
+        {
+            return found;
+        }
+
+        foreach (var r in rules)
+        {
+            if (!r.Enabled || r.Direction != ComWindowsRules.DirectionIn || r.Action != ComWindowsRules.ActionBlock
+                || r.Name.Length == 0 || r.Name.Contains('"', StringComparison.Ordinal)
+                || r.Program is not { } path || Normalise(path) != wanted)
+            {
+                continue;
+            }
+
+            var protocol = r.Protocol switch
+            {
+                ComWindowsRules.ProtocolTcp => "TCP",
+                ComWindowsRules.ProtocolUdp => "UDP",
+                _ => "any",
+            };
+            var names = new List<string>();
+            if ((r.Profiles & ComWindowsRules.ProfileDomain) != 0)
+            {
+                names.Add("domain");
+            }
+
+            if ((r.Profiles & ComWindowsRules.ProfilePrivate) != 0)
+            {
+                names.Add("private");
+            }
+
+            if ((r.Profiles & ComWindowsRules.ProfilePublic) != 0)
+            {
+                names.Add("public");
+            }
+
+            var rule = new BlockRule(r.Name, protocol, names.Count == 0 ? "any" : string.Join(',', names), path);
+            if (!found.Contains(rule))
+            {
+                found.Add(rule);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
     /// The enabled inbound block rules for <paramref name="program"/> in <c>show rule ... verbose</c> output. Rules are
     /// blocks of "Key: value" lines split by blank lines; values can hold colons (C:\...), so a line splits at its first
-    /// colon only. Keys and values are English: on another display language nothing matches and nothing is shown,
-    /// which is the safe way round.
+    /// colon only. Keys and values are in the display language, so this finds nothing on a non-English Windows; it is
+    /// kept only as the test seam's reader (a fake netsh) and production reads the firewall API (<see cref="Blocks"/>).
     /// </summary>
     internal static IReadOnlyList<BlockRule> ParseBlocks(string output, string program)
     {
@@ -570,13 +635,19 @@ internal sealed class HostFirewall
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private readonly IElevatedRunner _elevated;
+    private readonly IWindowsRuleSource? _rules;
     private int _prompting;
 
     /// <param name="elevated">The admin prompt. Left out, there is none, so no test can ever show a real one.</param>
-    internal HostFirewall(string path, IProcessRunner runner, Func<FirewallEnvironment> environment, TimeProvider time, ILogger logger, IElevatedRunner? elevated = null)
+    /// <param name="rules">
+    /// Where Windows' rules are read for the block-rule check. Production passes the firewall API. Left out, the rules
+    /// come from netsh through <paramref name="runner"/>, so a test's fake netsh stays the one source.
+    /// </param>
+    internal HostFirewall(string path, IProcessRunner runner, Func<FirewallEnvironment> environment, TimeProvider time, ILogger logger, IElevatedRunner? elevated = null, IWindowsRuleSource? rules = null)
     {
         _file = new AtomicJsonFile(path);
         _runner = runner;
+        _rules = rules;
         _elevated = elevated ?? NoPrompt.Instance;
         _environment = environment;
         _time = time;
@@ -851,7 +922,9 @@ internal sealed class HostFirewall
                     return Forget(record);
                 }
 
-                var delete = FirewallCommands.WindowsDelete(netsh, record.Name, record.Span, record.Program);
+                var delete = record.MovingTo != 0
+                    ? FirewallCommands.WindowsDeleteNamed(netsh, record.Name)
+                    : FirewallCommands.WindowsDelete(netsh, record.Name, record.Span, record.Program);
                 if (env.Privilege.Elevated)
                 {
                     return await RemoveAsync(record, new[] { delete }, ct).ConfigureAwait(false);
@@ -914,6 +987,108 @@ internal sealed class HostFirewall
         return Forget(record);
     }
 
+    /// <summary>
+    /// Moves Trailhead's rule <paramref name="id"/> to <paramref name="port"/>, when Edge had to take another port.
+    /// Null when there is no such rule or it is already there. Recorded first (<see cref="FirewallRecord.MovingTo"/>).
+    /// With the right to, it is done at once; otherwise only when <paramref name="mayPrompt"/> (the admin pressed a
+    /// button), through the admin prompt. A background run never shows a prompt nobody asked for: it hands back
+    /// <see cref="FirewallOutcome.Manual"/>, and the status page offers the button.
+    /// </summary>
+    internal async Task<FirewallResult?> MoveAsync(string id, int port, bool mayPrompt, string profiles, CancellationToken ct)
+    {
+        var record = Recorded.FirstOrDefault(r => r.Id == id);
+        if (record is null || (record.Port == port && record.LastPort == 0 && record.MovingTo == 0))
+        {
+            return null;
+        }
+
+        var env = _environment();
+        if (env.InDocker)
+        {
+            return null;
+        }
+
+        var moved = record with { Port = port, LastPort = 0, MovingTo = 0 };
+        var steps = StepsFor(moved, true, profiles);
+        switch (record.Kind)
+        {
+            case FirewallKinds.Netsh when env.Os == HostOs.Windows && env.Tool is { } netsh:
+                if (!await SucceedsAsync(FirewallCommands.WindowsShow(netsh, record.Name), ct).ConfigureAwait(false))
+                {
+                    // Never added (the admin was shown the steps and didn't follow them): nothing to move, so it is
+                    // opened on the new port the usual way, or the steps now name the new port.
+                    if (env.Privilege.Elevated || (mayPrompt && env.CanPrompt))
+                    {
+                        Forget(record);
+                        return await OpenRuleAsync(env, id, PortSpan.Tcp(port), profiles, ct).ConfigureAwait(false);
+                    }
+
+                    Put(moved with { State = "shown" });
+                    return new FirewallResult(FirewallOutcome.Manual, record.Name, null, steps);
+                }
+
+                Put(record with { MovingTo = port });
+                var set = FirewallCommands.WindowsSetPort(netsh, record.Name, port);
+                var declined = false;
+                bool ran;
+                if (env.Privilege.Elevated)
+                {
+                    ran = await SucceedsAsync(set, ct).ConfigureAwait(false);
+                }
+                else if (mayPrompt && env.CanPrompt)
+                {
+                    var asked = await ElevateAsync(env, set, ct).ConfigureAwait(false);
+                    declined = asked.Outcome == PromptOutcome.Declined;
+                    ran = asked.Outcome == PromptOutcome.Ran;
+                }
+                else
+                {
+                    return new FirewallResult(FirewallOutcome.Manual, record.Name, null, steps);
+                }
+
+                // Read back from the firewall itself where it can be (an elevated netsh can't hand its answer to an
+                // unelevated Jellyfin); the test seam without a rule reader has only the run's own answer.
+                var confirmed = _rules is null ? ran : await HasPortAsync(record.Name, port, ct).ConfigureAwait(false);
+                if (!confirmed)
+                {
+                    return new FirewallResult(declined ? FirewallOutcome.Declined : FirewallOutcome.Manual, record.Name, null, steps);
+                }
+
+                Put(moved with { State = "active" });
+                _logger.LogInformation("Trailhead moved the firewall rule {Name} to port {Port}.", record.Name, port);
+                return new FirewallResult(FirewallOutcome.Added, record.Name);
+
+            case FirewallKinds.Ufw or FirewallKinds.Firewalld when env.Os == HostOs.Linux:
+                if (!env.Privilege.NetAdmin && !(mayPrompt && env.CanPrompt))
+                {
+                    Put(record with { MovingTo = port });
+                    var command = FirewallCommands.ForAdmin(record.Kind, true, record.Name, moved.Span, record.Program, profiles);
+                    return new FirewallResult(FirewallOutcome.Manual, record.Name, command, steps);
+                }
+
+                // No "change port" here: the old rule goes and the new one comes, each the usual way.
+                var closed = await CloseAsync(id, ct).ConfigureAwait(false);
+                if (closed.Outcome != FirewallOutcome.Removed)
+                {
+                    return closed;
+                }
+
+                return await OpenRuleAsync(env, id, PortSpan.Tcp(port), profiles, ct).ConfigureAwait(false);
+
+            default:
+                return null;
+        }
+    }
+
+    private async Task<bool> HasPortAsync(string name, int port, CancellationToken ct)
+    {
+        var rules = await _rules!.ReadAsync(ct).ConfigureAwait(false);
+        var wanted = port.ToString(CultureInfo.InvariantCulture);
+        return rules is not null
+            && rules.Any(r => r.Name == name && r.Direction == ComWindowsRules.DirectionIn)
+            && rules.Where(r => r.Name == name && r.Direction == ComWindowsRules.DirectionIn).All(r => string.Equals(r.LocalPorts?.Trim(), wanted, StringComparison.Ordinal));
+    }
+
     internal async Task<IReadOnlyList<FirewallResult>> CloseAllAsync(CancellationToken ct)
     {
         var results = new List<FirewallResult>();
@@ -943,6 +1118,12 @@ internal sealed class HostFirewall
         if (env.InDocker || env.Os != HostOs.Windows || env.Tool is not { } netsh || env.ProgramPath.Length == 0)
         {
             return Array.Empty<BlockRule>();
+        }
+
+        if (_rules is not null)
+        {
+            var rules = await _rules.ReadAsync(ct).ConfigureAwait(false);
+            return rules is null ? Array.Empty<BlockRule>() : FirewallCommands.Blocks(rules, env.ProgramPath);
         }
 
         var result = await RunAsync(FirewallCommands.WindowsShowInbound(netsh), ct).ConfigureAwait(false);

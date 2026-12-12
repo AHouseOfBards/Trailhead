@@ -117,6 +117,27 @@ public class ExtrasController : ControllerBase
             return Ok(new { Results = results });
         });
 
+    /// <summary>Retry for "Remote access stopped: Trailhead had to move to port N".</summary>
+    [HttpPost("router/follow-edge")]
+    public Task<IActionResult> FollowEdge()
+        => Guard(async _ =>
+        {
+            if (_wizard.Runner.IsRunning)
+            {
+                return Fail(409, ApiCodes.SetupRunning);
+            }
+
+            // Not the request's token: a forward deleted and not yet added again is the worse end.
+            var result = await _wizard.FollowEdgeAsync(CancellationToken.None).ConfigureAwait(false);
+            var firewall = result.Firewall.FirstOrDefault(f => f.Outcome is not (Network.FirewallOutcome.Added or Network.FirewallOutcome.NothingNeeded or Network.FirewallOutcome.AlreadyOpen));
+            return Ok(new
+            {
+                Router = result.Forwards.Where(r => r.Record.Owner == Router.RouterMapper.TrailheadOwner).Select(r => new { Port = r.Record.ExternalPort, Outcome = r.Outcome.ToString(), r.Fault }).ToList(),
+                Firewall = firewall is null ? null : new { Outcome = firewall.Outcome.ToString(), firewall.Steps, firewall.Command },
+                MovedTo = _wizard.EdgeMovedTo(),
+            });
+        });
+
     /// <summary>"Try again" for router forwards still to close (a Remove or a closed range the router didn't finish).</summary>
     [HttpPost("router/close-left")]
     public Task<IActionResult> CloseLeft()
