@@ -5,6 +5,14 @@
 #   sh tools/guard-public.sh --tree       every tracked file (CI and the gate)
 #   sh tools/guard-public.sh --outgoing   only commits not yet on the upstream branch: their files, added lines and
 #                                         commit messages (before a push)
+#   sh tools/guard-public.sh --range A..B the commits in A..B: their messages and their author and committer
+#                                         addresses (CI, on every pull request and push)
+#
+# --range exists because --tree reads files only. A squash merge is written by GitHub, not pushed from a desk, so
+# --outgoing never sees it, and GitHub adds a Co-authored-by line for every other author in the pull request. A
+# branch-update merge committed under a machine's default identity put a personal Gmail address on Trailhead's public
+# main that way (2026-12-12). On a pull request the range is the branch's own commits, so a personal author is caught
+# before the merge adds them as a co-author; on a push it is what the push brought, the squash commit included.
 #
 # Fails on:
 #   - private paths: design docs, methodology, *.private.md, CLAUDE.md, CLAUDE.local.md, local Claude settings;
@@ -17,10 +25,23 @@
 
 set -u
 mode=${1:-}
-case "$mode" in --tree|--outgoing) ;; *) echo "usage: sh tools/guard-public.sh --tree|--outgoing" >&2; exit 2 ;; esac
+range=${2:-}
+usage() { echo "usage: sh tools/guard-public.sh --tree|--outgoing|--range A..B" >&2; exit 2; }
+case "$mode" in
+    --tree|--outgoing) ;;
+    --range) case "$range" in ?*..?*) ;; *) usage ;; esac ;;
+    *) usage ;;
+esac
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "guard-public: not in a git repo" >&2; exit 2; }
 cd "$root" || exit 2
+
+# Checked here, not inside the scan: an exit in a command substitution ends only the subshell, so a bad range would
+# have scanned nothing and printed "clean".
+if [ "$mode" = "--range" ] && ! git rev-parse -q --verify "${range#*..}^{commit}" >/dev/null; then
+    echo "guard-public: ${range#*..} is not a commit here (is the checkout shallow?)" >&2
+    exit 2
+fi
 
 # Per-plugin settings (optional): GUARD_IPS=1, EXTRA_PRIVATE_PATHS='^notes/|^scratch/'.
 GUARD_IPS=0
@@ -34,15 +55,36 @@ private_paths='(^|/)design/|(^|/)methodology/|\.private\.md$|(^|/)CLAUDE(\.local
 
 secrets='(api_?key|access_?token|x-(emby|mediabrowser)-token|password|passwd|client_?secret)["'"'"']?[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9+/_-]{20,}|Token="[A-Za-z0-9]{20,}"|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}'
 email='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
-email_ok='users\.noreply\.github\.com|noreply@|@example\.(com|org|net)|@localhost'
+# thebardscampfire@gmail.com is the AHouseOfBards account's own address, which GitHub writes as the author of every
+# merge made on the site. The owner allowed it (2026-12-12) rather than hiding it, so --range can stay strict about
+# every other address.
+# Whole addresses, removed before the search, so a line carrying an allowed address and a personal one is still caught
+# (matching the whole line against the allowed list let the personal one through).
+email_ok='[A-Za-z0-9._%+-]+@users\.noreply\.github\.com|[A-Za-z0-9._%+-]*noreply@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9._%+-]+@example\.(com|org|net)|thebardscampfire@gmail\.com'
 ips='(^|[^0-9.])(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)'
 
 found=0
 report() { echo "guard-public: $1"; found=1; }
 
+# The commits a --range covers. A push's "before" can be all zeros (a new branch) or gone (after a force-push); then
+# only the pushed commit itself is checked, rather than every commit in the repository or nothing at all.
+range_commits() {
+    from=${range%%..*}
+    to=${range#*..}
+    if git rev-parse -q --verify "$from^{commit}" >/dev/null && git merge-base --is-ancestor "$from" "$to" 2>/dev/null; then
+        git rev-list "$from..$to"
+    else
+        git rev-parse "$to"
+    fi
+}
+
 # Prints "where<TAB>text" lines to scan, for the chosen mode.
 lines() {
-    if [ "$mode" = "--tree" ]; then
+    if [ "$mode" = "--range" ]; then
+        for c in $(range_commits); do
+            git log -1 --format='commit %h author%x09%an <%ae>%ncommit %h committer%x09%cn <%ce>%ncommit %h message%x09%B' "$c" | grep -v '^$'
+        done
+    elif [ "$mode" = "--tree" ]; then
         git grep -n -I -E -i -e '.' -- . 2>/dev/null | sed 's/:/\t/2' | sed 's/:/ line /'
     else
         git diff -U0 --no-color "$(outgoing_base)" HEAD -- . 2>/dev/null | awk '
@@ -53,6 +95,7 @@ lines() {
 }
 
 files() {
+    if [ "$mode" = "--range" ]; then return 0; fi # --tree checks the files; --range is about history only.
     if [ "$mode" = "--tree" ]; then git ls-files; else git diff --name-only --diff-filter=AMR "$(outgoing_base)" HEAD -- .; fi
 }
 
@@ -84,7 +127,7 @@ scan=$(lines | grep -v 'guard:allow')
 hits=$(printf '%s\n' "$scan" | grep -E -i "$secrets")
 [ -n "$hits" ] && { printf '%s\n' "$hits" | sed 's/^/guard-public: secret: /' | cut -c1-200; found=1; }
 
-hits=$(printf '%s\n' "$scan" | grep -E "$email" | grep -E -v -i "$email_ok")
+hits=$(printf '%s\n' "$scan" | grep -E "$email" | sed -E "s/(^|[^A-Za-z0-9._%+-])($email_ok)/\1/g" | grep -E "$email")
 [ -n "$hits" ] && { printf '%s\n' "$hits" | sed 's/^/guard-public: e-mail address: /' | cut -c1-200; found=1; }
 
 if [ "$GUARD_IPS" = "1" ]; then

@@ -1,8 +1,8 @@
 {
-  "source": "AHouseOfBards/Campground-Coordination/methodology/kit@bddcceb",
+  "source": "AHouseOfBards/Campground-Coordination/methodology/kit@e53ab9f",
   "files": {
     "tools/bash-guard.sh": "d8658e7d462c20732c9b72df2aa3a61f03c643f49446b8276a0c9f5a73209224",
-    "tools/guard-public.sh": "a5faff41f14a9961eeaad2e267f062a98afa5fd91422aea413d148da5451e9bc",
+    "tools/guard-public.sh": "1dc8bd28a09fa8d1d3268f7e739662280441b7b4e2660d5612c26c33cf55f544",
     "tools/check-kit.sh": "8688a463b1e8234d277351f972abe3c2f7c423a100acaffc430a6fcf54aab022",
     "tools/binchk.sh": "e22b621d2b1e6ce86d0dd1831bcc15251e102343e693b5867b5e9f976d6b1271",
     "tools/binchk/Program.cs": "15373660e8420bb9a6448b956352c78affba6ffb8f021c468f8e2aa55a4022d5",
