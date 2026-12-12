@@ -210,6 +210,21 @@ public sealed class SetupRunnerTests
     }
 
     [Theory]
+    [InlineData(nameof(Jellyfin.Plugin.Trailhead.Dns.DnsWaitCause.Unreachable), "certificate_failed:dns_unreachable")]
+    [InlineData(nameof(Jellyfin.Plugin.Trailhead.Dns.DnsWaitCause.Missing), "certificate_failed:dns_missing")]
+    [InlineData(nameof(Jellyfin.Plugin.Trailhead.Dns.DnsWaitCause.NoServers), "certificate_failed")]
+    public async Task A_DNS_wait_that_gave_up_says_whether_the_servers_did_not_answer_or_did_not_have_it(string cause, string reason)
+    {
+        await using var rig = await ProvenRig();
+        rig.CertificateOrderFails = true;
+        rig.CertificateDnsCause = Enum.Parse<Jellyfin.Plugin.Trailhead.Dns.DnsWaitCause>(cause);
+
+        var snap = await rig.RunThroughAsync();
+
+        Assert.Equal(reason, snap.Outcome?.Reason);
+    }
+
+    [Theory]
     [InlineData(nameof(OutsideState.NotChecked), HomeReasons.NotProven)]
     [InlineData(nameof(OutsideState.CouldNotCheck), HomeReasons.NotProven)]
     [InlineData(nameof(OutsideState.PortOpen), HomeReasons.NotProven)]

@@ -190,6 +190,19 @@ public sealed class CertificateManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_DNS_wait_that_gave_up_carries_why_to_the_result_and_costs_no_validation()
+    {
+        var (manager, _, budget, _) = Build(_ => throw new Jellyfin.Plugin.Trailhead.Dns.DnsWaitException(Jellyfin.Plugin.Trailhead.Dns.DnsWaitCause.Unreachable, "the servers didn't answer"));
+
+        var result = await manager.ReconcileAsync(false, CancellationToken.None);
+
+        Assert.Equal(ReconcileOutcome.Failed, result.Outcome);
+        Assert.Equal(Jellyfin.Plugin.Trailhead.Dns.DnsWaitCause.Unreachable, result.DnsCause);
+        Assert.Equal("DnsWaitException: Unreachable", result.Message);
+        Assert.Null(budget.BlockedUntil(Name));
+    }
+
+    [Fact]
     public async Task An_unexpected_exception_is_a_result_not_a_throw()
     {
         var (manager, _, _, _) = Build(_ => throw new InvalidOperationException("boom"));

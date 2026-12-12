@@ -41,7 +41,7 @@ public sealed class RenewalPebbleTests
                 ExtraCa = env.LoadCa(),
                 DynuBase = dynu.BaseUrl,
                 DnsServers = new[] { new IPEndPoint(IPAddress.Parse(env.DnsHost), env.DnsPort) },
-                DnsWait = new DnsWaitOptions { Interval = TimeSpan.FromMilliseconds(100), Timeout = TimeSpan.FromSeconds(30), QueryTimeout = TimeSpan.FromSeconds(2) },
+                DnsWait = new DnsWaitOptions { Interval = TimeSpan.FromMilliseconds(100), Timeout = TimeSpan.FromSeconds(30), QueryTimeout = TimeSpan.FromSeconds(2), AcceptNonAuthoritative = true, PublicResolvers = Array.Empty<PublicResolver>() },
                 Issuer = new IssuerOptions { PollInterval = TimeSpan.FromMilliseconds(200), MaxPolls = 100 },
 
                 // "default" is the profile Pebble offers; the services' own default is Let's Encrypt's "classic".

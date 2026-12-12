@@ -529,7 +529,15 @@ internal sealed class SetupRunner : IDisposable
             if (report.Result?.Outcome is not (Acme.ReconcileOutcome.Issued or Acme.ReconcileOutcome.UpToDate) || !_env.HasUsableCertificate(host))
             {
                 _logger.LogInformation("Trailhead's certificate step didn't get a certificate ({Outcome}).", report.Result?.Outcome.ToString() ?? report.State.ToString());
-                Stop(StopReasons.CertificateFailed);
+
+                // The wait for the DNS record is the step's long part, so a stop there says whether the name servers
+                // didn't answer from this network or didn't have the record.
+                Stop(StopReasons.CertificateFailed, report.Result?.DnsCause switch
+                {
+                    Dns.DnsWaitCause.Unreachable => "dns_unreachable",
+                    Dns.DnsWaitCause.Missing => "dns_missing",
+                    _ => null,
+                });
                 return false;
             }
         }

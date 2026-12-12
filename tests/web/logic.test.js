@@ -171,6 +171,32 @@ test('stopKeys and reasonParts: a detail only ever as a key, never as text', asy
     assert.strictEqual(mod.stopKeys('').key, 'stop.failed');
 });
 
+test('stopKeys: a certificate stop says whether the name servers did not answer or did not have the record', async () => {
+    const mod = await s.loadModule();
+    const en = s.loadEnglish();
+    for (const why of ['dns_unreachable', 'dns_missing']) {
+        const keys = mod.stopKeys('certificate_failed:' + why);
+        assert.deepStrictEqual(keys, { key: 'stop.certificate_failed', detail: 'setup.certificate.why.' + why, cgnat: false });
+        assert.ok(en[keys.detail], keys.detail + ' has words');
+    }
+    assert.strictEqual(mod.stopKeys('certificate_failed').detail, '');
+});
+
+test('certificateLines: the count while the name servers answer, the public DNS line when they cannot be asked', async () => {
+    const mod = await s.loadModule();
+    const en = s.loadEnglish();
+    const keys = (c) => mod.certificateLines(c).map((l) => l[0]);
+    assert.deepStrictEqual(mod.certificateLines({ ElapsedSeconds: 12, Nameservers: { Seen: 2, Total: 6, Mode: 'direct' } }),
+        [['setup.certificate.waiting', { seen: 2, total: 6 }], ['setup.certificate.elapsed', { seconds: 12 }]]);
+    assert.deepStrictEqual(keys({ ElapsedSeconds: 1, Nameservers: { Seen: 0, Total: 6 } }), ['setup.certificate.waiting', 'setup.certificate.elapsed']);
+    assert.deepStrictEqual(keys({ ElapsedSeconds: 9, Nameservers: { Seen: 0, Total: 6, Mode: 'public' } }), ['setup.certificate.public', 'setup.certificate.elapsed']);
+    assert.deepStrictEqual(keys({ ElapsedSeconds: 9, Nameservers: { Seen: 0, Total: 6, Mode: 'public_seen' } }), ['setup.certificate.publicSeen', 'setup.certificate.elapsed']);
+    assert.deepStrictEqual(keys({ ElapsedSeconds: 0 }), ['setup.certificate.elapsed']);
+    for (const k of ['setup.certificate.public', 'setup.certificate.publicSeen']) {
+        assert.ok(en[k], k + ' has words');
+    }
+});
+
 test('endFor: working, works at home with why, proxy kept, and a problem from the health run wins', async () => {
     const mod = await s.loadModule();
     assert.deepStrictEqual(mod.endFor({ EndState: 'working', Overall: 'ok' }), { key: 'end.working', tone: 'good', reason: '' });

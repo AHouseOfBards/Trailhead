@@ -397,6 +397,6 @@ public sealed class DynuClientTests : IAsyncLifetime
     {
         Assert.Equal(FailureKind.Permanent, FailureBudget.Classify(new DynuException(FailureKind.Permanent, "no")));
         Assert.Equal(FailureKind.Transient, FailureBudget.Classify(new DynuException(FailureKind.Transient, "later")));
-        Assert.Equal(FailureKind.Transient, FailureBudget.Classify(new DnsWaitException("not yet")));
+        Assert.Equal(FailureKind.Transient, FailureBudget.Classify(new DnsWaitException(DnsWaitCause.Missing, "not yet")));
     }
 }

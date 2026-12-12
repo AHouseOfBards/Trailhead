@@ -31,7 +31,8 @@ internal enum ReconcileOutcome
     Failed,
 }
 
-internal sealed record ReconcileResult(ReconcileOutcome Outcome, DateTimeOffset? NextCheck, FailureKind? Kind, string? Message);
+/// <param name="DnsCause">Why the wait for the DNS challenge record gave up, when that is what failed: the setup page says it.</param>
+internal sealed record ReconcileResult(ReconcileOutcome Outcome, DateTimeOffset? NextCheck, FailureKind? Kind, string? Message, Dns.DnsWaitCause? DnsCause = null);
 
 /// <summary>What the renewal task needs from a manager; the tests of the task use a canned one.</summary>
 internal interface ICertificateRenewer
@@ -192,12 +193,13 @@ internal sealed class CertificateManager : ICertificateRenewer
         {
             Certes.AcmeRequestException { Error: { } error } => $"{error.Type}: {error.Detail}",
             AuthorizationInvalidException invalid => $"{invalid.ProblemType}: {invalid.Detail}",
+            Dns.DnsWaitException dns => $"{nameof(Dns.DnsWaitException)}: {dns.Cause}",
             _ => e.GetType().Name,
         };
         _logger.LogWarning("Trailhead could not get a certificate for {Name} ({Kind}): {What}", _options.Name, kind, what);
 
         DateTimeOffset? next = kind == FailureKind.Transient ? _time.GetUtcNow() + (_issuer.LastRetryAfter ?? TransientRetry) : null;
-        return new ReconcileResult(ReconcileOutcome.Failed, next, kind, what);
+        return new ReconcileResult(ReconcileOutcome.Failed, next, kind, what, (e as Dns.DnsWaitException)?.Cause);
     }
 
     private bool CoversName(StoredCertificate stored)

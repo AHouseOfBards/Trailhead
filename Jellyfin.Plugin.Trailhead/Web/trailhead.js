@@ -314,12 +314,31 @@ export function reasonParts(reason) {
     return colon < 0 ? { code: s, detail: '' } : { code: s.slice(0, colon), detail: s.slice(colon + 1) };
 }
 
+/**
+ * The certificate step's progress as [key, values] pairs: which check is in use and how far it has got, then the time.
+ * Public DNS only stands in when no name server can be asked from this network, so that line replaces the count.
+ */
+export function certificateLines(c) {
+    const lines = [];
+    const n = c && c.Nameservers;
+    if (n && n.Mode === 'public') {
+        lines.push(['setup.certificate.public', {}]);
+    } else if (n && n.Mode === 'public_seen') {
+        lines.push(['setup.certificate.publicSeen', {}]);
+    } else if (n && n.Total) {
+        lines.push(['setup.certificate.waiting', { seen: n.Seen, total: n.Total }]);
+    }
+    lines.push(['setup.certificate.elapsed', { seconds: (c && c.ElapsedSeconds) || 0 }]);
+    return lines;
+}
+
 /** The string keys for a stop: the reason, and the detail's own words when it has any (never the raw detail). */
 export function stopKeys(reason) {
     const p = reasonParts(reason);
     let detail = '';
     if (p.detail && p.code === 'gate_closed') { detail = 'gate.reason.' + p.detail; }
     if (p.detail && p.code === 'settings_failed') { detail = 'settingProblem.' + p.detail; }
+    if (p.detail && p.code === 'certificate_failed') { detail = 'setup.certificate.why.' + p.detail; }
     return { key: 'stop.' + (p.code || 'failed'), detail: detail, cgnat: p.code === 'cgnat' };
 }
 
@@ -779,12 +798,7 @@ export function createController(view, env) {
         const c = r.Certificate;
         const progress = $('th-cert-progress');
         if (c && r.Step === 'Certificate') {
-            const parts = [];
-            if (c.Nameservers && c.Nameservers.Total) {
-                parts.push(t('setup.certificate.waiting', { seen: c.Nameservers.Seen, total: c.Nameservers.Total }));
-            }
-            parts.push(t('setup.certificate.elapsed', { seconds: c.ElapsedSeconds || 0 }));
-            progress.textContent = parts.join(' ');
+            progress.textContent = certificateLines(c).map(function (l) { return t(l[0], l[1]); }).join(' ');
             progress.hidden = false;
         } else {
             progress.hidden = true;
