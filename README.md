@@ -28,7 +28,7 @@ If Jellyfin runs in Docker, publish Trailhead's port (8443 by default) as well a
 ## What Trailhead changes
 
 - **Your router:** one forward, from outside port 443 to Trailhead's port on this server. If the router won't use 443, Trailhead falls back to another port (10443, or Trailhead's own port) and says so. It only touches forwards it made.
-- **Old forwards of Jellyfin's own ports:** if your router still forwards 8096 and 8920 (or the ports you moved Jellyfin to), or 1900 and 7359, to this server, the page offers to close them. It does that only when you press the button.
+- **Old forwards of Jellyfin's own ports:** if your router still forwards 8096 and 8920 (or the ports you moved Jellyfin to), or 1900 and 7359, to this server, the page offers to close them.
 - **This server's firewall:** one rule for Trailhead's port. On Windows it covers Jellyfin's program on private networks, and on Public networks only if you press the button for it; Windows may ask for administrator permission on the server when you do. On Linux the rule is limited to the port.
 - **Jellyfin's network settings:** allow remote connections, accept Trailhead's forwarded visits, set your web address as Jellyfin's outside address, and set your home networks. Each one is written down before it's changed, so it can be put back.
 - **Your Dynu account:** the web address you picked, pointed at your home's internet (IP) address and kept up to date when it changes.
