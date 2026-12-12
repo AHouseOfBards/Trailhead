@@ -357,6 +357,15 @@ export function endFor(status) {
     }
 }
 
+/**
+ * Whether the page adds the VPN line: nothing outside could connect, and the network check saw websites use another
+ * address than the router's (usually a VPN on the server sending replies out through itself).
+ */
+export function vpnHintFor(status, check) {
+    const s = status || {};
+    return s.EndState === 'works_at_home' && s.EndReason === 'not_reachable' && !!check && check.Nat === 'Mismatch';
+}
+
 /** What the network check found, in plain words: a list of { key, args }. */
 export function findingsFor(check) {
     const c = check || {};
@@ -876,6 +885,11 @@ export function createController(view, env) {
         const reason = $('th-end-reason');
         reason.hidden = !(end.reason && has(end.reason));
         reason.textContent = reason.hidden ? '' : t(end.reason);
+        const vpn = $('th-end-vpn');
+        // Said once: a failed outside check in the problems list carries the same line.
+        const vpnInProblems = ((health && health.Checks) || []).some(function (c) { return c.Id === 'outside' && c.Facts && c.Facts.vpn === '1'; });
+        vpn.hidden = vpnInProblems || !vpnHintFor(status, state && state.Check);
+        vpn.textContent = vpn.hidden ? '' : t('home.vpn');
 
         show('th-address-box', !!status.Address);
         if (status.Address) {
@@ -1115,7 +1129,9 @@ export function createController(view, env) {
             args.reason = tOr('gate.reason.' + args.reason, 'gate.reason.other');
         }
         if (args.expires) { args.expires = formatTime(args.expires); }
-        return tOr('alert.' + c.Id + '.' + c.Code, 'alert.other', args);
+        const text = tOr('alert.' + c.Id + '.' + c.Code, 'alert.other', args);
+        // The address sync saw websites use another address than the router's: often a VPN turned on after setup.
+        return c.Id === 'outside' && args.vpn === '1' ? text + ' ' + t('home.vpn') : text;
     }
 
     function renderDrift() {

@@ -141,6 +141,24 @@ public sealed class RouterServices : IDisposable
         }
     }
 
+    /// <summary>
+    /// The router's own WAN address, asked fresh (a search, then GetExternalIPAddress: both reads). Null when no
+    /// router answers or it has no WAN address yet. The address sync publishes this when it is public.
+    /// </summary>
+    internal async Task<System.Net.IPAddress?> RouterWanAsync(CancellationToken ct)
+    {
+        IRouterFinder finder;
+        lock (_gate)
+        {
+            Ready();
+            finder = Finder();
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopping.Token);
+        var found = await finder.FindAsync(linked.Token).ConfigureAwait(false);
+        return found.Device is { } device ? await Client(device.Service).GetExternalAddressAsync(linked.Token).ConfigureAwait(false) : null;
+    }
+
     /// <summary>Jellyfin's own ports here, read live. The broker's refusal and "Close these" both use this one list.</summary>
     internal Func<Settings.JellyfinPortList> JellyfinPorts => _overrides.JellyfinPorts ?? (() => Settings.JellyfinOwnPorts.Defaults);
 

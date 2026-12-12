@@ -73,7 +73,13 @@ public sealed class AddressSyncTests : IAsyncLifetime
         _watch,
         new SemaphoreSlim(1, 1),
         _time,
-        _log);
+        _log)
+    {
+        RouterWan = ct => Router(ct),
+    };
+
+    /// <summary>The router's WAN answer. Null by default: no router answers, as on a network without UPnP.</summary>
+    private Func<CancellationToken, Task<IPAddress?>> Router { get; set; } = _ => Task.FromResult<IPAddress?>(null);
 
     private void Hold(IPAddress? v4)
     {
@@ -268,6 +274,7 @@ public sealed class AddressSyncTests : IAsyncLifetime
         _log)
     {
         UpdateConfig = change => change(Config),
+        RouterWan = ct => Router(ct),
     };
 
     [Fact]
@@ -404,5 +411,117 @@ public sealed class AddressSyncTests : IAsyncLifetime
         await Sync().RunAsync(CancellationToken.None);
 
         Assert.Equal(Ours, _watch.Own);
+    }
+
+    // A VPN on the server: the lookup services see the VPN's exit, the router still has the home connection's address.
+    private static readonly IPAddress VpnExit = IPAddress.Parse("198.51.100.99");
+
+    [Fact]
+    public async Task With_a_VPN_on_the_server_the_routers_public_address_is_published_not_what_websites_see()
+    {
+        Hold(Old);
+        _lookup.V4 = VpnExit;
+        Router = _ => Task.FromResult<IPAddress?>(Ours);
+
+        var status = await Sync().RunAsync(CancellationToken.None);
+
+        Assert.Equal(SyncOutcome.Updated, status.Outcome);
+        Assert.Equal(Ours.ToString(), HeldV4);
+        Assert.Equal(Ours, _watch.Own);
+    }
+
+    [Fact]
+    public async Task The_router_through_the_real_client_on_FakeIgd_decides_the_address()
+    {
+        await using var igd = await FakeIgd.StartAsync();
+        igd.WanAddress = Ours.ToString();
+        using var http = new HttpClient();
+        using var router = new RouterServices(_log, new RouterOverrides
+        {
+            DataFolder = _folder.Path,
+            Finder = new Jellyfin.Plugin.Trailhead.Router.RouterFinder(http, () => new[] { igd.Plan }, TimeSpan.FromMilliseconds(700)),
+            RouterLock = new SemaphoreSlim(1, 1),
+        });
+        Hold(Old);
+        _lookup.V4 = VpnExit;
+        Router = router.RouterWanAsync;
+
+        await Sync().RunAsync(CancellationToken.None);
+
+        Assert.Equal(Ours.ToString(), HeldV4);
+        Assert.Contains(igd.Calls, c => c.Action == "GetExternalIPAddress");
+        Assert.DoesNotContain(igd.Calls, c => c.Action is "AddPortMapping" or "DeletePortMapping");
+    }
+
+    [Fact]
+    public async Task A_router_with_a_private_or_CGNAT_WAN_leaves_the_choice_to_the_lookup()
+    {
+        foreach (var wan in new[] { "192.168.0.2", "100.64.0.9" })
+        {
+            Hold(Old);
+            Router = _ => Task.FromResult<IPAddress?>(IPAddress.Parse(wan));
+
+            var status = await Sync().RunAsync(CancellationToken.None);
+
+            Assert.Equal(SyncOutcome.Updated, status.Outcome);
+            Assert.Equal(Ours.ToString(), HeldV4);
+        }
+    }
+
+    [Fact]
+    public async Task When_the_router_goes_quiet_the_address_it_gave_stays_even_across_a_restart_and_the_VPN_address_is_never_sent()
+    {
+        Hold(Old);
+        Router = _ => Task.FromResult<IPAddress?>(Ours);
+        await Sync().RunAsync(CancellationToken.None);
+        Assert.Equal(Ours.ToString(), HeldV4);
+
+        // The VPN comes on and the router stops answering (a missed search, a reboot); a new AddressSync is a restart.
+        _lookup.V4 = VpnExit;
+        Router = _ => Task.FromResult<IPAddress?>(null);
+        var quiet = await Sync().RunAsync(CancellationToken.None);
+        Router = _ => throw new HttpRequestException("router gone");
+        var restarted = await Sync().RunAsync(CancellationToken.None);
+
+        Assert.Equal(SyncOutcome.KeptRouterAddress, quiet.Outcome);
+        Assert.Equal(SyncOutcome.KeptRouterAddress, restarted.Outcome);
+        Assert.False(restarted.Failing);
+        Assert.Equal(Ours.ToString(), HeldV4);
+        Assert.Single(_dynu.Updates);
+        Assert.DoesNotContain(_dynu.Updates, u => u.Contains(VpnExit.ToString(), StringComparison.Ordinal));
+
+        // The router answers again with a new WAN: that is published.
+        var moved = IPAddress.Parse("203.0.113.70");
+        Router = _ => Task.FromResult<IPAddress?>(moved);
+        Assert.Equal(SyncOutcome.Updated, (await Sync().RunAsync(CancellationToken.None)).Outcome);
+        Assert.Equal(moved.ToString(), HeldV4);
+    }
+
+    [Fact]
+    public async Task With_no_router_ever_the_lookup_still_decides()
+    {
+        Hold(Old);
+        _lookup.V4 = VpnExit;
+
+        var status = await Sync().RunAsync(CancellationToken.None);
+
+        Assert.Equal(SyncOutcome.Updated, status.Outcome);
+        Assert.Equal(VpnExit.ToString(), HeldV4);
+        Assert.False(status.FromRouter);
+    }
+
+    [Fact]
+    public async Task A_difference_between_the_router_and_websites_is_remembered_for_the_status_page()
+    {
+        Hold(Ours);
+        Router = _ => Task.FromResult<IPAddress?>(Ours);
+        Assert.False((await Sync().RunAsync(CancellationToken.None)).OutsideDiffers);
+
+        _lookup.V4 = VpnExit;
+        Assert.True((await Sync().RunAsync(CancellationToken.None)).OutsideDiffers);
+
+        // A run that can't compare (the lookup found nothing) keeps the last answer rather than clearing it.
+        _lookup.V4 = null;
+        Assert.True((await Sync().RunAsync(CancellationToken.None)).OutsideDiffers);
     }
 }

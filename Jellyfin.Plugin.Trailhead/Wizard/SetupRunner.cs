@@ -39,6 +39,7 @@ internal static class StopReasons
     internal const string JournalDamaged = "journal_damaged";
     internal const string Cgnat = "cgnat";
     internal const string CheckFailed = "check_failed";
+    internal const string AddressFailed = "address_failed";
     internal const string CertificateNotSetUp = "certificate_not_set_up";
     internal const string CertificateFailed = "certificate_failed";
     internal const string NoForwardingAddress = "no_forwarding_address";
@@ -134,6 +135,9 @@ internal sealed class RunnerEnvironment
     internal required Func<CancellationToken, Task<ProbeReport>> Probe { get; init; }
 
     internal required CheckInputs CheckInputs { get; init; }
+
+    /// <summary>One address sync: the same <see cref="Health.AddressSync"/> the ten-minute task runs, under its DNS lock.</summary>
+    internal required Func<CancellationToken, Task<Health.SyncStatus>> SyncAddress { get; init; }
 
     /// <summary>True when the store has a certificate for the name that is good for more than a day.</summary>
     internal required Func<string, bool> HasUsableCertificate { get; init; }
@@ -468,7 +472,40 @@ internal sealed class SetupRunner : IDisposable
             return false;
         }
 
+        // The name gets its address here. Setup used to leave that to the ten-minute task, whose first run comes an
+        // hour after Jellyfin starts (and setup's own restart starts that hour again), so the outside check asked
+        // about a name with no address and failed. Done this early so DNS has the certificate step to catch up.
+        if (!await SyncAddressAsync(ct).ConfigureAwait(false))
+        {
+            return false;
+        }
+
         _env.Progress.MarkDone(SetupStep.Check);
+        return true;
+    }
+
+    private async Task<bool> SyncAddressAsync(CancellationToken ct)
+    {
+        Health.SyncStatus status;
+        try
+        {
+            status = await _env.SyncAddress(ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _logger.LogWarning("Trailhead couldn't point its name at this server ({Error})", e.GetType().Name);
+            Stop(StopReasons.AddressFailed);
+            return false;
+        }
+
+        // NotSetUp counts as a failure too: an outside check on a name without an address can only fail.
+        if (status.Outcome is not (Health.SyncOutcome.Updated or Health.SyncOutcome.Unchanged or Health.SyncOutcome.KeptRouterAddress))
+        {
+            _logger.LogInformation("Trailhead stopped setup: its name couldn't be pointed at this server ({Outcome}).", status.Outcome);
+            Stop(StopReasons.AddressFailed);
+            return false;
+        }
+
         return true;
     }
 

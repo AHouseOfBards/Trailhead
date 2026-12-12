@@ -216,11 +216,13 @@
   "home.router_later": "You chose to leave the router for later. The forward to add is below.",
   "home.not_proven": "Trailhead couldn't check from outside. Test it from your phone.",
   "home.not_reachable": "Nothing outside could connect. Check the forward on your router below, then test from your phone.",
+  "home.vpn": "Websites see a different address from your router's, usually because of a VPN on this server. If the VPN app has split tunnelling, leave Jellyfin out of the VPN.",
 
   "stop.not_set_up": "Add the Dynu key and the name first.",
   "stop.journal_damaged": "Trailhead's undo record couldn't be read. Open the status page and press 'I've seen this' first, then continue.",
   "stop.cgnat": "Your internet provider shares one public address between many homes (carrier-grade NAT), so a router forward can't work. Ask them for a public IPv4 address.",
   "stop.check_failed": "The network check didn't finish. Try again.",
+  "stop.address_failed": "Trailhead couldn't point your domain name at this server. Check the internet connection and your Dynu account, then continue.",
   "stop.certificate_not_set_up": "Add your Dynu key first, then continue.",
   "stop.certificate_failed": "Trailhead couldn't get a certificate. It tries again on Continue.",
   "stop.no_forwarding_address": "Couldn't find the address Jellyfin listens on. Check its network settings, then continue.",
