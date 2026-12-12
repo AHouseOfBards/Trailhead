@@ -2,7 +2,8 @@
 
 Remote access for Jellyfin. One guided setup in the dashboard for a web address, a certificate, the router and Jellyfin's own settings.
 
-**Status:** In development. Nothing to install yet.
+**Status:** Beta (0.9.0). To try it, add this repository in **Dashboard → Plugins → Repositories**:
+`https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/manifest.json`
 
 ## What you need
 

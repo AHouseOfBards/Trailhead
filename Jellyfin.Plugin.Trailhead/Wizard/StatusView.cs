@@ -31,6 +31,9 @@ internal sealed class StatusInputs
     internal Func<AttentionFacts>? Attention { get; init; }
 
     internal TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>The Let's Encrypt the certificates come from. Staging puts a small "test certificates" note on the page.</summary>
+    internal Acme.LetsEncrypt Ca { get; init; } = Acme.LetsEncrypt.ForThisBuild;
 }
 
 /// <summary>The forward to copy (RASA's recovery file): for when the router is replaced or reset.</summary>
@@ -60,7 +63,8 @@ internal sealed record StatusView(
     bool ShowPublicNote = false,
     Health.UpdateStatus? Update = null,
     bool OutsideCheckAllowed = true,
-    bool UpdateCheckAllowed = true)
+    bool UpdateCheckAllowed = true,
+    bool TestCertificates = false)
 {
     internal static StatusView From(StatusInputs inputs, SetupRunner runner, ILogger logger)
     {
@@ -139,6 +143,7 @@ internal sealed record StatusView(
             address is not null && !config.PublicNoteSeen,
             attention.Update,
             config.OutsideCheckAllowed,
-            config.UpdateCheckAllowed);
+            config.UpdateCheckAllowed,
+            !inputs.Ca.IsProduction);
     }
 }

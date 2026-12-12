@@ -116,7 +116,8 @@ Only a private home address seen steadily as the forwarder is ever offered.
 
 `GET /trailhead/status` answers `{ Address, EndState, EndReason, CertificateExpires, CertificateSource, LastHealth,
 LastHealthAgeSeconds, HealthStale, Overall, Router, DockerPorts, FirewallCommand, Drift, Attention, JournalDamaged,
-RouterOutcome, FirewallOutcome, ShowPublicNote, Update, OutsideCheckAllowed, UpdateCheckAllowed }`. `Attention` is the
+RouterOutcome, FirewallOutcome, ShowPublicNote, Update, OutsideCheckAllowed, UpdateCheckAllowed, TestCertificates }`.
+`TestCertificates` is true when this build gets its certificates from Let's Encrypt staging. `Attention` is the
 "Needs attention" box: `{ Id, Fingerprint, Fix, Values }` per item, already without the ones dismissed at their current
 fingerprint; `Fix` is `trust_proxy`, `allow_public`, `close_old_forwards` or null. `RouterOutcome` is how the router step went (`Mapped`, `MappedWithLease`, `Remapped`,
 `AlreadyForwarded`, `docker`, or `manual_` and the reason, such as `manual_NoRouter`), and `FirewallOutcome` the firewall

@@ -50,6 +50,7 @@ function statusView(extra) {
         Drift: [],
         Attention: [],
         ShowPublicNote: false,
+        TestCertificates: false,
         OutsideCheckAllowed: true,
         UpdateCheckAllowed: true,
         JournalDamaged: false,
@@ -531,6 +532,19 @@ test('T52: the public note shows until seen, once', async (t) => {
     await page.click('th-public-note-ok');
     assert.strictEqual(calls(page, 'POST', 'status/public-note-seen').length, 1);
     assert.ok(!shown(page, 'th-public-note'));
+});
+
+test('T54: a staging build shows the small test-certificates note, a release build does not', async (t) => {
+    const staging = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ TestCertificates: true }))
+    }));
+    assert.ok(shown(staging, 'th-test-certs'));
+    const release = await open(t, routes({
+        'GET setup': s.ok(ended('working')),
+        'GET status': s.ok(statusView({ TestCertificates: false }))
+    }));
+    assert.ok(!shown(release, 'th-test-certs'));
 });
 
 test('T52: the router settings start folded when the router took the forward, open when it has to be added by hand', async (t) => {

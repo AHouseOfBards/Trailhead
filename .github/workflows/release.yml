@@ -1,0 +1,182 @@
+name: release
+
+# Tag v<csproj Version> on a commit CI passed. The kit's release steps, after Bonfire's release.yml: the version lives
+# in the csproj only, the tag must equal it, the manifest entry is committed with a placeholder checksum and stamped
+# here, the download is checked against it, and only then is the catalog told (stable releases only).
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  # The suite is not run again: ci.yml ran it on this commit, and its "CI passed" job must have succeeded. A tag on a
+  # commit CI never saw, or saw fail, is refused. If CI is still running, this waits.
+  tests:
+    name: CI passed on this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      checks: read
+    steps:
+      - name: Wait for CI passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 110); do
+            RUNS=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?check_name=CI%20passed&filter=all&per_page=100" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions") | {status, conclusion}]')
+            if [ "$(echo "$RUNS" | jq '[.[] | select(.conclusion == "success")] | length')" -gt 0 ]; then
+              echo "CI passed on ${SHA}."
+              exit 0
+            fi
+            PENDING=$(echo "$RUNS" | jq '[.[] | select(.status != "completed")] | length')
+            TOTAL=$(echo "$RUNS" | jq 'length')
+            if [ "$TOTAL" -gt 0 ] && [ "$PENDING" -eq 0 ]; then
+              echo "::error::CI did not pass on ${SHA}. Fix it, push, wait for CI passed, then tag the new commit."
+              exit 1
+            fi
+            if [ "$TOTAL" -eq 0 ] && [ "$i" -gt 4 ]; then
+              echo "::error::No CI run for ${SHA}. Push the branch, wait for CI passed, then tag."
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::CI on ${SHA} did not finish within the wait."
+          exit 1
+
+  release:
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      # Publishing the release and pushing the stamped manifest to main. The default token, not a separate one.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.x
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      # Refuses before anything is built: tag vs csproj, one entry with the placeholder checksum, a "Beta." changelog
+      # for 0.x, the download URL the release will have.
+      - name: Check the tag, the version and the manifest entry
+        id: version
+        run: |
+          set -euo pipefail
+          node .github/release/release.mjs check "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+          echo "time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      # Against the lowest 12.x package, as CI's first matrix entry and binchk do (T3), and with the one switch that
+      # makes a build ask Let's Encrypt production. Nothing else sets it.
+      - name: Build for Let's Encrypt production
+        run: dotnet build Jellyfin.Plugin.Trailhead -c Release -warnaserror -nologo -p:JellyfinVersion=12.0.0 -p:TrailheadLetsEncrypt=production -o "$RUNNER_TEMP/build"
+
+      - name: Check the shipped DLL against newer Jellyfin
+        env:
+          SKIP_BUILD: '1'
+          BINCHK_DLL: ${{ runner.temp }}/build/Jellyfin.Plugin.Trailhead.dll
+        run: sh tools/binchk.sh
+
+      # Refuses a staging DLL, a missing library or an unexpected one, then reads the zip back.
+      - name: Package
+        env:
+          RELEASE_TIME: ${{ steps.version.outputs.time }}
+        run: sh .github/release/package.sh "$RUNNER_TEMP/build" "dist/${{ steps.version.outputs.zip }}"
+
+      - name: Checksum
+        id: checksum
+        run: |
+          set -euo pipefail
+          MD5=$(md5sum "dist/${{ steps.version.outputs.zip }}" | awk '{print $1}')
+          echo "md5=$MD5" >> "$GITHUB_OUTPUT"
+          echo "Checksum: $MD5"
+          node .github/release/release.mjs notes "$RUNNER_TEMP/notes.md"
+
+      # The release and its asset go out before the manifest names them, so no server is ever pointed at a download
+      # that isn't there yet.
+      - name: Publish the GitHub release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          files: dist/${{ steps.version.outputs.zip }}
+          body_path: ${{ runner.temp }}/notes.md
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          make_latest: ${{ steps.version.outputs.prerelease == 'true' && 'false' || 'true' }}
+
+      # Stamped on main as main is now, not on the tag's copy: main may have moved since the tag was cut.
+      - name: Stamp the checksum into the manifest on main
+        env:
+          MD5: ${{ steps.checksum.outputs.md5 }}
+          TIME: ${{ steps.version.outputs.time }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            git fetch origin +refs/heads/main:refs/remotes/origin/main
+            git checkout -B ci-manifest origin/main
+            node .github/release/release.mjs stamp "$MD5" "$TIME"
+            git add manifest.json
+            git commit -m "Stamp the ${GITHUB_REF_NAME} checksum into the manifest [skip ci]"
+            if git push origin HEAD:main; then exit 0; fi
+            echo "Push rejected (attempt $i); stamping the new main again."
+          done
+          echo "::error::Could not push the stamped manifest to main."
+          exit 1
+
+      # What a server installs: the manifest as pushed (read through git, not the raw CDN, which can lag), and the
+      # asset downloaded from the URL it names.
+      - name: Verify the download matches the manifest
+        run: |
+          set -euo pipefail
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
+          git show origin/main:manifest.json > "$RUNNER_TEMP/published.json"
+          EXPECTED=$(MANIFEST="$RUNNER_TEMP/published.json" node .github/release/release.mjs entry checksum)
+          SOURCE=$(MANIFEST="$RUNNER_TEMP/published.json" node .github/release/release.mjs entry sourceUrl)
+          if [ "$EXPECTED" != "${{ steps.checksum.outputs.md5 }}" ]; then
+            echo "::error::The manifest on main says ${EXPECTED}; this run built ${{ steps.checksum.outputs.md5 }}."
+            exit 1
+          fi
+          for i in 1 2 3 4 5 6 7 8; do
+            if curl -fsSL -H "Cache-Control: no-cache" "$SOURCE" -o "$RUNNER_TEMP/published.zip"; then break; fi
+            echo "The asset isn't there yet (attempt $i)."
+            sleep 5
+          done
+          ACTUAL=$(md5sum "$RUNNER_TEMP/published.zip" | awk '{print $1}')
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::The download is ${ACTUAL}; the manifest says ${EXPECTED}. Installs would fail."
+            exit 1
+          fi
+          echo "The download matches the manifest."
+
+      # Campground-Jellyfin offers what it lists to everyone, so it hears only about stable releases, and only after
+      # the download is proven above. Trailhead must be in its plugins.json first. A dead token warns, since the
+      # release is already out; the Run workflow button there does the same job.
+      - name: Tell Campground a stable version is out
+        if: steps.version.outputs.channel == 'stable'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.CAMPGROUND_TOKEN }}
+          V: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::CAMPGROUND_TOKEN is not set. Run Update manifest in Campground-Jellyfin by hand."
+            exit 0
+          fi
+          gh api repos/AHouseOfBards/Campground-Jellyfin/dispatches --method POST \
+            -f event_type=plugin-released \
+            -f "client_payload[plugin]=Trailhead" \
+            -f "client_payload[version]=$V"
+
+      - name: Beta, so the catalog isn't told
+        if: steps.version.outputs.channel == 'beta'
+        run: echo "${{ steps.version.outputs.version }} is a beta. Install it from this repository's manifest; Campground's catalog lists stable releases only."

@@ -28,14 +28,17 @@ internal sealed record RenewalReport(RenewalState State, string Message, Reconci
 
 /// <summary>
 /// Everything a test may change about how the services reach the outside. A user can't set any of it: the only way
-/// in is the internal constructor, and the public one passes none, so the endpoint is Let's Encrypt staging.
+/// in is the internal constructor, and the public one passes none, so the CA is the one the build was compiled for.
 /// </summary>
 internal sealed class ServicesOverrides
 {
     internal SecretBox? Box { get; init; }
 
-    /// <summary>Where the account key, certificates and failure budget go. Default: Trailhead's folder under Campground's.</summary>
+    /// <summary>Where the account key, certificates and failure budget go. Default: the CA's own folder in Trailhead's.</summary>
     internal string? DataFolder { get; init; }
+
+    /// <summary>Which Let's Encrypt. Default: <see cref="LetsEncrypt.ForThisBuild"/>.</summary>
+    internal LetsEncrypt? Ca { get; init; }
 
     internal TimeProvider? Time { get; init; }
 
@@ -84,10 +87,6 @@ internal sealed record LastRenewal(RenewalReport Report, DateTimeOffset At);
 /// </summary>
 public sealed class CertificateServices : IDisposable
 {
-    // Staging stand-ins for Let's Encrypt's classic profile and the root old TVs trust (spike T-S2). Production is
-    // not reachable from here on purpose; nothing in this class asks AcmeEndpoints for it.
-    private const string StagingProfile = "classic";
-    private const string StagingRoot = "(STAGING) Pretend Pear X1";
     private static readonly TimeSpan AcmeTimeout = TimeSpan.FromSeconds(30);
 
     private readonly ILogger _logger;
@@ -164,12 +163,22 @@ public sealed class CertificateServices : IDisposable
     /// </summary>
     internal event Action? CertificateIssued;
 
+    /// <summary>The Let's Encrypt these services ask.</summary>
+    internal LetsEncrypt Ca => _overrides.Ca ?? LetsEncrypt.ForThisBuild;
+
     /// <summary>The folder the certificate store keeps its files in. Makes Trailhead's data folder if it isn't there.</summary>
-    internal string CertificateFolder()
+    internal string CertificateFolder() => Path.Combine(CaFolder(), "certs");
+
+    /// <summary>
+    /// The account key, certificates and failure budget, in a folder named for the CA. Staging and production never
+    /// share one, so a staging certificate can't be served as a real one, and a staging account key is never sent to
+    /// production (or the other way round) after a switch of builds.
+    /// </summary>
+    internal string CaFolder()
     {
         if (_overrides.DataFolder is { } own)
         {
-            return Path.Combine(own, "certs");
+            return own;
         }
 
         if (_paths is not null)
@@ -177,7 +186,7 @@ public sealed class CertificateServices : IDisposable
             CampgroundPaths.Initialize(_paths);
         }
 
-        return Path.Combine(CampgroundPaths.ForPlugin("trailhead"), "staging", "certs");
+        return Path.Combine(CampgroundPaths.ForPlugin("trailhead"), Ca.Folder);
     }
 
     /// <summary>The certificate to serve now, loaded for a TLS server, or null when there is none (or it won't load).</summary>
@@ -353,11 +362,10 @@ public sealed class CertificateServices : IDisposable
     {
         var time = _overrides.Time ?? TimeProvider.System;
 
-        // Staging has its own folder, so a staging certificate can never be taken for a production one later.
-        var folder = _overrides.DataFolder ?? Path.Combine(CampgroundPaths.ForPlugin("trailhead"), "staging");
+        var folder = CaFolder();
         var store = new CertificateStore(Path.Combine(folder, "certs"), time, _logger);
         var budget = new FailureBudget(Path.Combine(folder, "budget.json"), time);
-        var directory = _overrides.AcmeDirectory ?? AcmeEndpoints.Resolve();
+        var directory = _overrides.AcmeDirectory ?? Ca.Directory;
 
         var renewer = _overrides.RenewerFactory?.Invoke() ?? NewManager(name, box, plainKey, folder, directory, store, budget, time, owned);
         return new Built(settings, renewer, directory, owned);
@@ -384,7 +392,7 @@ public sealed class CertificateServices : IDisposable
 
         // A test that names its own profile also names its own root, even if that is "none".
         var ownCa = _overrides.Profile is not null;
-        var options = new ManagerOptions(name, ownCa ? _overrides.Profile : StagingProfile, ownCa ? _overrides.PreferredRoot : StagingRoot, new CertificateExpectation(name, _overrides.ExpectedRoot ?? StagingRoot));
+        var options = new ManagerOptions(name, ownCa ? _overrides.Profile : Ca.Profile, ownCa ? _overrides.PreferredRoot : Ca.Root, new CertificateExpectation(name, _overrides.ExpectedRoot ?? Ca.Root));
         return new CertificateManager(store, issuer, budget, time, _logger, options);
     }
 
