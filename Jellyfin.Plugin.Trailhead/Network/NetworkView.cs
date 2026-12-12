@@ -136,11 +136,18 @@ internal static class LanAddressPicker
     }
 
     internal static bool IsVirtual(Nic nic)
+        => nic.Type is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp
+           || IsVirtualName(nic.Name)
+           || VirtualWords.Any(w => nic.Description.ToLowerInvariant().Contains(w, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The same test from an interface name alone, for callers that have only Jellyfin's bind list. One list for both:
+    /// a second, shorter list once missed VPN adapters, so a server with NordLynx installed could pick 10.5.0.2.
+    /// </summary>
+    internal static bool IsVirtualName(string? interfaceName)
     {
-        var name = nic.Name.ToLowerInvariant();
-        var description = nic.Description.ToLowerInvariant();
-        return nic.Type is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp
-            || VirtualWords.Any(w => name.Contains(w, StringComparison.Ordinal) || description.Contains(w, StringComparison.Ordinal))
+        var name = (interfaceName ?? string.Empty).ToLowerInvariant();
+        return VirtualWords.Any(w => name.Contains(w, StringComparison.Ordinal))
             || VirtualPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal));
     }
 
