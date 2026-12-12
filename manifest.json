@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/AHouseOfBards/Trailhead/main/images/icon.jpg",
     "versions": [
       {
+        "version": "0.9.6.0",
+        "changelog": "Beta. A port switch or a check still going after you reload the page is shown, not offered again, and the status page no longer shows the same button twice. While the admin prompt is open on the server, Trailhead won't open a second one. The router guide shows its steps again. Fixes outside checks from some check-host.net servers being counted as timeouts, and the log now says what each server saw when a check fails.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/AHouseOfBards/Trailhead/releases/download/v0.9.6/trailhead_0.9.6.0.zip",
+        "checksum": "00000000000000000000000000000000",
+        "timestamp": "2026-12-12T11:30:30Z"
+      },
+      {
         "version": "0.9.5.0",
         "changelog": "Beta. When your router is slow to open Trailhead's own port (8443), Trailhead keeps the forward and checks again at each health check for half an hour, instead of removing it straight away. The page says it's waiting for the router, with Run checks now. Fixes the page error after every button (\"Couldn't reach Jellyfin\"), which came from how the page made its buttons.",
         "targetAbi": "12.0.0.0",
