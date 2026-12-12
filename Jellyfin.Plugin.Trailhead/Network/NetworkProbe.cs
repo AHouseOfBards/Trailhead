@@ -115,8 +115,9 @@ internal sealed class NetworkProbe
         }
         catch (Exception e)
         {
-            // The type only: router text and URLs can carry anything.
-            _logger.LogDebug("Trailhead's {What} check failed ({Error}).", what, e.GetType().Name);
+            // The type only: router text and URLs can carry anything. Information, not Debug: a part that fails here
+            // decides what setup does next (no router, no outside address), and at Debug the reason was invisible.
+            _logger.LogInformation("Trailhead's {What} check failed ({Error}), so setup goes on without it.", what, e.GetType().Name);
             return fallback;
         }
     }
@@ -129,7 +130,7 @@ internal sealed class NetworkProbe
         }
         catch (Exception e)
         {
-            _logger.LogDebug("Trailhead's {What} check failed ({Error}).", what, e.GetType().Name);
+            _logger.LogInformation("Trailhead's {What} check failed ({Error}), so setup goes on without it.", what, e.GetType().Name);
             return fallback;
         }
     }

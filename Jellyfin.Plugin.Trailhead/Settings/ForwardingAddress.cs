@@ -23,10 +23,6 @@ internal static class ForwardingAddress
     /// </summary>
     internal static readonly IPAddress EdgeLoopback = IPAddress.Parse("127.84.72.1");
 
-    // Adapter names of virtual switches (Hyper-V, WSL, Docker, libvirt). Forwarding through one works only from that
-    // host, and a WSL or Docker switch gets a new address at every boot.
-    private static readonly string[] VirtualNames = { "vEthernet", "Hyper-V", "WSL", "docker", "veth", "virbr", "br-" };
-
     // macOS has only 127.0.0.1 on lo0 unless set up otherwise, so there it stays 127.0.0.1 rather than a forwarding
     // address Edge can't connect from. Asked once: the answer has to be the same for setup and for Edge.
     private static readonly Lazy<bool> EdgeLoopbackBindable = new(() => TryBind(EdgeLoopback));
@@ -110,8 +106,10 @@ internal static class ForwardingAddress
         }
     }
 
-    internal static bool IsVirtual(string adapterName)
-        => VirtualNames.Any(v => adapterName.Contains(v, StringComparison.OrdinalIgnoreCase));
+    // Virtual switches (Hyper-V, WSL, Docker, libvirt) and VPN adapters: forwarding through a switch works only from
+    // that host and its address changes at boot, and a VPN adapter's address isn't on the home network at all. The
+    // list is LanAddressPicker's, so the two choices can't drift apart.
+    internal static bool IsVirtual(string adapterName) => Network.LanAddressPicker.IsVirtualName(adapterName);
 
     // IPv4 first, each family in Jellyfin's order.
     private static IPAddress? First(IEnumerable<(IPAddress Address, string Name)> candidates)

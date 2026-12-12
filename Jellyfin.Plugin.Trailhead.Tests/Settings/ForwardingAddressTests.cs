@@ -34,6 +34,9 @@ public sealed class ForwardingAddressTests
         { "Hyper-V default switch first", new[] { Bind("172.17.0.1", "vEthernet (Default Switch)"), Bind("10.0.0.7", "Wi-Fi") }, true, false, "10.0.0.7" },
         { "only a vEthernet", new[] { Bind("172.29.80.1", "vEthernet (WSL)") }, true, false, "172.29.80.1" },
         { "docker bridge first", new[] { Bind("172.17.0.1", "docker0"), Bind("192.168.1.20", "eth0") }, true, false, "192.168.1.20" },
+        { "VPN adapter first (NordLynx)", new[] { Bind("10.5.0.2", "NordLynx"), Bind("192.168.1.20", "Ethernet") }, true, false, "192.168.1.20" },
+        { "VPN adapter first (WireGuard)", new[] { Bind("10.64.0.2", "wg0"), Bind("192.168.1.20", "eth0") }, true, false, "192.168.1.20" },
+        { "VPN adapter first (Tailscale)", new[] { Bind("100.101.102.103", "Tailscale"), Bind("192.168.1.20", "Ethernet") }, true, false, "192.168.1.20" },
         { "IPv4-mapped bind", new[] { new IPData(IPAddress.Parse("::ffff:192.168.1.20"), null, "eth0") }, true, false, "192.168.1.20" },
     };
 
