@@ -408,6 +408,67 @@ test('status: another server on the port says so in one line, hides the address,
     assert.strictEqual(text(page, 'th-notice'), en['movePort.moved'].replace('{port}', '8443'));
 });
 
+// The owner's 0.9.2 test: the move takes a minute or two (two outside checks, a map, a health run), the POST was
+// held all that time with nothing on screen, and a proxy in front of Jellyfin cut it, so the page said it couldn't
+// reach Jellyfin although the move had worked. Now the POST only starts it and the page asks how it went.
+const portTaken = (extra) => routes(Object.assign({
+    'GET setup': s.ok(ended('works_at_home', 'port_taken')),
+    'GET status': s.ok(statusView({ EndState: 'works_at_home', EndReason: 'port_taken', EndAt: '2026-12-12T06:02:00Z' })),
+    'GET health': s.ok({ Report: { CheckedAt: '2026-12-12T06:02:30Z', Overall: 'problem', Checks: [{ Id: 'outside', State: 'Problem', Code: 'other_server', Facts: { port: '443' } }] } })
+}, extra));
+
+test('status: Use port 8443 says it is working, asks until the move ends, then says how it ended', async (t) => {
+    const answers = [s.ok({ Running: true, Outcome: null }), s.fail(502, 'bad_gateway'), s.ok({ Running: false, Outcome: 'moved' })];
+    const page = await open(t, portTaken({
+        'POST setup/move-port': s.ok({ Outcome: 'started' }),
+        'GET setup/move-port': () => answers.shift()
+    }));
+    await page.click('th-end-fix-button');
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.working'].replace('{port}', '8443'));
+    assert.ok(!shown(page, 'th-error'), 'no error while it runs');
+
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 1);
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.working'].replace('{port}', '8443'));
+
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 2, 'a lost answer is asked again');
+    assert.ok(!shown(page, 'th-error'), 'one lost answer is not an error');
+
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 3);
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.moved'].replace('{port}', '8443'));
+    await page.win.tick(page.mod.MOVE_POLL_MS * 3);
+    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 3, 'it stops asking once the move ended');
+});
+
+test('status: a move that never ends stops asking and says to reload later', async (t) => {
+    const page = await open(t, portTaken({
+        'POST setup/move-port': s.ok({ Outcome: 'started' }),
+        'GET setup/move-port': s.ok({ Running: true, Outcome: null })
+    }));
+    await page.click('th-end-fix-button');
+    await page.win.tick(page.mod.MOVE_POLL_MS * (page.mod.MOVE_GIVE_UP_POLLS + 5));
+    assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, page.mod.MOVE_GIVE_UP_POLLS);
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.still_running']);
+});
+
+test('status: an action that takes a while says it is working, and the words go when it ends', async (t) => {
+    let finish;
+    const page = await open(t, portTaken({
+        'POST setup/move-port': () => ({ status: 200, body: new Promise((resolve) => { finish = resolve; }) })
+    }));
+    await page.click('th-end-fix-button');
+    assert.ok(!shown(page, 'th-notice') || text(page, 'th-notice') !== en['page.working'], 'not at once');
+    await page.win.tick(page.mod.WORKING_AFTER_MS);
+    assert.ok(shown(page, 'th-notice'));
+    assert.strictEqual(text(page, 'th-notice'), en['page.working']);
+
+    finish({ Outcome: 'moved' });
+    await s.flush();
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.moved'].replace('{port}', '8443'));
+});
+
 test('status: a health run from before setup ended is not shown, and the details are folded below', async (t) => {
     const page = await open(t, routes({
         'GET setup': s.ok(ended('working')),

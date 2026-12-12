@@ -167,26 +167,30 @@ public class WizardController : ControllerBase
             }
         });
 
-    /// <summary>"Use port {edge}": another server answers on Trailhead's outside port, so it moves to its own.</summary>
+    /// <summary>
+    /// "Use port {edge}": another server answers on Trailhead's outside port, so it moves to its own. Answers at once
+    /// with "started"; the move goes on in the background and <c>GET setup/move-port</c> says how it went.
+    /// </summary>
     [HttpPost("setup/move-port")]
     public Task<IActionResult> MovePort()
         => Guard(async _ =>
         {
-            if (!await _wizard.RemoveGate.WaitAsync(0).ConfigureAwait(false))
+            var outcome = await _wizard.StartPageMoveAsync().ConfigureAwait(false);
+            return outcome switch
             {
-                return Fail(409, ApiCodes.RemoveRunning);
-            }
-
-            try
-            {
-                var outcome = await _wizard.Runner.MovePortAsync().ConfigureAwait(false);
-                return outcome == MovePortOutcomes.Running ? Fail(409, ApiCodes.SetupRunning) : Ok(new { Outcome = outcome });
-            }
-            finally
-            {
-                _wizard.RemoveGate.Release();
-            }
+                MovePortOutcomes.Running => Fail(409, ApiCodes.SetupRunning),
+                MovePortOutcomes.RemoveRunning => Fail(409, ApiCodes.RemoveRunning),
+                _ => Ok(new { Outcome = outcome }),
+            };
         });
+
+    /// <summary>The page's move: whether it is still going, and how the last one ended.</summary>
+    [HttpGet("setup/move-port")]
+    public IActionResult MovePortState()
+    {
+        var (running, outcome) = _wizard.PageMove;
+        return Ok(new { Running = running, Outcome = outcome });
+    }
 
     /// <summary>"Allow Trailhead on this network" on a Windows network marked Public.</summary>
     [HttpPost("firewall/allow-public")]
