@@ -231,7 +231,7 @@ internal sealed class RouterFinder : IRouterFinder
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         try
         {
-            socket.Bind(new IPEndPoint(plan.Bind ?? IPAddress.Any, 0));
+            socket.Bind(new IPEndPoint(Network.BindAddresses.Seen(plan.Bind ?? Network.BindAddresses.Wildcard(AddressFamily.InterNetwork)), 0));
             if (plan.Bind is not null)
             {
                 // Bound is not enough for multicast on Windows: the interface it leaves by comes from the routing

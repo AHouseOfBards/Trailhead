@@ -201,6 +201,7 @@ come with `Retry-After`.
 | `save_failed` | 500 | A setting was written and didn't read back the same. |
 | `not_set_up` | 409 | There is no name yet, so there is nothing to test. |
 | `setup_running` | 409 | Setup is running; the route waits for it to stop. |
+| `remove_running` | 409 | Remove is running; `setup/run`, `setup/phone-failed` and a second `remove` wait for it. |
 | `answer_too_late` | 409 | Jellyfin's settings are already written, so this answer can't change them. Remove is the way back. |
 | `proxy_changed` | 409 | The proxy address the check offers isn't the one sent: the page is out of date. |
 | `not_found` | 404 | Trailhead has no undo record for that setting. |
