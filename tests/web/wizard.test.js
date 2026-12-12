@@ -442,6 +442,67 @@ test('status: Use port 8443 says it is working, asks until the move ends, then s
     assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, 3, 'it stops asking once the move ended');
 });
 
+// The owner's 0.9.3 test, with the status and health from the diagnostics (address redacted): the move ended
+// "failed" within seconds, and the page said "Couldn't reach Jellyfin" over the still-showing "Moving" line.
+test('status: a move that fails says so, on the status the owner had', async (t) => {
+    const owners = statusView({
+        EndState: 'works_at_home', EndReason: 'port_taken', EndAt: '2026-12-12T08:09:15.5763654+00:00',
+        LastHealth: '2026-12-12T08:09:15.6037455+00:00', LastHealthAgeSeconds: 67, Overall: 'problem',
+        Router: { ExternalPort: 443, InternalPort: 8443, ServerAddress: '192.168.1.165', Protocol: 'TCP' },
+        Drift: [{ Key: 'network.KnownProxies', State: 'InEffect' }, { Key: 'network.PublishedServerUriBySubnet', State: 'InEffect' }],
+        Attention: [{ Id: 'router_lease', Fingerprint: '1', Fix: null, Values: null }],
+        RouterOutcome: 'MappedWithLease', ShowPublicNote: true,
+        Update: { Enabled: true, Running: '12.4.0', Latest: '12.4.0', Newer: false, CheckedAt: '2026-12-12T05:33:14.8038475+00:00', ReleaseUrl: null, DockerImage: null },
+        FirewallSteps: null, FirewallPrompting: false
+    });
+    const report = {
+        CheckedAt: '2026-12-12T08:09:15.6037455+00:00', Overall: 'problem', Checks: [
+            { Id: 'certificate', State: 'Ok', Code: 'ok', Facts: { expires: '2027-03-12' } },
+            { Id: 'listener', State: 'Ok', Code: 'open', Facts: null },
+            { Id: 'settings', State: 'Ok', Code: 'in_effect', Facts: null },
+            { Id: 'router', State: 'Off', Code: 'no_forward', Facts: null },
+            { Id: 'address', State: 'Ok', Code: 'up_to_date', Facts: null },
+            { Id: 'outside', State: 'Problem', Code: 'other_server', Facts: { ran: '2026-12-12T08:09:15.6037455+00:00', via: 'http', port: '443' } }
+        ],
+        PhoneTest: { Status: 'None', ExpiresAt: null, HitAt: null, Family: null, Port: null }, Hairpin: null
+    };
+    const page = await open(t, routes({
+        'GET setup': s.ok(ended('works_at_home', 'port_taken')),
+        'GET status': s.ok(owners),
+        'GET health': s.ok({ Report: report, Stale: false }),
+        'GET ports': s.ok([]),
+        'POST setup/move-port': s.ok({ Outcome: 'started' }),
+        'GET setup/move-port': s.ok({ Running: false, Outcome: 'failed' })
+    }));
+    await page.click('th-end-fix-button');
+    await page.win.tick(page.mod.MOVE_POLL_MS);
+    assert.ok(!shown(page, 'th-error'), 'an error: ' + text(page, 'th-error') + ' ' + JSON.stringify(page.consoleCalls));
+    assert.strictEqual(text(page, 'th-notice'), en['movePort.failed']);
+});
+
+test('status: when every poll is lost, the Moving line goes and the error stands alone', async (t) => {
+    const page = await open(t, portTaken({
+        'POST setup/move-port': s.ok({ Outcome: 'started' }),
+        'GET setup/move-port': s.fail(502, '')
+    }));
+    await page.click('th-end-fix-button');
+    await page.win.tick(page.mod.MOVE_POLL_MS * (page.mod.MOVE_GIVE_UP_POLLS + 5));
+    assert.ok(shown(page, 'th-error'));
+    assert.ok(!shown(page, 'th-notice'), 'still says: ' + text(page, 'th-notice'));
+});
+
+// The page said "Couldn't reach Jellyfin" for what may have been a fault in the page itself, so nobody could tell.
+test('a fault in the page says so, not that Jellyfin could not be reached, and the browser reports it', async (t) => {
+    const page = await open(t, portTaken({
+        'POST setup/move-port': () => { throw new TypeError('boom in the page'); }
+    }));
+    const reported = [];
+    page.win.reportError = (e) => reported.push(e);
+    await page.click('th-end-fix-button');
+    assert.strictEqual(text(page, 'th-error'), en['error.page']);
+    assert.deepStrictEqual(reported.map((e) => e.message), ['boom in the page']);
+});
+
 test('status: a move that never ends stops asking and says to reload later', async (t) => {
     const page = await open(t, portTaken({
         'POST setup/move-port': s.ok({ Outcome: 'started' }),

@@ -311,6 +311,7 @@ internal sealed class RunnerRig : IAsyncDisposable
                 RestartNotice = TimeSpan.Zero,
                 GateTimeout = TimeSpan.FromMilliseconds(300),
                 GatePoll = TimeSpan.FromMilliseconds(20),
+                NewForwardWait = TimeSpan.Zero,
                 AfterStep = s => AfterStep?.Invoke(s),
             },
             Log);

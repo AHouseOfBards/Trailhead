@@ -225,6 +225,16 @@ internal sealed class RunnerEnvironment
     /// <summary>How long "Jellyfin restarts now" and the live list stay on the page before the restart.</summary>
     internal TimeSpan RestartNotice { get; init; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// How long a new forward of Trailhead's own port gets before each further outside check of it. The owner's
+    /// router took longer than one check: 8443 timed out 26 s after the map, both forwards went, and 8443 answered
+    /// from outside a little later.
+    /// </summary>
+    internal TimeSpan NewForwardWait { get; init; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>Outside checks of a new forward before it counts as not working.</summary>
+    internal int NewForwardChecks { get; init; } = 3;
+
     /// <summary>For the interruption test: called after each step is recorded; a throw there is an interruption.</summary>
     internal Action<SetupStep>? AfterStep { get; init; }
 }
@@ -1147,13 +1157,17 @@ internal sealed class SetupRunner : IDisposable
     /// since the check showed it reaches another server. Only Trailhead's own forwards are ever touched.
     /// True: moved. False: not moved. Null: setup stopped (the published address couldn't be written).
     /// </summary>
-    private async Task<bool?> MoveOffTakenPortAsync(string host, CancellationToken ct)
+    private async Task<bool?> MoveOffTakenPortAsync(string host, CancellationToken ct, bool asked = false)
     {
         var taken = OurForward();
-        if (taken is null || _env.EdgePort() is not { } edgePort || taken.ExternalPort == edgePort)
+        var takenPort = taken?.ExternalPort ?? ExternalPort();
+        // Without a forward of its own on the taken port (a move that didn't prove itself released both), only the
+        // admin's press may ask for a new one: the button is the asking. Before, the press found nothing to move and
+        // the page could only say the move failed, again and again.
+        if ((taken is null && !asked) || _env.EdgePort() is not { } edgePort || takenPort == edgePort)
         {
             // A forward the admin made, or Docker's: not Trailhead's to change.
-            _logger.LogInformation("Another server answers on port {Port}, and Trailhead has no forward of its own it could move.", taken?.ExternalPort ?? ExternalPort());
+            _logger.LogInformation("Another server answers on port {Port}, and Trailhead has no forward of its own it could move.", takenPort);
             return false;
         }
 
@@ -1162,23 +1176,41 @@ internal sealed class SetupRunner : IDisposable
         var proven = false;
         if (map.Outcome is MapOutcome.Mapped or MapOutcome.MappedWithLease && tried is not null)
         {
-            proven = (await CheckOutsideAsync(host, edgePort, ct).ConfigureAwait(false)).State == OutsideState.Working;
+            for (var i = 0; i < Math.Max(1, _env.NewForwardChecks) && !proven; i++)
+            {
+                if (i > 0)
+                {
+                    await Task.Delay(_env.NewForwardWait, _env.Time, ct).ConfigureAwait(false);
+                }
+
+                var answer = await CheckOutsideAsync(host, edgePort, ct).ConfigureAwait(false);
+                proven = answer.State == OutsideState.Working;
+                if (answer.State == OutsideState.OtherServer)
+                {
+                    // Something else answered there: waiting won't make it Trailhead.
+                    break;
+                }
+            }
         }
 
-        await _env.Release(taken.Id, ct).ConfigureAwait(false);
+        if (taken is not null)
+        {
+            await _env.Release(taken.Id, ct).ConfigureAwait(false);
+        }
+
         if (!proven)
         {
-            if (tried is not null && tried.Id != taken.Id)
+            if (tried is not null && tried.Id != taken?.Id)
             {
                 await _env.Release(tried.Id, ct).ConfigureAwait(false);
             }
 
-            _logger.LogInformation("Another server answers on port {Port}, and Trailhead's own port {Edge} didn't work from outside either.", taken.ExternalPort, edgePort);
+            _logger.LogInformation("Another server answers on port {Port}, and Trailhead's own port {Edge} didn't work from outside either.", takenPort, edgePort);
             return false;
         }
 
-        _logger.LogInformation("Another server answers on port {Port}, so Trailhead now uses port {Edge}.", taken.ExternalPort, edgePort);
-        SetNotes(n => n[NoteKeys.PortTaken] = taken.ExternalPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        _logger.LogInformation("Another server answers on port {Port}, so Trailhead now uses port {Edge}.", takenPort, edgePort);
+        SetNotes(n => n[NoteKeys.PortTaken] = takenPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return await PublishPortAsync(ct).ConfigureAwait(false) ? true : null;
     }
 
@@ -1229,7 +1261,7 @@ internal sealed class SetupRunner : IDisposable
         }
         else
         {
-            var moved = await MoveOffTakenPortAsync(host, ct).ConfigureAwait(false);
+            var moved = await MoveOffTakenPortAsync(host, ct, asked: known is null).ConfigureAwait(false);
             outcome = moved == true ? MovePortOutcomes.Moved : MovePortOutcomes.Failed;
             if (moved == true)
             {
