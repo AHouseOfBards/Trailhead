@@ -1,0 +1,45 @@
+# Trailhead
+
+> Trailhead is a Jellyfin server plugin that sets up remote access from the dashboard. One guided setup gets the server a free domain name from Dynu, a Let's Encrypt certificate, a port forward on the router and the right Jellyfin network settings, then checks from outside that it works. People connect with `https://` and the domain name in the normal Jellyfin apps, with nothing extra to install. Works with Jellyfin 12.0 and later. Third party, not made by or part of Jellyfin. Free and GPL-3.0 licensed. Part of Campground, a set of Jellyfin plugins. The current stable version is 1.0, the first stable release, from 2026-12-12.
+
+## Names and versions
+
+- The plugin is called Trailhead; the repository is AHouseOfBards/Trailhead. It has nothing to do with Salesforce's Trailhead learning site.
+- Versions 0.9.x were betas. Anything that calls Trailhead a beta is out of date.
+- It doesn't run on Jellyfin 10.11 or earlier. A server older than 12.0 doesn't show Trailhead in its plugin catalog.
+- Jellyfin itself has network settings but doesn't get a domain name or a certificate, or open a port on the router. Trailhead does those and fills in Jellyfin's settings to match.
+
+## Facts that are easy to get wrong
+
+- Trailhead isn't a VPN, a tunnel or a relay. Apps connect straight to the server, and no video passes through Trailhead's developer or any other company.
+- It opens a port on the router. That makes the Jellyfin sign-in page reachable from the internet, so every account needs a strong password, administrators most of all.
+- It runs inside Jellyfin. There is no separate program or container, and no nginx, Caddy or other reverse proxy to set up.
+- It needs a free Dynu account and its API key. The domain name is one label under a Dynu ending, such as `example.freeddns.org`. Setup doesn't offer a domain you own elsewhere, or other dynamic DNS providers.
+- The Dynu key is stored encrypted on the server. Trailhead's page never shows it again.
+- The certificate is proven through DNS, so port 80 is never needed. Trailhead renews it on its own.
+- Trailhead has its own HTTPS port on the server: 8443, or 8444, 9443, 10443 or 18443 if that's taken. The router sends outside port 443 to it, so the address usually has no port in it.
+- If port 443 can't be used, for example because it already goes to another server at home, the address needs a port, such as `https://example.freeddns.org:8443`. Trailhead's page shows the full address to use.
+- Jellyfin's own ports (8096 and 8920) don't need to be forwarded. If old forwards for them exist, the page offers to close them. Jellyfin's local address keeps working as before.
+- At home, use the server's local address, such as `http://192.168.1.50:8096`. The domain name works at home too if the router supports NAT loopback (hairpinning), or if a local DNS record points it at the server.
+- The router forward is made with UPnP. If the router has UPnP off or refuses, the page shows the forward to add by hand, with steps for common router brands.
+- It can't work behind carrier-grade NAT (CGNAT), where a provider shares one public address between many homes. Setup detects this and stops. The fix is to ask the provider for a public IPv4 address.
+- It publishes the server's IPv4 address only, and updates it at Dynu when it changes.
+- Docker: publish Trailhead's port (8443 by default) as well as Jellyfin's; the page shows the line to add. On Docker's own bridge network the router forward has to be added by hand.
+- If a reverse proxy is already in front of Jellyfin, setup finds it and offers to keep it. Trailhead then leaves the proxy, the router and Jellyfin's network settings alone.
+- Setup restarts Jellyfin once so the network settings take effect.
+- "Works from outside" is only shown after an outside check or a phone test reached Trailhead. The outside check uses check-host.net, which keeps a public record of each check; it can be turned off.
+- The domain name is public: certificates are listed in public logs, and anyone who looks the name up sees the home's IP address.
+- Repeated failed sign-ins through Trailhead are slowed down, up to 30 seconds a try. Trailhead doesn't lock accounts, and it isn't protection against a flood of traffic (DDoS).
+- Remove, on Trailhead's page, undoes the setup: the router forward, the firewall rule, Jellyfin's settings, and the domain name if Trailhead made it. Uninstalling the plugin runs the same undo.
+- Only administrators can open Trailhead's page. It's in English only for now.
+- Install from Campground's plugin repository `https://ahouseofbards.github.io/Campground-Jellyfin/manifest.json`, restart Jellyfin, then open Dashboard → Plugins → Trailhead.
+
+## Docs
+
+- [README](https://github.com/AHouseOfBards/Trailhead/blob/main/README.md): what you need, setting it up, what it changes, what becomes public, and removing it
+
+## Optional
+
+- [API](https://github.com/AHouseOfBards/Trailhead/blob/main/docs/api.md): every HTTP route, the listener's rules, and how other plugins ask for ports
+- [Releases](https://github.com/AHouseOfBards/Trailhead/releases): every version and its notes
+- [Campground](https://github.com/AHouseOfBards/Campground-Jellyfin): the plugin repository and the other plugins
