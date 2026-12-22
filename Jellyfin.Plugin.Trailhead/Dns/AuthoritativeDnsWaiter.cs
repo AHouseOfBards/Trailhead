@@ -79,7 +79,7 @@ internal sealed class DnsWaitOptions
 /// "not there" for half an hour.
 /// <para>
 /// Each round asks every nameserver over UDP and over TCP at once, and the first answer that settles it counts. Some
-/// routers intercept port 53 and fail questions with recursion off (the owner's answered SERVFAIL over UDP), so a
+/// routers intercept port 53 and fail questions with recursion off (one answered SERVFAIL over UDP), so a
 /// server counts as asked only when it answers for its own zone: the AA bit set and NOERROR or NXDOMAIN. Anything
 /// else (no answer, SERVFAIL, REFUSED, AA clear, truncated) is "couldn't be asked", never "not there".
 /// </para>

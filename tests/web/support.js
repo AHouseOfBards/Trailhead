@@ -286,7 +286,7 @@ async function startPage(routes, options) {
     });
     focus.active = null;
     const body = new FakeElement('body');
-    // Jellyfin 12's custom-elements polyfill (seen in the owner's console) replaces createElement with the old
+    // Jellyfin 12's custom-elements polyfill (seen in a browser console) replaces createElement with the old
     // (name, 'is-name') form and lower-cases the second argument, so an options object throws there. That's the
     // default here, the page's real setting; nativeElements is a browser without it.
     const created = [];

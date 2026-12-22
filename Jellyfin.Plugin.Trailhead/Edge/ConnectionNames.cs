@@ -87,7 +87,7 @@ internal sealed class ConnectionNames
             // Kestrel is done with the connection (Connection: close, or an error), but the pump is still waiting for
             // the client's next bytes, and the client is waiting for the close. Nothing closed until Kestrel's
             // shutdown timeout reset the connection, and Windows threw away the answer the client hadn't read yet:
-            // every request with Connection: close got "connection reset" (check-host's nodes on the owner's server).
+            // every request with Connection: close got "connection reset" (as check-host's nodes did).
             original.Input.CancelPendingRead();
             connection.Transport = original;
             try

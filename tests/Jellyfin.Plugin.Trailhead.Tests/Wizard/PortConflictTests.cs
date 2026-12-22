@@ -8,7 +8,7 @@ using Xunit;
 namespace Jellyfin.Plugin.Trailhead.Tests.Wizard;
 
 /// <summary>
-/// T59: another server on the network answers on Trailhead's outside port. The runner over the real mapper on
+/// Another server on the network answers on Trailhead's outside port. The runner over the real mapper on
 /// FakeIgd, the real network settings and progress files; the outside checker is scripted per port.
 /// </summary>
 public sealed class PortConflictTests
@@ -35,8 +35,8 @@ public sealed class PortConflictTests
         },
         rig.Log);
 
-    // The owner's server after 0.9.1: setup ended "works at home, not proven" (the TCP check said "port open" when
-    // it was the owner's nginx), Trailhead's 443 forward in place, and the last health run's outside answer from the
+    // A server after 0.9.1: setup ended "works at home, not proven" (the TCP check said "port open" when
+    // it was another web server), Trailhead's 443 forward in place, and the last health run's outside answer from the
     // TCP check, half an hour old. After the update the next ten-minute run must fix it with nothing pressed.
     [Fact]
     public async Task A_server_set_up_with_0_9_1_moves_itself_at_the_next_health_run()
@@ -53,7 +53,7 @@ public sealed class PortConflictTests
         }, null, null, null);
         new Campground.Shared.Storage.AtomicJsonFile(folder.File("health.json")).Save(old);
 
-        // The update: a new start over the same files, and the world as it is (nginx has 443 outside).
+        // The update: a new start over the same files, and the world as it is (another server has 443 outside).
         rig.NewStart();
         rig.Outside.Asked.Clear();
         rig.Outside.ByPort[443] = OutsideState.OtherServer;
@@ -134,7 +134,7 @@ public sealed class PortConflictTests
         Assert.False(rig.Runner.MoveWaiting);
     }
 
-    // The owner's router: 8443 timed out 26 s after the map, both forwards went, and 8443 answered from outside soon after.
+    // A slow router: 8443 timed out 26 s after the map, both forwards went, and 8443 answered from outside soon after.
     [Fact]
     public async Task A_new_forward_gets_more_than_one_outside_check_before_it_counts_as_not_working()
     {
@@ -156,8 +156,8 @@ public sealed class PortConflictTests
         Assert.Equal(8443, Assert.Single(rig.Router.Store.Load(), r => r.State == ForwardStates.Active).ExternalPort);
     }
 
-    // 0.9.4 on the owner's router: three checks over 70 s all timed out, the forward went, and 8443 answered from six
-    // countries a few minutes later. Owner's choice: keep the forward and check again.
+    // 0.9.4 on a slow router: three checks over 70 s all timed out, the forward went, and 8443 answered from six
+    // countries a few minutes later. So the forward stays and is checked again.
     [Fact]
     public async Task A_new_forward_that_does_not_answer_yet_stays_and_setup_says_it_waits_for_the_router()
     {
@@ -246,7 +246,7 @@ public sealed class PortConflictTests
         Assert.Empty(rig.Router.Igd.Mappings);
     }
 
-    // The owner's 0.9.2 and 0.9.3 presses: the move had released both forwards, so each press found "no forward of
+    // Presses on 0.9.2 and 0.9.3: the move had released both forwards, so each press found "no forward of
     // its own it could move" and the page could only say it failed.
     [Fact]
     public async Task After_a_move_released_both_forwards_the_press_asks_for_a_new_one_but_the_health_run_does_not()

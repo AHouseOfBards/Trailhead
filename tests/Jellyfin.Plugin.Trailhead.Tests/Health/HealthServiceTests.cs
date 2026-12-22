@@ -30,7 +30,7 @@ public sealed class HealthServiceTests : IDisposable
         Assert.Empty(_rig.Sink.All);
     }
 
-    // The owner's audit of 0.9.5: a page loaded during a run offered Run checks now again and didn't say it was checking.
+    // Seen on 0.9.5: a page loaded during a run offered Run checks now again and didn't say it was checking.
     [Fact]
     public async Task A_run_going_on_says_so_until_it_ends()
     {

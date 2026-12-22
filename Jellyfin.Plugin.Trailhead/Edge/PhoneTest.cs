@@ -202,8 +202,8 @@ internal sealed class PhoneTest
             ctx.Response.StatusCode = live ? CheckStatus : StatusCodes.Status404NotFound;
             if (live && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseFeature>() is { } response)
             {
-                // Kestrel has no words for 299, so the status line was "HTTP/1.1 299 " with nothing after it. On the
-                // owner's 0.9.6 server most check-host nodes asked for a live token said "Connection reset by peer",
+                // Kestrel has no words for 299, so the status line was "HTTP/1.1 299 " with nothing after it. On
+                // a 0.9.6 server most check-host nodes asked for a live token said "Connection reset by peer",
                 // while the same nodes read Edge's "404 Not Found" for a dead one; the missing words were the only
                 // difference on the wire, and httpbin's "299 Unknown" reads fine on every node.
                 response.ReasonPhrase = CheckReason;

@@ -240,7 +240,7 @@ internal sealed class RunnerEnvironment
     internal TimeSpan RestartNotice { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// How long a new forward of Trailhead's own port gets before each further outside check of it. The owner's
+    /// How long a new forward of Trailhead's own port gets before each further outside check of it. One home
     /// router took longer than one check: 8443 timed out 26 s after the map, both forwards went, and 8443 answered
     /// from outside a little later.
     /// </summary>
@@ -251,8 +251,8 @@ internal sealed class RunnerEnvironment
 
     /// <summary>
     /// How long Trailhead keeps its own port forwarded while the router hasn't opened it, checked again at each health
-    /// run, before it gives up and removes the forward. The owner's router answered on 8443 minutes after the map,
-    /// long after setup had removed it (owner's choice: keep it and check again, about half an hour).
+    /// run, before it gives up and removes the forward. One router answered on 8443 minutes after the map,
+    /// long after setup had removed it (so keep it and check again, for about half an hour).
     /// </summary>
     internal TimeSpan RouterWaitFor { get; init; } = TimeSpan.FromMinutes(30);
 
@@ -1325,7 +1325,7 @@ internal sealed class SetupRunner : IDisposable
 
     /// <summary>
     /// True while a move runs, from the page or from the health run. The page asks, so a reload mid-move shows the
-    /// move going on and doesn't offer the button again (owner's test: after a reload it offered "Use port 8443"
+    /// move going on and doesn't offer the button again (after a reload it once offered "Use port 8443"
     /// while the move it had started was still running).
     /// </summary>
     internal bool MoveRunning => _moving;

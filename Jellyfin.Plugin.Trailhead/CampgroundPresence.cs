@@ -29,7 +29,7 @@ internal sealed class CampgroundPresence : IHostedService
         // One line a log reader can't miss: a staging build serves certificates no browser trusts.
         var ca = Acme.LetsEncrypt.ForThisBuild;
         // Two fixed sentences, not "{Ca}{Note}": Jellyfin's log quotes every string value, so an empty note printed
-        // as "production""" (owner's diagnostics on 0.9.6).
+        // as "production""" (seen in a diagnostics zip from 0.9.6).
         var version = typeof(CampgroundPresence).Assembly.GetName().Version?.ToString(3);
         if (ca.IsProduction)
         {

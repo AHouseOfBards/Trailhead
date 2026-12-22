@@ -159,7 +159,7 @@ internal sealed class FakeCheckHost : IAsyncDisposable
     }
 }
 
-/// <summary>Another web server on the port: a real TLS Kestrel with a certificate of its own, like the owner's nginx.</summary>
+/// <summary>Another web server on the port: a real TLS Kestrel with a certificate of its own.</summary>
 internal sealed class OtherServer : IAsyncDisposable
 {
     private readonly WebApplication _app;
@@ -233,7 +233,7 @@ public sealed class OutsideCheckTests
     }
 
     [Fact]
-    public async Task The_owner_switch_off_still_stops_it_whatever_the_admin_chose()
+    public async Task The_build_switch_off_still_stops_it_whatever_the_admin_chose()
     {
         var inner = new CountingCheck();
         var check = new OutsideCheckSwitch(inner, () => true, termsConfirmed: false);

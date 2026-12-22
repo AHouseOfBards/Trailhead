@@ -52,7 +52,7 @@ public sealed class WizardRoutesTests : ApiTestBase
 
     private bool Prompting { get; set; }
 
-    // The owner's audit of 0.9.5: a reload while the admin prompt was up offered its button again, and a press stacked
+    // Seen on 0.9.5: a reload while the admin prompt was up offered its button again, and a press stacked
     // a second prompt behind the first.
     [Theory]
     [InlineData("Trailhead/firewall/allow-public")]
@@ -103,7 +103,7 @@ public sealed class WizardRoutesTests : ApiTestBase
         }
     }
 
-    // The owner's 0.9.2 test: the move takes a minute or two, the POST was held all that time, and the proxy in front
+    // Seen on 0.9.2: the move takes a minute or two, the POST was held all that time, and the proxy in front
     // of Jellyfin cut it, so the page said it couldn't reach Jellyfin although the move worked. The POST now only
     // starts the move, and the page asks how it went.
     [Fact]
@@ -159,7 +159,7 @@ public sealed class WizardRoutesTests : ApiTestBase
         Assert.Equal(8443, Assert.Single(Rig.Router.Store.Load(), r => r.State == ForwardStates.Active).ExternalPort);
     }
 
-    // The owner's test on 0.9.5: a reload mid-move offered the button again. The health run's move counts too: pressed
+    // Seen on 0.9.5: a reload mid-move offered the button again. The health run's move counts too: pressed
     // during it, the page was told setup was running.
     [Fact]
     public async Task A_move_the_health_run_started_shows_as_running_and_a_press_joins_it()

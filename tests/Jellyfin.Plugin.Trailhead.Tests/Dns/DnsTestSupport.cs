@@ -177,7 +177,7 @@ internal enum FakeReply
     /// <summary>From its tables, with the authoritative-answer bit clear and recursion available: a resolver in the way.</summary>
     Relayed,
 
-    /// <summary>SERVFAIL, as the owner's router did for questions with recursion off.</summary>
+    /// <summary>SERVFAIL, as some home routers do for questions with recursion off.</summary>
     ServFail,
 
     /// <summary>REFUSED.</summary>

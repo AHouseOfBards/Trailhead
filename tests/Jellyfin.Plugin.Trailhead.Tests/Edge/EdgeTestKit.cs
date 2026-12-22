@@ -69,7 +69,7 @@ internal sealed class FakeJellyfin : IAsyncDisposable
         return match[^1];
     }
 
-    /// <param name="listen">The address it listens on. Not 0.0.0.0, which would ask the owner's firewall about a test;
+    /// <param name="listen">The address it listens on. Not 0.0.0.0, which would ask the machine's firewall about a test;
     /// for a loopback client, a wildcard Jellyfin answers on every 127.x address the same way.</param>
     internal static async Task<FakeJellyfin> StartAsync(EdgeIdentity identity, string[] knownProxies, string listen = "127.0.0.1")
     {

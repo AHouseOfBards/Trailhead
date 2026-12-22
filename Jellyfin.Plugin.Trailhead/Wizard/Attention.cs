@@ -124,7 +124,7 @@ internal static class Attention
             string id;
             if (notes.GetValueOrDefault(NoteKeys.PortTaken) is { } taken && taken != values["port"])
             {
-                // Said once, dismissable (T51): another server on the network has the usual port.
+                // Said once, dismissable: another server on the network has the usual port.
                 id = "port_taken";
                 values["taken"] = taken;
             }

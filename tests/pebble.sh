@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the Pebble tests: installs Pebble and its challenge server with Go (once, into a cache outside the repo),
-# starts them on free ports, runs Jellyfin.Plugin.Trailhead.PebbleTests against them, and stops them again.
+# starts them on free ports, runs tests/Jellyfin.Plugin.Trailhead.PebbleTests against them, and stops them again.
 # The exit status is the tests' status. If Go, Pebble or a port can't be had, it fails; it never skips.
 #
 #   sh tests/pebble.sh            run the tests
@@ -125,7 +125,7 @@ export TRAILHEAD_CHALLTESTSRV_DNS="127.0.0.1:$dns"
 jf=
 [ -n "${JELLYFIN_VERSION:-}" ] && jf="-p:JellyfinVersion=$JELLYFIN_VERSION"
 
-dotnet test Jellyfin.Plugin.Trailhead.PebbleTests -c Release -nologo -v q --logger "console;verbosity=normal" $jf
+dotnet test tests/Jellyfin.Plugin.Trailhead.PebbleTests -c Release -nologo -v q --logger "console;verbosity=normal" $jf
 status=$?
 if [ $status -ne 0 ]; then
     echo "pebble: tests failed; Pebble's log tail:" >&2

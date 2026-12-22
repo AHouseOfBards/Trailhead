@@ -44,7 +44,7 @@ jobs:
           TRAILHEAD_PSL_FILE: ${{ runner.temp }}/public_suffix_list.dat
         shell: bash
         run: |
-          dotnet test Jellyfin.Plugin.Trailhead.Tests \
+          dotnet test tests/Jellyfin.Plugin.Trailhead.Tests \
             --filter "FullyQualifiedName~Live_Public_Suffix_List_has_every_offered_parent" \
             --logger "console;verbosity=normal" | tee "$RUNNER_TEMP/audit.log"
           # A filter that matches nothing exits 0, so insist that the test really ran and passed.

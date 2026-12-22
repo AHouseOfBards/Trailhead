@@ -126,7 +126,7 @@ public sealed class SetupRunnerTests
     [Fact]
     public async Task A_VPN_on_the_server_is_not_CGNAT_setup_goes_on_and_the_name_gets_the_routers_address()
     {
-        // The owner's test server: the router (FakeIgd, through the real probe) has a public WAN, and the address
+        // A home test server: the router (FakeIgd, through the real probe) has a public WAN, and the address
         // services see the VPN's exit. Setup stopped here with the CGNAT message.
         await using var rig = await ProvenRig();
         rig.UseRealRouter = true;
