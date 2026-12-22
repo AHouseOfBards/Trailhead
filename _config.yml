@@ -1,0 +1,61 @@
+# The documentation site, built by GitHub Pages from the root of main and served at
+# https://ahouseofbards.github.io/Trailhead/
+#
+# It is here so llms.txt has a web address: the llmstxt.org layout is read from a website, not from a repository page.
+# llms.txt has no front matter, so Jekyll copies it byte for byte. Never give it any, and never add it to `exclude`.
+#
+# The pages are the Markdown files in the repository, unchanged.
+
+title: Trailhead
+description: Remote access for Jellyfin. One guided setup in the dashboard for a domain name, a certificate, the router and Jellyfin's own settings.
+url: https://ahouseofbards.github.io
+baseurl: /Trailhead
+
+remote_theme: just-the-docs/just-the-docs@v0.10.0
+plugins:
+  - jekyll-remote-theme
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-readme-index
+  - jekyll-default-layout
+  - jekyll-titles-from-headings
+
+relative_links:
+  enabled: true
+  collections: false
+
+color_scheme: dark
+search_enabled: true
+heading_anchors: true
+
+aux_links:
+  GitHub: https://github.com/AHouseOfBards/Trailhead
+
+footer_content: GPL-3.0 licensed. Trailhead is not made by or part of Jellyfin.
+
+# Source, tests and build output are not pages.
+exclude:
+  - Campground.Shared/
+  - Jellyfin.Plugin.Trailhead/
+  - Jellyfin.Plugin.Trailhead.Tests/
+  - Jellyfin.Plugin.Trailhead.PebbleTests/
+  - TestSupport/
+  - tests/
+  - tools/
+  - bin/
+  - obj/
+  - dist/
+
+defaults:
+  - scope:
+      path: README.md
+    values:
+      layout: default
+      title: Home
+      nav_order: 1
+  - scope:
+      path: docs/api.md
+    values:
+      layout: default
+      title: API
+      nav_order: 2

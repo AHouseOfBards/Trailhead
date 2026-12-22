@@ -36,6 +36,8 @@
 
 ## Docs
 
+Also published as a site with search: https://ahouseofbards.github.io/Trailhead/
+
 - [README](https://github.com/AHouseOfBards/Trailhead/blob/main/README.md): what you need, setting it up, what it changes, what becomes public, and removing it
 
 ## Optional
