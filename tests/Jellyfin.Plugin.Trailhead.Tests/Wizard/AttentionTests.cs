@@ -80,7 +80,7 @@ public sealed class AttentionTests
         var items = Attention.Build(check, NoNotes, 8443, keep: false, facts).Concat(Attention.Build(check, NoNotes, 443, keep: true, facts)).ToList();
 
         Assert.True(items.Count >= 10);
-        using var table = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Jellyfin.Plugin.Trailhead", "Web", "i18n", "en.json")));
+        using var table = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Jellyfin.Plugin.Trailhead", "Web", "i18n", "en.json")));
         foreach (var id in items.Select(i => i.Id).Distinct())
         {
             Assert.True(table.RootElement.TryGetProperty("attention." + id, out _), "missing attention." + id);

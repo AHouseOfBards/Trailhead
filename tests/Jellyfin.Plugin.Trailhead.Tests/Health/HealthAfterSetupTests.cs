@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.Trailhead.Tests.Health;
 
-/// <summary>T59/T60: the health run setup starts at its end, and "another server answers" in the health run.</summary>
+/// <summary>The health run setup starts at its end, and "another server answers" in the health run.</summary>
 public sealed class HealthAfterSetupTests : IDisposable
 {
     private readonly HealthRig _rig = new();

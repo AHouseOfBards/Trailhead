@@ -41,7 +41,7 @@ public sealed class PhoneTestTests : IAsyncLifetime
 
     private bool JellyfinSaw(string fragment) => _rig.Jellyfin.All.Any(s => s.PathAndQuery.Contains(fragment, StringComparison.OrdinalIgnoreCase));
 
-    // The owner's 0.9.6 log: check-host nodes asked for a live token said "Connection reset by peer". Over a raw
+    // A 0.9.6 log: check-host nodes asked for a live token said "Connection reset by peer". Over a raw
     // socket with Connection: close, Edge never closed the connection and reset it seconds later, and the answer was
     // lost with it. Kestrel also has no words for 299, so the status line ended "299 " with nothing after it.
     [Fact]
@@ -75,7 +75,7 @@ public sealed class PhoneTestTests : IAsyncLifetime
         Assert.False(JellyfinSaw(".trailhead"));
     }
 
-    // The outside checker's token through the real listener. Nothing ran this end to end; on the owner's server every
+    // The outside checker's token through the real listener. Nothing ran this end to end; on a real server every
     // check of the token timed out while the same port answered other paths.
     [Fact]
     public async Task A_live_check_token_is_answered_299_and_the_response_ends()

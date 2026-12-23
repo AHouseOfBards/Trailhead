@@ -97,7 +97,7 @@ public sealed class EdgeProxyTests : IAsyncLifetime
         Assert.False(seen.Headers.ContainsKey("Proxy-Connection"));
     }
 
-    // Found through the owner's outside check on 0.9.6: after a request with Connection: close, Edge kept the
+    // Found through an outside check on 0.9.6: after a request with Connection: close, Edge kept the
     // connection open until a timeout reset it, and the client lost the answer it hadn't read yet. Any client that
     // closes (HTTP/1.0 ones, scripts, check-host's nodes) got "connection reset".
     [Fact]

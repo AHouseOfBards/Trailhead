@@ -107,7 +107,7 @@ public sealed class LanAddressTests
         Assert.Equal(2, gateways.Count);
     }
 
-    // The owner's server: NordLynx listed first with a gateway of its own. The status page took the first up
+    // A server with a VPN: its adapter listed first with a gateway of its own. The status page took the first up
     // interface's gateway, so the VPN's, and showed the VPN address as the server while the forward went to the LAN one.
     [Fact]
     public void With_a_VPN_adapter_listed_first_the_home_router_and_address_are_the_LANs()

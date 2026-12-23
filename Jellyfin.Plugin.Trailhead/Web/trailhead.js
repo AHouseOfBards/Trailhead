@@ -360,7 +360,7 @@ export function isProblem(check) {
 }
 
 /**
- * The status section in one state (T60): a line (works from outside / works at home only), the reason in one
+ * The status section in one state: a line (works from outside / works at home only), the reason in one
  * sentence, at most one fix, whether the address shows, and the other problems for the folded details. A health
  * report from before setup ended is left out: it described a server that wasn't set up yet.
  * Keys only; reason and problems are { key, args, check } with the page's own problem.* words, never alert.* text.
@@ -412,7 +412,7 @@ export function statusState(status, health) {
  */
 export function vpnHintFor(status, check) {
     const s = status || {};
-    // A router that never opens the port may be a VPN instead: the replies leave through the VPN (owner's test).
+    // A router that never opens the port may be a VPN instead: the replies leave through the VPN.
     return s.EndState === 'works_at_home' && (s.EndReason === 'not_reachable' || s.EndReason === 'router_waiting') && !!check && check.Nat === 'Mismatch';
 }
 
@@ -947,7 +947,7 @@ export function createController(view, env) {
         // While a move runs (this page's, a reload's, another tab's or the health run's) its button isn't offered again.
         const fixShown = !!view.fix && !(ui.moving && view.fix.kind === 'move_port') && !promptBlocks(view.fix.kind);
         show('th-end-fix', fixShown);
-        // The fix is Run checks now itself: the one in the details would be the same button twice (owner's test).
+        // The fix is Run checks now itself: the one in the details would be the same button twice.
         show('th-run-checks', !(fixShown && view.fix.kind === 'check_now'));
         if (fixShown) {
             setText('th-end-fix-text', t(view.fix.key, view.fix.args));
@@ -955,7 +955,7 @@ export function createController(view, env) {
         }
 
         // The address is shown even before it works, marked as not yet, or people used the domain name above, which
-        // has no port (owner's test). Not while another server answers it: that address reaches the other server.
+        // has no port. Not while another server answers it: that address reaches the other server.
         // Nor before the router is set up: the outside port isn't decided yet.
         const noAddressYet = (!!view.fix && view.fix.kind === 'move_port') || status.EndReason === 'port_taken' || status.EndReason === 'router_later';
         const addressShown = view.address || (!!status.Address && !noAddressYet);
@@ -1076,7 +1076,7 @@ export function createController(view, env) {
     // A Jellyfin custom element (emby-button, emby-checkbox), created with is: so Jellyfin upgrades it; setting the
     // attribute afterwards never does. Jellyfin's custom-elements polyfill replaces createElement with the old form,
     // (name, 'is-name'), and lower-cases the second argument: the options object threw "toLowerCase is not a
-    // function", so every list with a button (the attention box, Remove, alternatives) failed to draw. The owner's
+    // function", so every list with a button (the attention box, Remove, alternatives) failed to draw. A user's
     // console showed it; the page had been saying "Couldn't reach Jellyfin" for it. A browser without the polyfill
     // takes the options object.
     function custom(tag, is) {
@@ -1226,7 +1226,7 @@ export function createController(view, env) {
         matched.hidden = !(res.Matched && !guide.IsGeneric && !ui.guidePick);
         matched.textContent = matched.hidden ? '' : t('guide.matched', { name: guide.Name });
         // The server sends each step's whole text key (RouterGuides.StepKeys, "guide.step.path"). The page used to add
-        // "guide.step." again, found no such text and drew no steps at all: the owner saw only the router's note.
+        // "guide.step." again, found no such text and drew no steps at all: the page showed only the router's note.
         fillList('th-guide-steps', (guide.Steps || []).filter(function (s) { return /^guide\.step\./.test(s.Key) && has(s.Key); }).map(function (s) { return t(s.Key, s.Values || {}); }));
         const note = $('th-guide-note');
         note.hidden = !guide.Note;
@@ -1294,19 +1294,19 @@ export function createController(view, env) {
             btn.disabled = true;
             btn.setAttribute('aria-busy', 'true');
         }
-        // A disabled button alone looked like nothing happened (owner's test: "Use port 8443" just sat there). After a
+        // A disabled button alone looked like nothing happened ("Use port 8443" just sat there). After a
         // moment a line says it's working, unless the work has already said something itself.
         const working = win.setTimeout(function () {
             if ($('th-notice').hidden && $('th-error').hidden) { notice(t('page.working')); }
         }, WORKING_AFTER_MS);
         return Promise.resolve().then(work).catch(function (err) {
-            // A line that says it's working is wrong once it failed (owner's test: "Moving to port 8443" stayed above
+            // A line that says it's working is wrong once it failed ("Moving to port 8443" stayed above
             // the error).
             if (ui.busyLine || (!$('th-notice').hidden && $('th-notice').textContent === t('page.working'))) { show('th-notice', false); }
             ui.busyLine = false;
             if (err instanceof Error) {
                 // Calls reject with { status, code }; an Error is a fault in this page. It used to show as "Couldn't
-                // reach Jellyfin", which sent the owner looking at the network. The browser reports it as it would an
+                // reach Jellyfin", which sent people looking at the network. The browser reports it as it would an
                 // uncaught error, with its stack (the script itself never writes to the console).
                 if (typeof win.reportError === 'function') { win.reportError(err); }
                 err = { status: -1, code: 'page' };
@@ -1435,7 +1435,7 @@ export function createController(view, env) {
         ui.statusLoading = true;
         const healthCall = call('GET', 'health').then(function (res) { return res || null; }, function () { return null; });
         const portsCall = call('GET', 'ports').then(function (res) { return res || null; }, function () { return null; });
-        // A move or a check still going after a reload is shown and followed, not offered again (owner's test).
+        // A move or a check still going after a reload is shown and followed, not offered again.
         const moveCall = ui.moving ? Promise.resolve(null) : call('GET', 'setup/move-port').then(function (res) { return res || null; }, function () { return null; });
         return Promise.all([call('GET', 'status'), healthCall, portsCall, moveCall]).then(function (both) {
             status = both[0] || {};
@@ -1704,7 +1704,7 @@ export function createController(view, env) {
         });
     }
 
-    // How the move ended is said even when redrawing the status fails: the owner saw only an error, never the outcome.
+    // How the move ended is said even when redrawing the status fails: the page once showed only an error, never the outcome.
     function finishMove(outcome, port) {
         const say = function () {
             ui.busyLine = false;

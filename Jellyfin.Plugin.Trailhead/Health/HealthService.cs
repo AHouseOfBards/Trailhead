@@ -539,7 +539,7 @@ internal sealed class HealthService : IDisposable
         else if (result.State == OutsideState.OtherServer && known is null && _env.MovePort is { } move
             && TryGet(() => _env.Forwards(), out var forwards) && forwards?.Any(f => f.Owner == RouterMapper.TrailheadOwner && f.ExternalPort == port && f.State == ForwardStates.Active) == true)
         {
-            // Fix it (T51, T59): Trailhead's own forward reaches another server, so it moves to its own port, as setup
+            // Fix it: Trailhead's own forward reaches another server, so it moves to its own port, as setup
             // does. Only with a forward of its own to move; a forward the admin made stays theirs, and says so.
             string outcome;
             try

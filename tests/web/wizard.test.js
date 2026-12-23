@@ -406,7 +406,7 @@ test('status: nothing outside connected and the check saw another address than t
     assert.deepStrictEqual(items(later, 'th-problems-list'), []);
 });
 
-// The owner's home test: another server on 443, the setup moved nothing (0.9.1), and the page mixed a health run
+// From a home test: another server on 443, the setup moved nothing (0.9.1), and the page mixed a health run
 // from before setup with the dashboard's alert text.
 test('status: another server on the port says so in one line, hides the address, and offers Use port 8443', async (t) => {
     const page = await open(t, routes({
@@ -427,7 +427,7 @@ test('status: another server on the port says so in one line, hides the address,
     assert.strictEqual(text(page, 'th-notice'), en['movePort.moved'].replace('{port}', '8443'));
 });
 
-// The owner's 0.9.2 test: the move takes a minute or two (two outside checks, a map, a health run), the POST was
+// Seen on 0.9.2: the move takes a minute or two (two outside checks, a map, a health run), the POST was
 // held all that time with nothing on screen, and a proxy in front of Jellyfin cut it, so the page said it couldn't
 // reach Jellyfin although the move had worked. Now the POST only starts it and the page asks how it went.
 const portTaken = (extra) => routes(Object.assign({
@@ -470,10 +470,10 @@ test('status: Use port 8443 says it is working, asks until the move ends, then s
     assert.strictEqual(calls(page, 'GET', 'setup/move-port').length, after, 'it stops asking once the move ended');
 });
 
-// The owner's 0.9.3 test, with the status and health from the diagnostics (address redacted): the move ended
+// Seen on 0.9.3, with the status and health from the diagnostics (address redacted): the move ended
 // "failed" within seconds, and the page said "Couldn't reach Jellyfin" over the still-showing "Moving" line.
-test('status: a move that fails says so, on the status the owner had', async (t) => {
-    const owners = statusView({
+test('status: a move that fails says so, on the status a real server had', async (t) => {
+    const seen = statusView({
         EndState: 'works_at_home', EndReason: 'port_taken', EndAt: '2026-12-12T08:09:15.5763654+00:00',
         LastHealth: '2026-12-12T08:09:15.6037455+00:00', LastHealthAgeSeconds: 67, Overall: 'problem',
         Router: { ExternalPort: 443, InternalPort: 8443, ServerAddress: '192.168.1.165', Protocol: 'TCP' },
@@ -496,7 +496,7 @@ test('status: a move that fails says so, on the status the owner had', async (t)
     };
     const page = await open(t, routes({
         'GET setup': s.ok(ended('works_at_home', 'port_taken')),
-        'GET status': s.ok(owners),
+        'GET status': s.ok(seen),
         'GET health': s.ok({ Report: report, Stale: false }),
         'GET ports': s.ok([]),
         'POST setup/move-port': s.ok({ Outcome: 'started' }),
@@ -541,7 +541,7 @@ test('status: waiting for the router says so, offers Run checks now, and shows t
     assert.strictEqual(text(page, 'th-end'), en['end.works_at_home']);
     assert.strictEqual(text(page, 'th-end-reason'), en['home.router_waiting']);
     assert.strictEqual(text(page, 'th-end-fix-text'), en['statusPage.runChecks']);
-    // Owner's test: with no address shown, people used the domain name above, which has no port.
+    // With no address shown, people used the domain name above, which has no port.
     assert.ok(shown(page, 'th-address-box'));
     assert.strictEqual(text(page, 'th-address'), 'https://' + HOST + ':8443');
     assert.ok(shown(page, 'th-address-note'));
@@ -563,7 +563,7 @@ test('status: a move that ends waiting for the router says so', async (t) => {
     assert.strictEqual(text(page, 'th-notice'), en['movePort.waiting'].replace('{port}', '8443'));
 });
 
-// The owner's console on 0.9.4: "t.toLowerCase is not a function at createElement ... at button ... at
+// A browser console on 0.9.4: "t.toLowerCase is not a function at createElement ... at button ... at
 // renderAttention". Jellyfin's polyfill takes (name, 'is-name'); a browser without it takes { is }.
 test('Jellyfin buttons are made the way the page finds createElement, with the polyfill and without', async (t) => {
     for (const nativeElements of [false, true]) {
@@ -582,7 +582,7 @@ test('Jellyfin buttons are made the way the page finds createElement, with the p
     }
 });
 
-// The owner's test on 0.9.5: the router guide showed its note and no steps. The server sends whole text keys
+// Seen on 0.9.5: the router guide showed its note and no steps. The server sends whole text keys
 // ("guide.step.path"); the page and these tests' fake guides used short ones, so the tests passed and the page drew
 // nothing. The keys here come from RouterGuides.cs itself.
 test('the router guide draws every step the server can send, with the keys the server sends', async (t) => {
@@ -607,7 +607,7 @@ test('the router guide draws every step the server can send, with the keys the s
     assert.ok(items(page, 'th-router-values').some((v) => v === en['guide.field.service'] + ': x'), 'the service name line');
 });
 
-// The owner's test on 0.9.5: after a reload mid-move the page offered "Use port 8443" again.
+// Seen on 0.9.5: after a reload mid-move the page offered "Use port 8443" again.
 test('status: a move still going when the page loads is shown and followed, and its button is not offered', async (t) => {
     const answers = [s.ok({ Running: true, Outcome: null }), s.ok({ Running: true, Outcome: null }), s.ok({ Running: false, Outcome: 'moved' })];
     const page = await open(t, portTaken({
@@ -738,7 +738,7 @@ test('status: a health run from before setup ended is not shown, and the details
     assert.ok(!shown(page, 'th-end-reason') && !shown(page, 'th-end-fix'));
     assert.ok(shown(page, 'th-address-box'));
     assert.ok(shown(page, 'th-status-details'));
-    // Owner's rule: the details are too important and too often wanted to sit in a fold.
+    // The details are too important and too often wanted to sit in a fold.
     assert.ok(/<div id="th-status-details"/.test(s.readText(s.HTML_FILE)), 'the details are in a fold');
     assert.strictEqual(text(page, 'th-router-line'), en['statusPage.router'].replace('{external}', '443').replace('{address}', '192.168.1.50').replace('{internal}', '8443'));
     assert.deepStrictEqual(items(page, 'th-problems-list'), []);

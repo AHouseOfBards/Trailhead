@@ -78,7 +78,7 @@ public sealed class DnsClientLookupsTests : IAsyncLifetime
     [Fact]
     public async Task A_network_that_fails_questions_with_recursion_off_over_UDP_is_asked_over_TCP()
     {
-        // The owner's router: SERVFAIL for every UDP question with recursion off, while TCP gets through.
+        // Some home routers: SERVFAIL for every UDP question with recursion off, while TCP gets through.
         _dns.Txt[Host] = new[] { Value };
         _dns.UdpNoRecursion = FakeReply.ServFail;
 

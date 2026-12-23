@@ -38,7 +38,7 @@ internal interface IOutsideCheck
 }
 
 /// <summary>
-/// The switch in front of the third-party checker. Two things must both be on: the owner's constant and the
+/// The switch in front of the third-party checker. Two things must both be on: the build's constant and the
 /// admin's own setting (on by default, the opt-out). With either off, the answer is <see cref="OutsideState.NotChecked"/>
 /// and nothing leaves the server: the checker keeps a public report page with the hostname for every check.
 /// </summary>
@@ -46,7 +46,7 @@ internal sealed class OutsideCheckSwitch : IOutsideCheck
 {
     /// <summary>
     /// On by default, used gently: setup's outside-check step, "Run checks now", and at most once a
-    /// day from the health task. The owner flips it; nothing else may.
+    /// day from the health task. It is changed in the code only.
     /// </summary>
     internal const bool CheckHostTermsConfirmed = true;
 
@@ -108,8 +108,8 @@ internal sealed class OutsideCheckSwitch : IOutsideCheck
 /// answered 200) and it reports only the status code, never the body.
 /// </summary>
 /// <remarks>
-/// It used the TCP check until 0.9.1. A connect can't tell whose server answered, and on the owner's network outside
-/// 443 went to another machine's nginx: the check said "port open" and Trailhead believed it had 443. Now it asks for
+/// It used the TCP check until 0.9.1. A connect can't tell whose server answered, and on one network outside
+/// 443 went to another machine's web server: the check said "port open" and Trailhead believed it had 443. Now it asks for
 /// <c>/.trailhead/check/{token}</c>, which only Trailhead's listener answers, with the unusual status
 /// <see cref="Edge.PhoneTest.CheckStatus"/>. A plain 200 wouldn't do: a catch-all server answers 200 to any path.
 /// </remarks>
@@ -177,7 +177,7 @@ internal sealed class CheckHostClient : IOutsideCheck, IDisposable
                     verdict ??= new OutsideResult(OutsideState.CouldNotCheck, "no_answer");
                     if (verdict.State != OutsideState.Working)
                     {
-                        // The owner's 0.9.5 server saw only timeouts while checks made by hand got through; the log
+                        // One 0.9.5 server saw only timeouts while checks made by hand got through; the log
                         // had nothing to tell them apart. The request id is check-host's public record of the check.
                         _logger.LogInformation("The outside check of port {Port} answered {Reason} (check-host {Id}: {Nodes})", port, verdict.Reason, id, Nodes(result));
                     }

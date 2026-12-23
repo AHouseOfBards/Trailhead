@@ -128,7 +128,7 @@ public sealed class EdgeBindTests : IAsyncLifetime
     }
 
     // Jellyfin's Serilog quotes a string value in the message, so the words " and 443" passed as a value came out as
-    // `port 8443" and 443"` in the owner's log. The start line carries numbers only.
+    // `port 8443" and 443"` in the log. The start line carries numbers only.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

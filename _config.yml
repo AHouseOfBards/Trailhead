@@ -37,9 +37,6 @@ footer_content: GPL-3.0 licensed. Trailhead is not made by or part of Jellyfin.
 exclude:
   - Campground.Shared/
   - Jellyfin.Plugin.Trailhead/
-  - Jellyfin.Plugin.Trailhead.Tests/
-  - Jellyfin.Plugin.Trailhead.PebbleTests/
-  - TestSupport/
   - tests/
   - tools/
   - bin/
